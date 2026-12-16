@@ -13,6 +13,8 @@ const markerPath = database => path.join(path.dirname(database), 'data', 'databa
 const owned = /^(startup|hourly|daily|setup)-\d{13}-[a-f0-9-]{36}\.db$/;
 
 export function guardDatabase(database) {
+  if (fs.existsSync(database) && fs.statSync(database).size === 0)
+    throw Error('Asosiy baza bo‘sh. Bo‘sh baza yaratilmaydi. Tasdiqlangan zaxirani tiklang.');
   if ((!fs.existsSync(database) || fs.statSync(database).size === 0) && (fs.existsSync(markerPath(database)) ||
       fs.existsSync(database + '-wal') || fs.existsSync(database + '-shm') ||
       (fs.existsSync(backupDirectory(database)) && fs.readdirSync(backupDirectory(database)).some(n => owned.test(n)))))

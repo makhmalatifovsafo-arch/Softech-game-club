@@ -91,7 +91,8 @@ test('server restart preserves paid deadline and reconnect resumes only the rema
   assert.equal(db.prepare("SELECT COUNT(*) n FROM transactions WHERE session_id='resume-session' AND amount=7000").get().n,1);
 
   const sent=[];ClientManager.send=(pc,type,payload)=>{sent.push({pc,type,payload});return true;};ClientManager.broadcast=()=>{};
-  LicenseManager.state='ACTIVE';LicenseManager.licenseData={maxPcs:100};
+  LicenseManager.state='ACTIVE';LicenseManager.lastVerifiedCloudTimestamp=Date.now();
+  LicenseManager.licenseData={maxPcs:100,expiresAt:new Date(Date.now()+86400000).toISOString()};
   const socket={readyState:1,_remoteAddress:'127.0.0.1',send:()=>{},terminate:()=>{}};
   const realNow=Date.now;Date.now=()=>now.getTime();
   try { ProtocolDispatcher.handleClientHello(socket,{type:'CLIENT_HELLO',payload:{pcNumber:'PC-07',ipAddress:'127.0.0.1',agentVersion:'test'}}); }

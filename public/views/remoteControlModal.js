@@ -29,103 +29,74 @@ function renderPasswordDialog() {
 }
 
 function renderLicenseDialog() {
-  return `
-    <form onsubmit="handleLicenseSubmit(event)" class="space-y-3.5 animate-fade-in">
-      <!-- Amalni tanlash (Bloklash yoki Faollashtirish) -->
-      <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-zinc-900 border border-zinc-800">
-        <button 
-          type="button" 
-          id="btnLicenseLock" 
-          onclick="setLicenseSubAction('LOCK')" 
-          class="py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 bg-rose-500/20 text-rose-400 border border-rose-500/30 shadow-sm"
-        >
-          <span>🔒</span>
-          <span>Bloklash</span>
-        </button>
-
-        <button 
-          type="button" 
-          id="btnLicenseActivate" 
-          onclick="setLicenseSubAction('ACTIVATE')" 
-          class="py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 text-zinc-400 hover:text-white"
-        >
-          <span>🟢</span>
-          <span>Faollashtirish</span>
-        </button>
-      </div>
-
-      <input type="hidden" id="licenseSubAction" value="LOCK" />
-
-      <!-- A) Bloklash Rejimi Kontent -->
-      <div id="licenseLockSection" class="space-y-3">
-        <!-- Qizil Ogohlantirish Ko'rinishi (Kassir ko'radigan oyna) -->
-        <div class="p-3.5 rounded-2xl bg-rose-950/40 border border-rose-500/40 space-y-1.5">
-          <div class="flex items-center gap-2 text-rose-400 text-xs font-bold">
-            <span>⚠️</span>
-            <span>Kassa ekranida chiquvchi ogohlantirish:</span>
-          </div>
-          <p class="text-xs text-rose-200/90 italic bg-black/40 p-2.5 rounded-xl border border-rose-900/50 leading-relaxed font-mono">
-            "Softech obuna muddati tugadi. Xizmatni davom ettirish uchun ta'minotchi bilan bog'laning."
-          </p>
-        </div>
-
-        <div>
-          <label class="block text-[11px] font-semibold text-zinc-300 mb-1">
-            Bog'lanish uchun telefon raqam:
-          </label>
-          <input 
-            id="inputLockPhone" 
-            type="text" 
-            value="+998 95 222 06 44, +998 99 563 45 16" 
-            class="w-full px-3.5 py-2 rounded-xl glass-card text-xs font-mono text-zinc-200"
-          />
-        </div>
-
-        <button 
-          type="submit" 
-          class="w-full py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 active:scale-98 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-rose-600/25 transition mt-2"
-        >
-          <span>🔒</span>
-          <span>Litsenziyani To'xtatish (Klubni Bloklash)</span>
-        </button>
-      </div>
-
-      <!-- B) Faollashtirish Rejimi Kontent -->
-      <div id="licenseActivateSection" class="hidden space-y-3">
-        <div class="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300 flex items-start gap-2">
-          <span>✓</span>
-          <p>Klub obuna to'lovini amalga oshirganda ushbu buyruq orqali litsenziyani uzaytiring va blokdan chiqaring.</p>
-        </div>
-
-        <div>
-          <label class="block text-[11px] font-semibold text-zinc-300 mb-1">
-            Uzaytirish muddati:
-          </label>
-          <div class="grid grid-cols-3 gap-2">
-            <button type="button" onclick="selectExtensionDays(30)" class="btn-ext-days py-2 rounded-xl text-xs font-bold border border-emerald-500/30 bg-emerald-500/20 text-emerald-300">
-              +30 kun
-            </button>
-            <button type="button" onclick="selectExtensionDays(60)" class="btn-ext-days py-2 rounded-xl text-xs font-bold border border-zinc-700 bg-zinc-800 text-zinc-300">
-              +60 kun
-            </button>
-            <button type="button" onclick="selectExtensionDays(365)" class="btn-ext-days py-2 rounded-xl text-xs font-bold border border-zinc-700 bg-zinc-800 text-zinc-300">
-              +1 yil
-            </button>
-          </div>
-          <input type="hidden" id="inputExtensionDays" value="30" />
-        </div>
-
-        <button 
-          type="submit" 
-          class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-98 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition mt-2"
-        >
-          <span>🟢</span>
-          <span>Litsenziyani Faollashtirish va Ochish</span>
-        </button>
-      </div>
-    </form>
-  `;
+  const id=Number(remoteControlState.activeClubId);
+  return `<div class="space-y-3 text-xs text-zinc-300">
+    <p>Faqat «Muddatni uzaytirish» obuna sanasini o‘zgartiradi. Tiklash blokni bekor qilmaydi.</p>
+    ${recoveryButtons(id)}
+    <div class="grid grid-cols-2 gap-2">
+      <button type="button" class="rounded-xl bg-emerald-500/10 text-emerald-300 py-3" onclick="clubAction(this,${id},'ACTIVATE')">Faollashtirish</button>
+      <button type="button" class="rounded-xl bg-sky-500/10 text-sky-300 py-3" onclick="clubAction(this,${id},'UNLOCK')">Blokdan chiqarish</button>
+    </div>
+    <div class="flex gap-2">
+      <label>Kunlar <input id="inputExtensionDays" type="number" min="1" max="3650" value="30" class="w-20 p-3 bg-zinc-900 rounded-xl"></label>
+      <button type="button" class="flex-1 py-3 rounded-xl bg-emerald-600 text-white" onclick="clubAction(this,${id},'EXTEND')">Muddatni uzaytirish</button>
+    </div>
+    <input id="lockReason" class="w-full rounded-xl p-3 bg-zinc-900" placeholder="Bloklash sababi" maxlength="500">
+    <button type="button" class="w-full py-3 rounded-xl bg-rose-500/20 text-rose-300" onclick="clubAction(this,${id},'LOCK')">Klubni bloklash</button>
+  </div>`;
 }
+
+export const safeText=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
+export function recoveryButtons(id){
+  return `<div class="grid grid-cols-2 gap-2 my-3 text-xs font-semibold" style="min-width:0">
+    <button type="button" class="col-span-2 py-3 rounded-xl bg-sky-500 text-white" onclick="clubAction(this,${Number(id)},'RECOVER_CLUB')">Klubni tiklash</button>
+    <button type="button" class="py-3 rounded-xl bg-zinc-800 text-zinc-200" onclick="clubAction(this,${Number(id)},'DIAGNOSE_SERVER')">Diagnostika</button>
+    <button type="button" class="py-3 rounded-xl bg-zinc-800 text-zinc-200" onclick="clubAction(this,${Number(id)},'SYNC_LICENSE')">Litsenziyani sinxronlash</button>
+  </div>`;
+}
+export function recoveryCard(club){
+  const h=club.recovery_health||{},c=club.lastCommand,online=club.is_online_now;
+  const date=value=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('uz-UZ',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):'—';
+  const days=Math.ceil((Date.parse(club.license_expires_at)-Date.now())/86400000);
+  const ok=online && h.ready && days>0 && ['ACTIVE','TRIAL'].includes(club.status) && !h.issues?.length && !h.requestedAt && c?.status!=='FAILED';
+  const state=({ACTIVE:'Faol',BLOCKED:'Bloklangan',TRIAL:'Sinov',PENDING:'Tasdiq kutilmoqda',SUSPENDED:'To‘xtatilgan',SUSPENDED_PAYMENT:'To‘lov kutilmoqda'})[club.status]||'Aniqlanmadi';
+  const last=c?.status==='PENDING'?(Date.parse(c.validUntil)<=Date.now()?'Muddat tugadi':online?'Tasdiq kutilmoqda':'Aloqa kutilmoqda'):
+    ({FAILED:'Xatolik',EXECUTED:'Bajarildi',CANCELLED:'Bekor qilindi'})[c?.status];
+  return `<section class="my-3 p-3 rounded-xl border text-xs space-y-2 ${ok?'border-zinc-800':'border-amber-500/40 bg-amber-500/5'}" style="line-height:1.6;overflow-wrap:anywhere">
+    <div class="flex justify-between gap-2"><strong class="${online?'text-emerald-400':'text-amber-400'}">${online?'Online':'Offline'}</strong><span>Oxirgi aloqa · ${date(club.last_heartbeat_at||club.last_heartbeat)}</span></div>
+    <div>Server v${safeText(club.server_version||'—')} · Eng yangi ${safeText(h.latest||'—')} · ${!online?'Aloqa kutilmoqda':h.ready===true?'Kassa tayyor':h.ready===false?'Tekshiruv kerak':'Holat noma’lum'}</div>
+    <div>${state} · ${date(club.license_expires_at)} · ${Number.isFinite(days)?days>0?days+' kun qoldi':'Muddati tugagan':'—'}</div>
+    <div>PC online / jami · ${online?Number(club.online_pcs||0):'—'} / ${Number(club.actual_workstations||0)} · Faol seanslar ${online?safeText(h.activeSessions??club.occupied_pcs_now??'—'):'—'}</div>
+    ${Number.isFinite(new Date(h.requestedAt||NaN).getTime())?`<strong class="text-amber-300">Kassadan tiklash so‘rovi · ${date(new Date(h.requestedAt).toISOString())}</strong>`:''}
+    <div class="text-amber-300">Oxirgi xatolik · ${safeText(h.issues?.join(' · ') || (c?.status==='FAILED'&&c.result?.message)||'—')}</div>
+    <div>Oxirgi buyruq · ${c?'#'+Number(c.id)+' '+safeText(last)+' '+safeText(c.result?.message):'—'}</div>
+    ${c?.status==='PENDING'?`<button type="button" class="text-sky-300 py-2" onclick="trackRemoteCommand(${Number(club.id)},${Number(c.id)})">Jarayonni ko‘rish</button>`:''}
+    ${recoveryButtons(club.id)}
+  </section>`;
+}
+
+window.clubAction=async function(button,clubId,action){
+  if(button.disabled)return;
+  const days=Number(document.getElementById('inputExtensionDays')?.value);
+  if(action==='EXTEND' && (!Number.isInteger(days)||days<1||days>3650))return showRemoteToast('1–3650 kun kiriting.');
+  const payload=action==='EXTEND'?{days}:action==='LOCK'?{reason:document.getElementById('lockReason')?.value}:{};
+  if(!['DIAGNOSE_SERVER','SYNC_LICENSE'].includes(action) && !confirm('Klub #'+clubId+' · '+button.textContent.trim()+(action==='EXTEND'?' (+'+days+' kun)':'')+'?'))return;
+  button.disabled=true;
+  const key=JSON.stringify([clubId,action,payload]);
+  if(button.dataset.request!==key){button.dataset.request=key;button.dataset.id=Array.from(crypto.getRandomValues(new Uint8Array(18)),b=>b.toString(16).padStart(2,'0')).join('');}
+  try{
+    const res=await fetch('/api/telemetry/commands/'+clubId,{method:'POST',headers:{'Content-Type':'application/json',
+      Authorization:'Bearer '+localStorage.getItem('softech_access_token')},signal:AbortSignal.timeout(15000),
+      body:JSON.stringify({action,payload,requestId:button.dataset.id})});
+    const data=await res.json();
+    if(!res.ok||!data.commandId)throw Error(data.error||'Buyruq tasdiqlanmadi.');
+    delete button.dataset.request;
+    window.trackRemoteCommand?.(clubId,data.commandId);
+    if(button.closest('#remoteCommandModal'))window.closeRemoteCommandModal();
+    window.refreshClubsDirectory?.();
+  }catch(error){showRemoteToast(error.name==='TimeoutError'?'Aloqa uzildi. Buyruq tarixini tekshiring.':error.message);}
+  finally{button.disabled=false;}
+};
 
 /**
  * 3. Kassa Serverini Qayta Ishga Tushirish Dialogi
@@ -136,7 +107,7 @@ function renderRestartDialog() {
       <div class="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 flex items-start gap-2">
         <span class="text-base leading-none">🔄</span>
         <p class="leading-relaxed">
-          Eng yangi release tekshiriladi. Yangisi bo‘lsa o‘rnatilib, server dasturi qayta ochiladi. Yuklash va o‘rnatish tugagach clientlar qayta ulanadi.
+          Qayta ishga tushirish joriy versiyani ochadi. Yangilash uchun alohida tugmani tanlang.
         </p>
       </div>
 
@@ -159,15 +130,7 @@ function renderRestartDialog() {
         <input type="hidden" id="inputRestartDelay" value="5" />
       </div>
 
-      <!-- Majburiy To'xtatish (Force Kill) -->
-      <label class="flex items-center gap-2.5 p-3 rounded-xl bg-zinc-900 border border-zinc-800 cursor-pointer select-none">
-        <input id="checkRestartForce" type="checkbox" checked class="w-4 h-4 rounded text-sky-500 bg-zinc-800 border-zinc-700 focus:ring-sky-500" />
-        <div class="text-xs">
-          <span class="text-white font-semibold block">Faol seanslar tugashini kutmaslik</span>
-          <span class="text-[10px] text-zinc-400 block">Saqlash amallari tugatiladi, so‘ng dastur qayta ochiladi</span>
-        </div>
-      </label>
-
+      <p class="text-xs text-amber-300">O‘rnatish va qayta ishga tushirish faol seanslar tugashini kutadi.</p>
       <!-- Sabab -->
       <div>
         <label class="block text-[11px] font-semibold text-zinc-300 mb-1">
@@ -393,43 +356,6 @@ window.generateRandomPassword = function() {
   }
 };
 
-window.setLicenseSubAction = function(action) {
-  triggerHaptic(10);
-  const hidden = document.getElementById('licenseSubAction');
-  const lockSec = document.getElementById('licenseLockSection');
-  const actSec = document.getElementById('licenseActivateSection');
-  const btnLock = document.getElementById('btnLicenseLock');
-  const btnAct = document.getElementById('btnLicenseActivate');
-
-  if (hidden) hidden.value = action;
-
-  if (action === 'LOCK') {
-    if (lockSec) lockSec.classList.remove('hidden');
-    if (actSec) actSec.classList.add('hidden');
-    if (btnLock) btnLock.className = 'py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 bg-rose-500/20 text-rose-400 border border-rose-500/30 shadow-sm';
-    if (btnAct) btnAct.className = 'py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 text-zinc-400 hover:text-white';
-  } else {
-    if (lockSec) lockSec.classList.add('hidden');
-    if (actSec) actSec.classList.remove('hidden');
-    if (btnLock) btnLock.className = 'py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 text-zinc-400 hover:text-white';
-    if (btnAct) btnAct.className = 'py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 shadow-sm';
-  }
-};
-
-window.selectExtensionDays = function(days) {
-  triggerHaptic(10);
-  const input = document.getElementById('inputExtensionDays');
-  if (input) input.value = days;
-
-  document.querySelectorAll('.btn-ext-days').forEach(btn => {
-    if (btn.textContent.includes(days + ' kun') || (days === 365 && btn.textContent.includes('1 yil'))) {
-      btn.className = 'btn-ext-days py-2 rounded-xl text-xs font-bold border border-emerald-500/30 bg-emerald-500/20 text-emerald-300';
-    } else {
-      btn.className = 'btn-ext-days py-2 rounded-xl text-xs font-bold border border-zinc-700 bg-zinc-800 text-zinc-300';
-    }
-  });
-};
-
 window.selectRestartDelay = function(seconds) {
   triggerHaptic(10);
   const input = document.getElementById('inputRestartDelay');
@@ -465,58 +391,16 @@ window.selectBroadcastTarget = function(target) {
 // 3. API SUBMIT HANDLERS
 // ============================================================================
 
-window.handleLicenseSubmit = async function(e) {
-  e.preventDefault();
-  triggerHaptic([20, 40]);
-
-  const clubId = remoteControlState.activeClubId;
-  const actionType = document.getElementById('licenseSubAction').value; // 'LOCK' | 'ACTIVATE'
-  const contactPhone = document.getElementById('inputLockPhone')?.value || '+998 95 222 06 44, +998 99 563 45 16';
-  const extensionDays = document.getElementById('inputExtensionDays')?.value || 30;
-
-  const isLocking = actionType === 'LOCK';
-  if (isLocking && !confirm(`${remoteControlState.activeClubName} litsenziyasini rostdan ham to'xtatmoqchimisiz? Kassir ekrani qizil blokirovkaga tushadi.`)) {
-    return;
-  }
-
-  showRemoteToast(isLocking ? "🔒 Litsenziya bloklanmoqda..." : "🟢 Litsenziya faollashtirilmoqda...");
-
-  try {
-    const token = localStorage.getItem('softech_access_token');
-    const res = await fetch(`/api/telemetry/commands/${clubId}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        action: isLocking ? 'LOCK_CLUB_LICENSE' : 'UNLOCK_CLUB_LICENSE',
-        payload: isLocking ? { contactPhone } : { extensionDays }
-      })
-    });
-
-    const data = await res.json();
-    if (data.success) {
-      showRemoteToast(`✓ ${data.message || (isLocking ? 'Litsenziya bloklandi.' : 'Litsenziya faollashtirildi.')}`);
-      closeRemoteCommandModal();
-      if (typeof window.refreshDashboardData === 'function') window.refreshDashboardData();
-      if (typeof window.refreshClubsDirectory === 'function') window.refreshClubsDirectory();
-    } else {
-      showRemoteToast(`Xatolik: ${data.error}`);
-    }
-  } catch (err) {
-    showRemoteToast("Tarmoq xatosi");
-  }
-};
-
 window.handleRestartSubmit = async function(e, commandType = 'RESTART_SERVER') {
   e.preventDefault();
   if (!['RESTART_SERVER', 'FORCE_UPDATE', 'FORCE_CLIENT_UPDATE'].includes(commandType)) return;
   triggerHaptic([30, 50]);
 
   const clubId = remoteControlState.activeClubId;
+  if(remoteControlState.isSubmitting)return;
+  remoteControlState.isSubmitting=true;
   const delaySeconds = parseInt(document.getElementById('inputRestartDelay').value || 5, 10);
-  const force = document.getElementById('checkRestartForce').checked;
+  const force = false;
   const reason = document.getElementById('inputRestartReason').value;
 
   showRemoteToast("🔄 Qayta ishga tushirish signali yuborilmoqda...");
@@ -524,12 +408,14 @@ window.handleRestartSubmit = async function(e, commandType = 'RESTART_SERVER') {
   try {
     const token = localStorage.getItem('softech_access_token');
     const res = await fetch(`/api/telemetry/commands/${clubId}`, {
+      signal:AbortSignal.timeout(15000),
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`
       },
       body: JSON.stringify({
+        requestId:Array.from(crypto.getRandomValues(new Uint8Array(18)),b=>b.toString(16).padStart(2,'0')).join(''),
         action: commandType,
         payload: { delaySeconds, force, reason }
       })
@@ -545,7 +431,7 @@ window.handleRestartSubmit = async function(e, commandType = 'RESTART_SERVER') {
     }
   } catch (err) {
     showRemoteToast("Tarmoq xatosi");
-  }
+  }finally{remoteControlState.isSubmitting=false;}
 };
 
 window.handleBroadcastSubmit = async function(e) {

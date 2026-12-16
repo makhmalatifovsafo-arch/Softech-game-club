@@ -45,17 +45,23 @@ public static class UpdateStorage
             throw new IOException("Yangilanish uchun diskda bo'sh joy yetarli emas. Joy bo'shatib qayta urinib ko'ring.");
     }
 
-    public static async Task DownloadAsync(Stream source, string destination, long? length, CancellationToken token)
+    public static async Task DownloadAsync(Stream source, string destination, long? length, CancellationToken token, long offset=0, Action<int>? progress=null)
     {
         if (length < 0 || length > MaxDownloadBytes) throw new InvalidDataException("Update download is too large.");
         string directory = Path.GetDirectoryName(destination)!;
-        EnsureFreeSpace(directory, length ?? 0);
-        await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        if(offset<0 || (offset>0 && (length==null || offset>=length || new FileInfo(destination).Length!=offset)))
+            throw new InvalidDataException("Invalid partial download.");
+        EnsureFreeSpace(directory, (length ?? 0)-offset);
+        await using var output = new FileStream(destination, offset>0 ? FileMode.Append : FileMode.CreateNew, FileAccess.Write, FileShare.None);
         byte[] buffer = new byte[64 * 1024];
-        long total = 0, checkedAt = 0;
+        long total = offset, checkedAt = 0;
         int count;
-        while ((count = await source.ReadAsync(buffer, token)) != 0)
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+        while (true)
         {
+            idle.CancelAfter(TimeSpan.FromSeconds(90));
+            count = await source.ReadAsync(buffer,idle.Token);
+            if(count==0)break;
             total += count;
             if (total > MaxDownloadBytes || (length.HasValue && total > length.Value))
                 throw new InvalidDataException("Update download exceeds its size limit.");
@@ -65,6 +71,7 @@ public static class UpdateStorage
                 checkedAt = total;
             }
             await output.WriteAsync(buffer.AsMemory(0, count), token);
+            if(length>0)progress?.Invoke((int)(100*total/length.Value));
         }
         if (length.HasValue && total != length.Value) throw new InvalidDataException("Incomplete update download.");
     }

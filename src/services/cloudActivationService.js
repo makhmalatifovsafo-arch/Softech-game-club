@@ -115,7 +115,8 @@ export class CloudActivationService {
     const club = await this.byHwid(hwid);
     if (!club) return { success: true, status: 'NONE' };
     if (club.status === 'PENDING') return { success: true, status: 'PENDING' };
-    if (!['ACTIVE','TRIAL'].includes(club.status) || Date.parse(club.license_expires_at) <= Date.now()) return { success: true, status: 'REJECTED', reason: club.block_reason || 'Litsenziya faol emas yoki muddati tugagan.' };
+    if (!['ACTIVE','TRIAL'].includes(club.status)) return {success:true,status:'REJECTED',code:'REMOTE_BLOCKED',reason:club.block_reason || 'Klub superadmin tomonidan bloklangan.'};
+    if (!(Date.parse(club.license_expires_at)>Date.now())) return {success:true,status:'REJECTED',code:'LICENSE_EXPIRED',reason:'Litsenziya muddati tugagan.'};
     return { success: true, status: 'APPROVED', club: { id: club.id, name: club.name }, signedLicense: signClubLicense(club, hwid) };
   }
 }

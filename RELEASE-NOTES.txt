@@ -1,3 +1,13 @@
+2026-12-16: 1.3.13 Club login recovery and reliable Windows updates
+- Reconcile signed license renewals with the correct local club and show
+  actionable diagnostics when cashier login is blocked.
+- Preserve existing club setup, room tariffs and active sessions during
+  recovery. A confirmed administrator ban continues to lock the club.
+- Retry interrupted server and client downloads, resume where supported
+  and verify package integrity before installation.
+- Remote diagnostics and recovery require the matching cloud API and
+  database migration. Schedule the first upgrade outside active sessions.
+
 2026-11-21: 1.3.12 group bookings and accurate prepaid refunds
 - Split a group booking deposit across selected PCs and show shared check-in
   and checkout amounts in the cashier and mobile interfaces.

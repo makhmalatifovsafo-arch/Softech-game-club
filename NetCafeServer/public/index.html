@@ -8111,7 +8111,7 @@
       button.disabled = busy || !status.isStaged || status.isDownloading;
       button.textContent = busy ? "O'rnatilmoqda..." : "Yangilanishni o'rnatish";
       document.getElementById('sidebarUpdateStatus').textContent = busy ? 'Server yangilanmoqda, biroz kuting...' :
-        status.isDownloading ? 'Yuklanmoqda...' : status.error ? status.error :
+        status.isDownloading ? (status.totalBytes ? 'Yuklanmoqda · '+Math.floor(100*status.downloadedBytes/status.totalBytes)+'%' : 'Yuklanmoqda…') : status.error ? status.error :
         status.isStaged ? "O'rnatishga tayyor" : 'Yangilanish tayyorlanmoqda...';
     }
 
@@ -8214,12 +8214,12 @@
           try {
             const health = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
             const result = await health.json();
-            if (health.ok && result.version === target) { window.location.reload(); return; }
+            if (health.ok && !result.updatePending && result.version === target) { window.location.reload(); return; }
           } catch {}
         }
         throw new Error('Server qayta ochilishi tasdiqlanmadi. Yangilanish holatini tekshiring.');
       } catch (error) { showToast(error.message, 'error'); }
-      finally { manualUpdateInFlight = false; await checkServerUpdates(); renderUpdateBadge(currentServerUpdateStatus); }
+      finally { manualUpdateInFlight = false; renderUpdateBadge(currentServerUpdateStatus); await checkServerUpdates(); }
     }
     setInterval(checkServerUpdates, 10000);
 

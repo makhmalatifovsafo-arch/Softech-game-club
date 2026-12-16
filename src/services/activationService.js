@@ -243,7 +243,7 @@ export class ActivationService {
     const club = db.prepare('SELECT * FROM clubs WHERE hardware_fingerprint = ?').get(hardwareFingerprint);
     if (club) {
       try { return { success: true, status: 'APPROVED', club: { id: club.id, name: club.name }, signedLicense: signClubLicense(club, hardwareFingerprint) }; }
-      catch (error) { return { success: true, status: 'REJECTED', reason: error.message }; }
+      catch (error) { return { success:true,status:'REJECTED',code:['ACTIVE','TRIAL'].includes(club.status)?'LICENSE_EXPIRED':'REMOTE_BLOCKED',reason:error.message }; }
     }
     const request = db.prepare('SELECT * FROM activation_requests WHERE hardware_fingerprint = ? ORDER BY id DESC LIMIT 1').get(hardwareFingerprint);
     return { success: true, status: request?.status === 'REJECTED' ? 'REJECTED' : request ? 'PENDING' : 'NONE', reason: request?.rejection_reason };
@@ -488,12 +488,13 @@ export class ActivationService {
   /**
    * 9. QULFDAN CHIQARISH (Litsenziyani qayta tiklash va muddat uzaytirish)
    */
-  static async liftLockdown(clubId, { days = 30 } = {}) {
+  static async liftLockdown(clubId) {
     this.initSchema();
     const club = db.prepare('SELECT * FROM clubs WHERE id = ?').get(clubId);
     if (!club) throw new Error(`Klub topilmadi (ID: ${clubId})`);
 
-    const newExpIso = new Date(Date.now() + parseInt(days, 10) * 24 * 3600 * 1000).toISOString();
+    const newExpIso=club.license_expires_at;
+    if(!(Date.parse(newExpIso)>Date.now()))throw Error('Avval obunani uzaytiring.');
 
     db.prepare(`
       UPDATE clubs 
@@ -504,7 +505,7 @@ export class ActivationService {
     db.prepare(`
       INSERT INTO remote_commands (club_id, command_type, payload, status)
       VALUES (?, 'UNLOCK_CLUB_LICENSE', ?, 'PENDING')
-    `).run(clubId, JSON.stringify({ days, expiresAt: newExpIso, timestamp: Date.now() }));
+    `).run(clubId, JSON.stringify({ expiresAt: newExpIso, timestamp: Date.now() }));
 
     const hwidKey = club.hardware_fingerprint ? `hwid:${club.hardware_fingerprint}` : null;
     const ws = (hwidKey ? this.getSocket(hwidKey) : null) || this.getSocket(`club:${club.id}`);
@@ -525,7 +526,7 @@ export class ActivationService {
 
     try {
       await TelegramBotService.sendMessage(
-        `✅ <b>QULFDAN CHIQARILDI (LITSENZIYA FAOLLASHTIRILDI)!</b>\n🏢 Klub: <b>${escapeHtml(club.name)}</b>\n📅 Yangi muddat: +${days} kun (${newExpIso.slice(0, 10)})`
+        `✅ <b>QULFDAN CHIQARILDI (LITSENZIYA FAOLLASHTIRILDI)!</b>\n🏢 Klub: <b>${escapeHtml(club.name)}</b>\n📅 Amal qilish muddati (${newExpIso.slice(0, 10)})`
       );
     } catch (err) {}
 
@@ -535,7 +536,7 @@ export class ActivationService {
       clubId,
       status: 'ACTIVE',
       newExpiresAt: newExpIso,
-      message: `Klub qulfdan chiqarildi va ${days} kunga faollashtirildi.`
+      message: `Klub blokdan chiqarildi. Muddat o‘zgarmadi.`
     };
   }
 }

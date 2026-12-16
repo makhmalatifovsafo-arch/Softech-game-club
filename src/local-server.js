@@ -282,8 +282,11 @@ const server = http.createServer(async (req, res) => {
           });
         } else if (action === 'LOCK_CLUB_LICENSE' || action === 'LOCK') {
           result = RemoteControlService.setLicenseStatus(clubId, 'LOCK', payload);
-        } else if (action === 'UNLOCK_CLUB_LICENSE' || action === 'ACTIVATE') {
-          result = RemoteControlService.setLicenseStatus(clubId, 'ACTIVATE', payload);
+        } else if (['UNLOCK_CLUB_LICENSE','UNLOCK','ACTIVATE','EXTEND'].includes(action)) {
+          result = RemoteControlService.setLicenseStatus(clubId,action==='UNLOCK_CLUB_LICENSE'?'UNLOCK':action,payload);
+        } else if(['DIAGNOSE_SERVER','RECOVER_CLUB','SYNC_LICENSE','FORCE_CLIENT_UPDATE'].includes(action)){
+          const cmd=TelemetryService.queueRemoteCommand(clubId,action,payload);
+          result={success:true,commandId:cmd.id};
         } else if (action === 'RESTART_SERVER') {
           result = RemoteControlService.restartServer(clubId, payload);
         } else if (action === 'FORCE_UPDATE') {
@@ -406,15 +409,8 @@ const server = http.createServer(async (req, res) => {
         const reason = data.reason || (action === 'LOCK' ? "Oylik obuna to'lovi to'lanmagan" : "Litsenziya faollashtirildi");
 
         let result;
-        if (action === 'UNLOCK' || action === 'ACTIVATE') {
-          // A) Qulfdan chiqarish
-          result = await ActivationService.liftLockdown(clubId, data);
-          if (SupabaseCloudService.isConfigured()) await SupabaseCloudService.unblockClub(clubId, data.days || 30);
-        } else {
-          // B) Zalni bloklash (Kill-Switch)
-          result = await ActivationService.dispatchKillSwitch(clubId, { ...data, reason });
-          if (SupabaseCloudService.isConfigured()) await SupabaseCloudService.blockClub(clubId, reason);
-        }
+        if(!['LOCK','UNLOCK','ACTIVATE'].includes(action))throw Error('Noma’lum amal.');
+        result=RemoteControlService.setLicenseStatus(clubId,action,{reason});
 
         return sendJson(res, 200, result);
       } catch (err) {

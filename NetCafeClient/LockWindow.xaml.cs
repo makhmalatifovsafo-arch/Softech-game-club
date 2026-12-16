@@ -258,6 +258,8 @@ public partial class LockWindow : Window, INotifyPropertyChanged
     // -------------------------------------------------------------------------
     private void ClockTimer_Tick(object? sender, EventArgs e)
     {
+        var percent=NetCafeClient.Services.AutoUpdateService.Instance.DownloadPercent;
+        TxtDownload.Text=percent>=0 ? $"Yuklanmoqda · {percent}%" : "";
         UpdateClockAndDate();
     }
 

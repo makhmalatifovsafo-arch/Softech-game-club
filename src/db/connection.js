@@ -81,32 +81,36 @@ export function initDatabase() {
     db.exec(schemaSql);
   }
 
+  if(!db.prepare('PRAGMA table_info(clubs)').all().some(c=>c.name==='recovery_health'))
+    db.exec('ALTER TABLE clubs ADD COLUMN recovery_health TEXT');
   // remote_commands jadvali constraint migratsiyasi
   try {
     const tableSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='remote_commands'").get();
-    if (tableSql && tableSql.sql && !tableSql.sql.includes('FORCE_CLIENT_UPDATE')) {
+    if (tableSql && tableSql.sql && !tableSql.sql.includes('RECOVER_CLUB')) {
       db.exec(`
-        PRAGMA foreign_keys = OFF;
+        PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE;
         CREATE TABLE remote_commands_v2 (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             club_id INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
             command_type TEXT NOT NULL 
-                CHECK(command_type IN ('RESET_ADMIN_PASSWORD', 'LOCK_CLUB_LICENSE', 'UNLOCK_CLUB_LICENSE', 'FORCE_UPDATE', 'FORCE_CLIENT_UPDATE', 'RESTART_SERVER', 'BROADCAST_ANNOUNCEMENT')),
+                CHECK(command_type IN ('RESET_ADMIN_PASSWORD', 'LOCK_CLUB_LICENSE', 'UNLOCK_CLUB_LICENSE', 'FORCE_UPDATE', 'DIAGNOSE_SERVER', 'RECOVER_CLUB', 'SYNC_LICENSE', 'FORCE_CLIENT_UPDATE', 'RESTART_SERVER', 'BROADCAST_ANNOUNCEMENT')),
             payload TEXT NOT NULL DEFAULT '{}',
             status TEXT NOT NULL DEFAULT 'PENDING' 
                 CHECK(status IN ('PENDING', 'EXECUTED', 'FAILED')),
             executed_at DATETIME,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
-        INSERT OR IGNORE INTO remote_commands_v2 SELECT * FROM remote_commands;
+        INSERT INTO remote_commands_v2 SELECT * FROM remote_commands;
         DROP TABLE remote_commands;
         ALTER TABLE remote_commands_v2 RENAME TO remote_commands;
         CREATE INDEX IF NOT EXISTS idx_remote_commands_club_status ON remote_commands(club_id, status);
-        PRAGMA foreign_keys = ON;
+        COMMIT; PRAGMA foreign_keys = ON;
       `);
       console.log('🔄 [Database] remote_commands jadvali muvaffaqiyatli yangilandi.');
     }
   } catch (err) {
+    if(db.isTransaction)db.exec('ROLLBACK');
+    db.exec('PRAGMA foreign_keys=ON');
     console.warn('⚠️ [Database] remote_commands migratsiya ogohlantirishi:', err.message);
   }
 

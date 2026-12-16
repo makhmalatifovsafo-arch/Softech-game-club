@@ -202,14 +202,14 @@ export class SessionScheduler {
   /**
    * Favqulodda barcha seanslarni to'xtatish va mijozlarni qulflash (Remote Kill-Switch uchun)
    */
-  static dropAllActiveSessions(reason = 'LOCKED_BY_ADMIN') {
+  static dropAllActiveSessions(reason = 'LOCKED_BY_ADMIN',clubId=null) {
     try {
       const activeSessions = db.prepare(`
         SELECT s.*, c.pc_number
         FROM sessions s 
         JOIN computers c ON s.computer_id = c.id 
-        WHERE s.status = 'ACTIVE'
-      `).all();
+        WHERE s.status = 'ACTIVE' AND (? IS NULL OR s.club_id=?) AND c.club_id=s.club_id
+      `).all(clubId,clubId);
 
       for (const session of activeSessions) {
         db.exec('BEGIN IMMEDIATE');

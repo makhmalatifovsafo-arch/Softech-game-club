@@ -2,6 +2,7 @@ import { ensureLocalOwner } from './services/localOwnerSetup.js';
 import { initializeMoneyOperations } from './services/moneyOperations.js';
 import { initializeBookings } from './services/bookingSchema.js';
 import { initializeTransferHistory } from './services/sessionTransferHistory.js';
+import { initializeBinding } from './services/clubRecovery.js';
 import { initializeClubSetup } from './services/clubSetup.js';
 import { initializeRoomTariffs } from './services/roomTariffs.js';
 import { claimServerInstance } from './services/serverInstance.js';
@@ -53,6 +54,7 @@ export function initDatabase() {
   initializeMoneyOperations(db);
   initializeBookings(db);
   initializeTransferHistory(db);
+  initializeBinding(db);
   initializeClubSetup(db, { existingInstallation: existingDatabase });
   initializeRoomTariffs(db);
   seedInitialData();
@@ -691,39 +693,8 @@ function seedInitialData() {
     console.log('⏱️ [Database] Boshlang\'ich ochiq smena (club_id=1, 250,000 UZS kassa) yaratildi.');
   }
 
-  // 10. Kompyuterlarga zone_id biriktirish va Boshlang'ich Xona Tariflari
-  try {
-    const existingZones = db.prepare('SELECT id FROM zones WHERE club_id = 1').all();
-    if (existingZones && existingZones.length > 0) {
-      const zoneIds = new Set(existingZones.map(z => z.id));
-      const zoneTariffCountRow = db.prepare('SELECT COUNT(*) as count FROM tariffs WHERE zone_id IS NOT NULL').get();
-      if (!zoneTariffCountRow || Number(zoneTariffCountRow.count) === 0) {
-        const insertZoneTariff = db.prepare(`
-          INSERT INTO tariffs (id, club_id, zone_id, name, price_per_hour, start_time, end_time, days_of_week, is_vip_postpaid_allowed, type, is_active)
-          VALUES (?, 1, ?, ?, ?, ?, ?, '[1,2,3,4,5,6,7]', ?, 'HOURLY', 1)
-        `);
-
-        if (zoneIds.has(1)) {
-          insertZoneTariff.run('zt_1_day', 1, 'Kunduzgi (Arena)', 12000, '10:00', '18:00', 1);
-          insertZoneTariff.run('zt_1_night', 1, 'Kechki / Tun (Arena)', 16000, '18:00', '10:00', 1);
-        }
-        if (zoneIds.has(2)) {
-          insertZoneTariff.run('zt_2_day', 2, 'Kunduzgi (Asosiy Zal)', 8000, '10:00', '18:00', 1);
-          insertZoneTariff.run('zt_2_night', 2, 'Kechki / Tun (Asosiy Zal)', 12000, '18:00', '10:00', 1);
-        }
-        if (zoneIds.has(3)) {
-          insertZoneTariff.run('zt_3_day', 3, 'Kunduzgi (VIP)', 15000, '10:00', '18:00', 1);
-          insertZoneTariff.run('zt_3_night', 3, 'Kechki / Tun (VIP)', 22000, '18:00', '10:00', 1);
-        }
-        if (zoneIds.has(4)) {
-          insertZoneTariff.run('zt_4_day', 4, 'Kunduzgi (PS5)', 20000, '10:00', '18:00', 1);
-          insertZoneTariff.run('zt_4_night', 4, 'Kechki / Tun (PS5)', 30000, '18:00', '10:00', 1);
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('Initial PC zone sync notice:', err.message);
-  }
+  // Room IDs carry no pricing semantics. A legacy room may intentionally
+  // use the club schedule; only explicit setup or a manager can assign a rate.
 }
 
 /**

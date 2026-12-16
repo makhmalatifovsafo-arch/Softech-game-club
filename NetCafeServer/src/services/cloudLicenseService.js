@@ -18,7 +18,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 import { ClientManager } from './clientManager.js';
-import { SessionScheduler } from './sessionScheduler.js';
+import { snapshot } from './databaseBackup.js';
+import { inspectClub } from './clubRecovery.js';
 import { LicenseManager } from './licenseManager.js';
 import { db } from '../db.js';
 import { readServerConfig } from './serverConfig.js';
@@ -59,7 +60,7 @@ export class CloudLicenseService {
 
     this.supabaseUrl = process.env.SUPABASE_URL || config.supabaseUrl || 'https://xyzcompany.supabase.co';
     this.supabaseAnonKey = process.env.SUPABASE_ANON_KEY || config.supabaseAnonKey || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.mock_key_softech_2026';
-    this.clubId = parseInt(process.env.CLUB_ID || config.clubId || 0, 10);
+    this.clubId = Number(LicenseManager.licenseData?.clubId || config.clubId || 0);
 
     return {
       supabaseUrl: this.supabaseUrl,
@@ -74,7 +75,7 @@ export class CloudLicenseService {
   static async init() {
     if (this.isInitialized) return;
     this.loadConfig();
-    if (!this.clubId) return;
+    if (!this.clubId || !LicenseManager.licenseData) return;
 
     console.log('================================================================');
     console.log('⚡ [Supabase-License] Bulut Litsenziya va Kill-Switch servisi yuklanmoqda...');
@@ -169,32 +170,14 @@ export class CloudLicenseService {
         console.log(`📡 [Supabase-Realtime] Club channel holati: ${status}`);
       });
 
-    // B) remote_commands jadvalidagi INSERT hodisalari (Instant Action Triggers)
-    this.commandsRealtimeChannel = this.supabase
-      .channel(`club-commands-channel-${this.clubId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'remote_commands',
-          filter: `club_id=eq.${this.clubId}`
-        },
-        (payload) => {
-          console.log(`🚨 [Supabase-Realtime] Yangi masofaviy buyruq:`, payload.new?.command);
-          this.handleRemoteCommand(payload.new);
-        }
-      )
-      .subscribe((status) => {
-        console.log(`⚡ [Supabase-Realtime] Commands channel holati: ${status}`);
-      });
+    // Command rows are consumed only through the signed heartbeat protocol.
   }
 
   /**
    * 5. clubs qatori yangilanganda reaksiya
    */
   static handleClubRowUpdate(clubRow) {
-    if (!clubRow) return;
+    if (Number(clubRow?.id)!==this.clubId) return;
 
     const newStatus = (clubRow.status || '').toUpperCase();
     const reason = clubRow.block_reason || clubRow.lock_reason || "Dastur litsenziyasi to'xtatilgan. Bog'lanish: +998 95 222 06 44, +998 99 563 45 16";
@@ -209,41 +192,15 @@ export class CloudLicenseService {
   /**
    * 6. remote_commands jadvalidan buyruq kelganda
    */
-  static async handleRemoteCommand(commandRow) {
-    if (!commandRow) return;
-
-    const cmd = (commandRow.command || commandRow.action || '').toUpperCase();
-    const reason = commandRow.reason || commandRow.payload?.reason || "Dastur litsenziyasi to'xtatilgan. Bog'lanish: +998 95 222 06 44, +998 99 563 45 16";
-
-    if (cmd === 'LOCK_DOWN' || cmd === 'LOCK' || cmd === 'EMERGENCY_LOCKDOWN') {
-      this.executeLockdown('REMOTE_LOCKDOWN_COMMAND', reason);
-      await this.markCommandExecuted(commandRow.id);
-    } else if (cmd === 'UNLOCK' || cmd === 'ACTIVATE') {
-      this.liftLockdown();
-      await this.markCommandExecuted(commandRow.id);
-    }
+  static confirmApproval(payload) {
+    if(!LicenseManager.isOperational() || payload!==LicenseManager.licenseData)return;
+    const blocked=this.isBlocked();
+    this.isBlockedState=false; this.status='ACTIVE'; this.lockReason=''; this.lockMessage='';
+    if(blocked)ClientManager.broadcast('LOCKDOWN_LIFTED',{status:'ACTIVE',timestamp:Date.now()});
   }
 
-  static async markCommandExecuted(commandId) {
-    if (!this.supabase || !commandId) return;
-    try {
-      await this.supabase
-        .from('remote_commands')
-        .update({
-          status: 'EXECUTED',
-          executed_at: new Date().toISOString()
-        })
-        .eq('id', commandId);
-    } catch (err) {}
-  }
-
-  /**
-   * 7. SHOSHILINCH BLOKLASH IJROSI (KILL-SWITCH)
-   * a) Broadcast FORCE_CLIENT_LOCKDOWN immediately to all connected NetCafeClient kiosks.
-   * b) Block all active cashier session actions (return HTTP 403: "License Suspended").
-   * c) Render unbypassable modal on Cashier Cockpit: "Dastur litsenziyasi to'xtatilgan. Bog'lanish: +998 95 222 06 44, +998 99 563 45 16".
-   */
   static executeLockdown(reasonCode, customMessage) {
+    if(this.isBlocked() && this.lockReason===reasonCode)return;
     this.isBlockedState = true;
     this.status = 'BLOCKED';
     this.lockReason = reasonCode || 'LICENSE_SUSPENDED';
@@ -254,13 +211,6 @@ export class CloudLicenseService {
     console.error(`⚠️ Sabab: ${this.lockReason}`);
     console.error(`📢 Xabar: ${this.lockMessage}`);
     console.error('================================================================');
-
-    // 1. Barcha aktiv seanslarni to'xtatish
-    try {
-      SessionScheduler.dropAllActiveSessions();
-    } catch (err) {
-      console.warn('⚠️ Seanslarni yopishda xatolik:', err.message);
-    }
 
     // 2. Barcha mijoz kompyuterlariga SUPER_ADMIN_LOCKDOWN yuborish
     try {
@@ -292,29 +242,8 @@ export class CloudLicenseService {
    * 8. Blokdan chiqarish (Qulfdan chiqarish)
    */
   static liftLockdown() {
-    if (!this.isBlockedState && this.status === 'ACTIVE') return;
-
-    this.isBlockedState = false;
-    this.status = 'ACTIVE';
-    this.lockReason = '';
-    this.lockMessage = '';
-
-    console.log('================================================================');
-    console.log('✅ [CloudLicense] Klub litsenziyasi QAYTA FAOLLASHTIRILDI!');
-    console.log('================================================================');
-
-    try {
-      LicenseManager.loadAndVerifyLocalLicense();
-    } catch (err) {}
-
-    // Mijozlarga qulfdan chiqish haqida xabar berish
-    try {
-      ClientManager.broadcast('LOCKDOWN_LIFTED', {
-        status: 'ACTIVE',
-        message: "Litsenziya faollashtirildi.",
-        timestamp: Date.now()
-      });
-    } catch (err) {}
+    // Realtime ACTIVE alone is neither a signed renewal nor a clock check.
+    void LicenseManager.checkApprovalStatus();
   }
 
   /**
@@ -338,6 +267,48 @@ export class CloudLicenseService {
     return this.staffSync();
   }
 
+  static async recover(command,phase) {
+    const fail=message=>({ready:false,message});
+    const license=LicenseManager;
+    if(command.action==='LOCK_CLUB_LICENSE'){
+      const locked=!license.isOperational() && ['REMOTE_BLOCKED','LOCKED_BY_ADMIN'].includes(license.lockReason);
+      return {ready:locked,message:locked?'Server blokni tasdiqladi.':'Blok tasdiqlanmadi. Joriy holatni tekshiring.'};
+    }
+    const config=readServerConfig(CONFIG_FILE);
+    if(Number(config.clubId)!==command.clubId || (process.env.CLUB_ID && Number(process.env.CLUB_ID)!==command.clubId))
+      return fail('Server sozlamasi va klub raqami mos emas.');
+    const previous=inspectClub(db,license,{blocked:this.isBlocked(),deep:true});
+    // Only a known, additive setup migration can justify automatic restart.
+    // Integrity failures, unknown schema changes and a missing DB need review.
+    if(previous.issues.some(issue=>/Migratsiya|SQLite/.test(issue))){
+      if(command.action!=='RECOVER_CLUB' || previous.issues.some(issue=>!/^Migratsiya kerak \(club_setup_(drafts|receipts)\)$/.test(issue)))
+        return fail(previous.issues.join('. '));
+      if(ServerUpdater.getActiveSessionsCount()!==0)return fail('Faol seans mavjud. Seanslar tugagach tiklashni takrorlang.');
+      if(!['ACTIVE','TRIAL'].includes(command.cloudStatus)||!(await license.checkApprovalStatus())||this.isBlocked())
+        return fail('Qayta ishga tushirish uchun bulut tasdig‘i olinmadi.');
+      snapshot(path.resolve(__dirname,'../../netcafe.db'),'setup');
+      return {restartRequired:true};
+    }
+    if(command.action!=='DIAGNOSE_SERVER'){
+      if(!['ACTIVE','TRIAL'].includes(command.cloudStatus))return fail('Klub faol emas. Superadmin litsenziyani tekshirsin.');
+      await phase('RECOVERING','Imzolangan litsenziya va xodimlar sinxronlanmoqda.');
+      // Recovery never sets a cloud status or extends a subscription. Re-read
+      // the authoritative state after delivery, including any later ban.
+      if(Date.now()>=command.validUntil || !await license.checkApprovalStatus())
+        return fail(license.lockMessage||'Bulut litsenziyani tasdiqlamadi.');
+      if(command.action==='RECOVER_CLUB' && !(await this.syncStaffAccounts()).success)
+        return fail('Xodimlar holati bulutda tasdiqlanmadi.');
+    }
+    if(command.action==='DIAGNOSE_SERVER' && previous.issues.length)return fail(previous.issues.join('. '));
+    if(!license.loadAndVerifyLocalLicense() || this.isBlocked())return fail(license.lockMessage||'Litsenziya bloklangan.');
+    const report=inspectClub(db,license,{blocked:this.isBlocked(),deep:true});
+    if(Date.parse(command.cloudExpiry)!==Date.parse(report.expiresAt))return fail('Bulutdagi obuna o‘zgardi. Qayta tekshiring.');
+    if(!report.ready)return fail(report.issues.join('. '));
+    if(command.action==='RECOVER_CLUB')
+      db.prepare('UPDATE installation_binding SET requested_at=NULL WHERE local_id=1 AND cloud_id=? AND requested_at<=?').run(command.clubId,command.issuedAt);
+    return {ready:true,message:'Server, litsenziya va kassa tekshirildi. '+(previous.issues.length?'Oldingi holat — '+previous.issues.join(', '):'Muammo topilmadi.')};
+  }
+
   static async sendHeartbeat() {
     if(this.heartbeatInFlight || !LicenseManager.licenseData) return;
     this.heartbeatInFlight=true;
@@ -346,7 +317,13 @@ export class CloudLicenseService {
       // pc_number=0 is a legacy/layout placeholder, not a billable or manageable kiosk.
       // Keep the cloud inventory identical to GET /api/computers and local statistics.
       const pcs=db.prepare("SELECT c.*,s.ends_at FROM computers c LEFT JOIN sessions s ON s.id=c.current_session_id WHERE c.club_id=1 AND c.pc_number>0").all();
-      const payload={commandResults:commandResults(db,{currentVersion:ServerUpdater.currentVersion}),administratorRevision:getAdministratorRevision(db,LicenseManager.licenseData.clubId),managerRevision:getManagerRevision(db,LicenseManager.licenseData.clubId),clubId:LicenseManager.licenseData.clubId,signedLicense:LicenseManager.getSignedLicense(),
+      const health=inspectClub(db,LicenseManager,{blocked:this.isBlocked()});
+      health.latest=ServerUpdater.state.latestManifest?.version;
+      health.requestedAt=db.prepare('SELECT requested_at FROM installation_binding WHERE local_id=1').get()?.requested_at;
+      health.activeSessions=db.prepare("SELECT count(*) n FROM sessions WHERE club_id=1 AND status='ACTIVE'").get().n;
+      if(LicenseManager.lastApprovalError)health.issues.push('Bulut litsenziyasini tekshirib bo‘lmadi');
+      if(ServerUpdater.state.error)health.issues.push(/TIMEOUT|TIMEDOUT/i.test(ServerUpdater.state.error)?'Yangilanish manbasi javob bermadi (TIMEOUT)':'Yangilanish xatosi');
+      const payload={health,commandResults:commandResults(db,{currentVersion:ServerUpdater.currentVersion,clubId:this.clubId,cashierReady:()=>health.ready}),administratorRevision:getAdministratorRevision(db,LicenseManager.licenseData.clubId),managerRevision:getManagerRevision(db,LicenseManager.licenseData.clubId),clubId:LicenseManager.licenseData.clubId,signedLicense:LicenseManager.getSignedLicense(),
         appVersion:JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../package.json'),'utf8')).version,
         reportDate:report.from,todayRevenue:report.summary.salesRevenue,barRevenue:report.summary.barRevenue,
         totalSessionsCount:db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE club_id=1 AND date(started_at,'localtime')=?").get(report.from).n,
@@ -361,25 +338,33 @@ export class CloudLicenseService {
         body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)});
       if(!response.ok)throw new Error('HTTP '+response.status);
       const result=await response.json();
+      if(Number(result.clubId)!==Number(this.clubId))return;
+      if(['BLOCKED','SUSPENDED','SUSPENDED_PAYMENT','LOCKED_BY_ADMIN'].includes(result.clubStatus)) this.executeLockdown('REMOTE_BLOCKED',result.message);
       this.commandTask ??= applyCloudCommands(db,result.signedCommands,LicenseManager.licenseData,{
+        recover:(command,phase)=>this.recover(command,phase),
+        notify:async()=>{await new Promise(resolve=>setTimeout(resolve,50));await this.sendHeartbeat();},
         broadcast:message=>ClientManager.broadcast('CLOUD_ANNOUNCEMENT',message),
         updateClients:options=>{
           const target=String(options?.pcNumber||options?.computerId||'').trim();
           const clients=ClientManager.getAllClients().filter(client=>ClientManager.isConnected(client.pcId) && (!target ||
             String(client.pcId)===target || String(client.pcNumber)===target || String(client.name).toUpperCase()===target.toUpperCase()));
-          for(const client of clients)ClientManager.send(client.pcId,'FORCE_CLIENT_UPDATE',{
+          const allowed=new Set(pcs.map(pc=>pc.id));
+          return clients.filter(client=>allowed.has(client.pcId) && ClientManager.send(client.pcId,'FORCE_CLIENT_UPDATE',{
             reason:String(options?.reason||'Super Admin buyrug‘i').slice(0,200),commandId:Number(options?.commandId)||null,
             targetVersion:/^\d+\.\d+\.\d+$/.test(String(options?.targetVersion||''))?String(options.targetVersion):null
-          });
-          return clients.length;
+          })).map(client=>client.pcId);
         },
         hasActiveSessions:()=>Boolean(db.prepare("SELECT id FROM sessions WHERE status='ACTIVE' LIMIT 1").get()),
         maintain:(action,options,callbacks)=>{
           if(process.env.NODE_ENV==='test'||process.platform!=='win32')throw Error('Masofaviy o‘rnatish test/platformada o‘chirilgan.');
           return runRemoteMaintenance(action,options,{...callbacks,updater:ServerUpdater});
         }
-      }).catch(error=>console.warn('[Cloud command]',error.message)).finally(()=>{this.commandTask=null;});
-      if(['BLOCKED','SUSPENDED','SUSPENDED_PAYMENT','LOCKED_BY_ADMIN'].includes(result.clubStatus)) this.executeLockdown('REMOTE_BLOCKED',result.message);
+      }).catch(error=>console.warn('[Cloud command]',error.message)).finally(()=>{
+        this.commandTask=null;
+        if(result.signedCommands?.some(c=>['RECOVER_CLUB','SYNC_LICENSE','DIAGNOSE_SERVER','LOCK_CLUB_LICENSE','UNLOCK_CLUB_LICENSE'].includes(c.payload?.action)))
+          setTimeout(()=>this.sendHeartbeat(),500).unref();
+      });
+
       // Each account is independent: a manager collision must not prevent cashier delivery.
       for(const [envelope,apply] of [[result.managerAccount,applyManagerAccount],[result.administratorAccount,applyAdministratorAccount]]){
         if(envelope)try{apply(db,envelope,LicenseManager.licenseData);}catch(error){console.warn('[Staff account]',error.message);}

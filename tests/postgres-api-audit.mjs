@@ -24,7 +24,9 @@ const client={from(table){let operation='SELECT',values,filters=[],sort=table===
 };
 try{
  await db.exec('CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role BYPASSRLS;CREATE PUBLICATION supabase_realtime;');
- await db.exec(fs.readFileSync('supabase_schema.sql','utf8'));await db.exec(fs.readFileSync('migrations/20261031_cloud_audit.sql','utf8'));await db.exec(fs.readFileSync('migrations/20261031_mobile_relay.sql','utf8'));await db.exec(fs.readFileSync('migrations/20261031_mobile_relay.sql','utf8'));
+ await db.exec(fs.readFileSync('supabase_schema.sql','utf8'));
+ for(let n=0;n<2;n++)await db.exec(fs.readFileSync('migrations/20261216_club_recovery.sql','utf8'));
+ await db.exec(fs.readFileSync('migrations/20261031_cloud_audit.sql','utf8'));await db.exec(fs.readFileSync('migrations/20261031_mobile_relay.sql','utf8'));await db.exec(fs.readFileSync('migrations/20261031_mobile_relay.sql','utf8'));
  await db.exec("INSERT INTO clubs(id,name,slug,hardware_fingerprint,api_secret_token,total_workstations,tariff_type,tariff_fixed_price) VALUES(1,'API Club','api-club','HWID-API-TEST-123','private-test-token',24,'FIXED_MONTHLY',500000);");
  await db.exec(fs.readFileSync('migrations/20261110_mobile_dashboard.sql','utf8'));
  await db.exec(fs.readFileSync('migrations/20261114_client_fleet.sql','utf8'));await db.exec(fs.readFileSync('migrations/20261114_client_fleet.sql','utf8'));
@@ -101,8 +103,25 @@ try{
  assert.equal(corrected.body.dynamicRevenue.find(d=>d.date===reportDay).sessionsRevenue,7000);
  console.log('PASS PostgreSQL Super Admin reads the same canonical daily report as Manager, without counting deposits as games');
 
+ const remote=(action,params={},auth=true)=>api('/api/telemetry/commands/1','POST',{action,...params},auth);
+ assert.equal((await remote('RECOVER_CLUB',{},false)).status,401);
+ const job=await remote('RECOVER_CLUB',{requestId:'offline-recovery-01'});
+ assert.equal(job.status,200);
+ assert.equal((await remote('RECOVER_CLUB',{requestId:'offline-recovery-01'})).body.commandId,job.body.commandId);
+ const expires=async()=>Date.parse((await db.query('SELECT license_expires_at FROM clubs WHERE id=1')).rows[0].license_expires_at);
+ const until=await expires();
  assert.equal((await api('/api/telemetry/commands/1','POST',{action:'LOCK_CLUB_LICENSE',payload:{reason:'Test lock'}})).status,200);
  assert.equal((await db.query('SELECT status FROM clubs WHERE id=1')).rows[0].status,'BLOCKED');
+ assert.equal((await db.query('SELECT status FROM remote_commands WHERE id=$1',[job.body.commandId])).rows[0].status,'CANCELLED');
+ const extension={requestId:'extend-id-20261216',payload:{days:7}};
+ assert.equal((await remote('EXTEND',extension)).status,200);
+ assert.equal((await remote('EXTEND',extension)).status,200);
+ assert.equal(await expires(),until+7*86400000);
+ assert.equal((await db.query('SELECT status FROM clubs WHERE id=1')).rows[0].status,'BLOCKED');
+ assert.equal((await remote('UNLOCK',{payload:{extensionDays:99}})).status,200);
+ assert.equal(await expires(),until+7*86400000);
+ assert.equal((await remote('LOCK')).status,200);
+ console.log('PASS authenticated offline queue, later block cancellation, idempotent extension and unchanged unblock deadline');
  const {CloudActivationService}=await import('../src/services/cloudActivationService.js');
  const {TelegramBotService}=await import('../src/services/telegramBot.js');
  const originalSend=TelegramBotService.sendMessage,originalFetch=globalThis.fetch;

@@ -78,6 +78,16 @@ bool truncated=false;
 try { await UpdateStorage.DownloadAsync(new MemoryStream(new byte[100]),Path.Combine(storageRoot,"truncated.zip"),4096,CancellationToken.None); }
 catch(InvalidDataException){truncated=true;}
 Check(truncated,"Truncated download was accepted");
+string resumed=Path.Combine(storageRoot,"resumed.zip");
+File.WriteAllBytes(resumed,new byte[]{1,2,3});
+int percent=0;
+await UpdateStorage.DownloadAsync(new MemoryStream(new byte[]{4,5,6}),resumed,6,CancellationToken.None,3,value=>percent=value);
+Check(percent==100 && File.ReadAllBytes(resumed).SequenceEqual(new byte[]{1,2,3,4,5,6}),"Client resume or progress failed");
+bool mismatch=false;
+try{await UpdateStorage.DownloadAsync(new MemoryStream(new byte[]{7}),resumed,7,CancellationToken.None,2);}
+catch(InvalidDataException){mismatch=true;}
+Check(mismatch && new FileInfo(resumed).Length==6,"Invalid resume offset accepted");
+Console.WriteLine("PASS client resume and progress, stale offset rejected");
 bool oversized=false;
 string oversizedPath=Path.Combine(storageRoot,"oversized.zip");
 try { await UpdateStorage.DownloadAsync(new MemoryStream(),oversizedPath,UpdateStorage.MaxDownloadBytes+1,CancellationToken.None); }

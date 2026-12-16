@@ -19,7 +19,7 @@ export function requireSuperAdminAuth(req, res) {
   }
 
   const payload = verifyAccessToken(token);
-  if (!payload || !payload.sub) {
+  if (!payload || !payload.sub || payload.role!=='superadmin') {
     res.writeHead(401, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ success: false, error: 'Token yaroqsiz yoki muddati o\'tgan' }));
     return false;

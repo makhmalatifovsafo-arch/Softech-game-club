@@ -1,3 +1,4 @@
+import {recoveryCard,safeText} from './remoteControlModal.js';
 /**
  * Softech Super Admin — Individual Club Inspector View
  * Location: SoftechCloudAdmin/public/views/clubDetail.js
@@ -171,7 +172,7 @@ function renderOverviewHeader(club) {
       <!-- Club Title & City -->
       <div>
         <div class="flex items-center gap-2">
-          <h2 class="text-lg font-black text-white tracking-tight leading-snug">${club.name}</h2>
+          <h2 class="text-lg font-black text-white tracking-tight leading-snug">${safeText(club.name)}</h2>
           <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/20">
             📍 ${club.city || 'Toshkent'}
           </span>
@@ -179,7 +180,7 @@ function renderOverviewHeader(club) {
         <p class="text-xs text-zinc-400 mt-1 font-mono flex items-center gap-2">
           <span>LAN IP: <strong class="text-zinc-200">${club.server_lan_ip || '192.168.1.100'}</strong></span>
           <span class="text-zinc-600">•</span>
-          <span>v${club.server_version || '1.0.1'}</span>
+          <span>v${safeText(club.server_version || '—')}</span>
           <span class="text-zinc-600">•</span>
           <span class="text-emerald-400">Ping: ${isOnline ? (club.ping_ms == null ? 'O‘lchanmagan' : club.ping_ms + 'ms') : 'Uzilgan'}</span>
         </p>
@@ -224,7 +225,7 @@ function renderOverviewHeader(club) {
           <span class="text-base">🔐</span>
           <div>
             <span class="text-zinc-300 font-medium">Litsenziya muddati:</span>
-            <span class="text-[11px] text-zinc-500 block font-mono">${club.license_expires_at ? club.license_expires_at.slice(0, 10) : '2026-12-31'}</span>
+            <span class="text-[11px] text-zinc-500 block font-mono">${club.license_expires_at ? club.license_expires_at.slice(0, 10) : '—'}</span>
           </div>
         </div>
         <div>
@@ -239,7 +240,7 @@ function renderOverviewHeader(club) {
             <span class="text-base">🛡️</span>
             <div>
               <span class="text-xs font-bold text-white tracking-tight">Supabase Cloud Litsenziya & Kill-Switch</span>
-              <span class="text-[10px] text-zinc-400 block font-mono">HWID: <strong class="text-sky-400">${club.hardware_fingerprint || 'HWID-7521-4EC1-84CC-9559'}</strong></span>
+              <span class="text-[10px] text-zinc-400 block font-mono">HWID: <strong class="text-sky-400">${club.hardware_fingerprint || '—'}</strong></span>
             </div>
           </div>
           <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold ${club.status === 'BLOCKED' || club.status === 'SUSPENDED' || club.status === 'SUSPENDED_PAYMENT' || club.license_status === 'LOCKED_BY_ADMIN' ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40 animate-pulse' : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'}">
@@ -258,12 +259,12 @@ function renderOverviewHeader(club) {
               class="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-95 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition shadow-lg shadow-emerald-600/30"
             >
               <span>✅</span>
-              <span>QULFDAN CHIQARISH (+30 kun)</span>
+              <span>BLOKDAN CHIQARISH</span>
             </button>
           ` : `
             <button 
               type="button" 
-              onclick="openKillSwitchConfirmModal(${club.id}, '${club.name}')" 
+              onclick="openKillSwitchConfirmModal(${club.id}, ${safeText(JSON.stringify(String(club.name)))})"
               class="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-rose-600 to-red-700 hover:from-rose-500 hover:to-red-600 active:scale-95 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition shadow-lg shadow-rose-600/30"
             >
               <span>🚫</span>
@@ -655,6 +656,7 @@ export function renderClubInspectorView() {
     <div class="space-y-4 pb-24 animate-fade-in">
       <!-- 1. Club Overview Header -->
       ${renderOverviewHeader(club)}
+      ${recoveryCard(club)}
       <div data-server-diagnostics="${Number(club.id)}">${renderServerDiagnostics(clubInspectorState.diagnostic,clubInspectorState.diagnosticLoadState,Date.now(),club.last_heartbeat_at||club.last_heartbeat)}</div>
 
       <!-- Client fleet update must be reachable without discovering a hidden modal tab. -->
@@ -707,7 +709,7 @@ function renderKillSwitchModal() {
         </div>
 
         <div class="p-3 rounded-2xl bg-rose-950/30 border border-rose-500/30 text-xs text-rose-200 leading-relaxed space-y-1.5">
-          <p>⚠️ <strong>DIQQAT:</strong> Ushbu buyruq klub serveriga zudlik bilan WebSocket orqali yetib boradi va quyidagilarni amalga oshiradi:</p>
+          <p>⚠️ <strong>DIQQAT:</strong> Server aloqaga chiqqanda litsenziya holatini tekshiradi.</p>
           <ul class="list-disc list-inside text-[11px] text-zinc-300 space-y-0.5">
             <li>Barcha faol o'yin seanslari majburiy uziladi</li>
             <li>Barcha mijoz PC kompyuterlari bloklanadi</li>
@@ -912,11 +914,8 @@ window.triggerKillSwitchAction = async function(clubId, action, reason = '') {
     });
     const data = await res.json();
     if (data.success) {
-      showInspectorToast(action === 'LOCK' ? "🚨 Klub serveri va barcha mijoz PC lari BLOKLANDI!" : "✅ Klub litsenziyasi qayta faollashtirildi!");
-      if (clubInspectorState.clubData) {
-        clubInspectorState.clubData.license_status = (action === 'LOCK' ? 'BLOCKED' : 'ACTIVE');
-        clubInspectorState.clubData.status = (action === 'LOCK' ? 'BLOCKED' : 'ACTIVE');
-      }
+      if(data.commandId)window.trackRemoteCommand?.(clubId,data.commandId);
+      showInspectorToast('Bulut holati saqlandi. Server tasdig‘i kutilmoqda.');
       await fetchClubInspectorData(clubId);
       renderClubInspectorView();
     } else {

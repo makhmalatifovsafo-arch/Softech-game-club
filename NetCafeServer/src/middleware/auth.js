@@ -22,7 +22,7 @@ export function authenticate(req, res, options = {}) {
 
   // Foydalanuvchi ma'lumotlarini yangilab olish (Real-time DB tekshiruvi)
   const freshUser = db.prepare(`
-    SELECT u.id, u.club_id, u.username, u.role, u.phone_number, u.balance, u.permissions
+    SELECT u.*
     FROM users u
     WHERE u.id = ?
   `).get(session.userId);
@@ -33,6 +33,11 @@ export function authenticate(req, res, options = {}) {
     return false;
   }
 
+  if(freshUser.is_active===0 || freshUser.club_id!==session.clubId || freshUser.role!==session.role) {
+    res.writeHead(403,{'Content-Type':'application/json'});
+    res.end(JSON.stringify({code:'ACCOUNT_INACTIVE',error:'Akkaunt faol emas yoki vakolat o‘zgargan. Qayta kiring.'}));
+    return false;
+  }
   let permissions = [];
   try {
     permissions = typeof freshUser.permissions === 'string' ? JSON.parse(freshUser.permissions) : freshUser.permissions;
@@ -50,6 +55,11 @@ export function authenticate(req, res, options = {}) {
     `).get(freshUser.club_id);
   }
 
+  if(freshUser.role!=='superadmin' && !club){
+    res.writeHead(403,{'Content-Type':'application/json'});
+    res.end(JSON.stringify({code:'CLUB_MISSING',error:'Akkaunt uchun lokal klub topilmadi.'}));
+    return false;
+  }
   req.user = {
     id: freshUser.id,
     clubId: freshUser.club_id,
@@ -82,13 +92,13 @@ export function authenticate(req, res, options = {}) {
     const expiresAt = new Date(req.user.club.expires_at).getTime();
     const now = Date.now();
 
-    if (!isClubActive || expiresAt < now) {
+    if (!isClubActive || !Number.isFinite(expiresAt) || expiresAt <= now) {
       // Agar kassa yoki operatsion amal bo'lsa, bloklaymiz
       const isExempt = options.allowExpiredClub || false;
       if (!isExempt) {
         res.writeHead(403, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
-          error: 'Klub obuna muddati tugagan yoki xizmat faol emas. Iltimos, xizmat ko\'rsatuvchi administratorga murojaat qiling.',
+          error: 'Lokal obuna faol emas yoki muddati eskirgan. Bulut bilan sinxronlang.',
           code: 'SUBSCRIPTION_EXPIRED',
           expiresAt: req.user.club.expires_at,
           isActive: isClubActive

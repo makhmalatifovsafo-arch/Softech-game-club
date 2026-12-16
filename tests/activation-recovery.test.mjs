@@ -51,6 +51,9 @@ test('fresh activation recovers after network failure, throttles retries and res
     L.state='ACTIVE';L.licenseData={clubId:1};let reason;
     L.enforceLockdown=value=>{reason=value;};
     await L.checkApprovalStatus();assert.equal(reason,'CLUB_REMOVED');assert.equal(posts,2);
+    status='REJECTED';
+    await L.checkApprovalStatus();assert.equal(reason,'LICENSE_REJECTED','Legacy rejection must lock access without forcing settlement');
+    status='NONE';
     L.licenseData=null;L.state='PENDING_ACTIVATION';
     online=false;now+=60000;
     await L.checkApprovalStatus();

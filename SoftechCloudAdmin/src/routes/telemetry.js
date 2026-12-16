@@ -133,7 +133,7 @@ export async function handleHeartbeatIngestion(req, res) {
     const isLicenseExpired = club.license_expires_at ? new Date(club.license_expires_at).getTime() < Date.now() : false;
     let nextStatus = club.status;
 
-    if (isLicenseExpired) {
+    if (isLicenseExpired && club.status!=='SUSPENDED_PAYMENT') {
       nextStatus = 'SUSPENDED_PAYMENT';
     } else if (club.status === 'OFFLINE') {
       nextStatus = 'ACTIVE'; // Oflayndan qaytdi
@@ -154,7 +154,7 @@ export async function handleHeartbeatIngestion(req, res) {
         TelegramBotService.sendSubscriptionExpiringAlert(club.name, daysLeft);
       }
     }
-    const onlinePcs = parseInt(payload.onlinePcsCount || payload.total_workstations || club.total_workstations, 10);
+    const onlinePcs = Math.max(0,Number(payload.onlinePcsCount)||0);
     const clientIp = req.socket.remoteAddress || club.server_lan_ip;
 
     // 2. `clubs` jadvalida last_heartbeat_at va ko'rsatkichlarni yangilash
@@ -169,6 +169,14 @@ export async function handleHeartbeatIngestion(req, res) {
       WHERE id = ?
     `).run(nextStatus, appVersion, club.total_workstations, clientIp, clubId);
 
+    if(proof && payload.health){
+      const h=payload.health;
+      db.prepare('UPDATE clubs SET recovery_health=? WHERE id=?').run(JSON.stringify({
+        ready:h.ready===true,latest:/^\d+\.\d+\.\d+$/.test(h.latest)?h.latest:null,
+        requestedAt:Number(h.requestedAt)||null,activeSessions:Number(h.activeSessions)||0,
+        issues:Array.isArray(h.issues)?h.issues.slice(0,6).map(v=>String(v).slice(0,140)):[],at:nowIso
+      }),clubId);
+    }
     // 3. Agar kassa ko'rsatkichlari (todayRevenue, activeCashier) yuborilgan bo'lsa, saqlash
     if (payload.todayRevenue !== undefined || payload.occupiedPcsCount !== undefined) {
       const dailyRev = parseFloat(payload.todayRevenue) || 0;
@@ -225,22 +233,11 @@ export async function handleHeartbeatIngestion(req, res) {
       }
     }
 
-    // 5. Agar filial serveri oldingi buyruqlar bajarilganini tasdiqlagan bo'lsa (acknowledgedCommandIds)
-    if (Array.isArray(payload.acknowledgedCommandIds) && payload.acknowledgedCommandIds.length > 0) {
-      for (const cmdId of payload.acknowledgedCommandIds) {
-        db.prepare(`
-          UPDATE remote_commands 
-          SET status = 'EXECUTED', executed_at = CURRENT_TIMESTAMP 
-          WHERE id = ? AND club_id = ?
-        `).run(cmdId, clubId);
-      }
-    }
-
     // 6. Kutilayotgan buyruqlar (remote_commands) bormi-yo'qligini tekshirish
     const pendingCommandsRaw = db.prepare(`
       SELECT id, command_type, payload, created_at
       FROM remote_commands
-      WHERE club_id = ? AND status = 'PENDING'
+      WHERE club_id = ? AND status = 'PENDING' AND command_type<>'RESET_ADMIN_PASSWORD'
       ORDER BY id ASC
     `).all(clubId);
 

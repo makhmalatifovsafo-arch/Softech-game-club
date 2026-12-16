@@ -34,7 +34,7 @@ async function waitFor(url, child, logs) {
   throw new Error('Startup timeout: ' + logs());
 }
 for (const cloudSource of ['.', 'SoftechCloudAdmin']) {
-test(cloudSource + ': isolated cloud and club server start and accept a client handshake', { timeout: 120000 }, async () => {
+test(cloudSource + ': isolated cloud and club server start and accept a client handshake', { timeout: 180000 }, async () => {
   mkdirSync('.test-output', { recursive: true });
   const fixture = mkdtempSync(path.resolve('.test-output/startup-'));
   const cloud = path.join(fixture, 'cloud');
@@ -329,6 +329,42 @@ test(cloudSource + ': isolated cloud and club server start and accept a client h
     const offlineReport=await fetch(env.SOFTECH_CLOUD_URL+'/api/mobile/dashboard/data?resource=reports',{headers:{Authorization:'Bearer '+mobile.token}});
     assert.equal(offlineReport.status,200);assert.deepEqual((await offlineReport.json()).data.breakdown,reportBeforeStop.breakdown);
     console.log('PASS cloud dashboard: exact server ledger snapshot and fresh manager login after club shutdown');
+
+    // Exercise the actual offline queue, process restart and signed recovery.
+    const testDb=new DatabaseSync(path.join(club,'netcafe.db'));
+    const ledger=()=>testDb.prepare('SELECT id,total_amount,paid_amount FROM sessions ORDER BY id').all();
+    const before=ledger();
+    try{
+      testDb.exec("UPDATE clubs SET is_active=0,expires_at='2020-01-01' WHERE id=1");
+      const route=env.SOFTECH_CLOUD_URL+'/api/telemetry/commands/';
+      const queue=headers=>fetch(route+approved.club.id,{method:'POST',headers,body:JSON.stringify({action:'RECOVER_CLUB'})});
+      assert.equal((await queue(jsonHeaders)).status,401);
+      const queued=await queue(adminHeaders);
+      assert.equal(queued.status,200);
+      const id=(await queued.json()).commandId;
+      const history=async()=> (await (await fetch(route+'history/'+approved.club.id,{headers:adminHeaders})).json()).history.find(row=>row.id===id);
+      assert.equal((await history()).status,'PENDING');
+      s=start(club,clubPort);
+      await waitFor(localUrl+'/api/health',s.child,s.logs);
+      let receipt;
+      for(let n=0;n<100;n++){
+        receipt=await history();
+        if(receipt.status!=='PENDING')break;
+        await new Promise(r=>setTimeout(r,200));
+      }
+      assert.equal(receipt.status,'EXECUTED',JSON.stringify(receipt.payload.result));
+      const live=await (await fetch(localUrl+'/api/license/status')).json();
+      const corrected=testDb.prepare('SELECT expires_at,is_active FROM clubs WHERE id=1').get();
+      assert.equal(corrected.is_active,1);assert.equal(Date.parse(corrected.expires_at),Date.parse(live.expiresAt));
+      assert.deepEqual(ledger(),before);
+      const login=await fetch(localUrl+'/api/auth/login',{method:'POST',headers:jsonHeaders,body:JSON.stringify({username:'manager',password:'central-owner-password'})});
+      assert.equal(login.status,200);
+      const headers={Authorization:'Bearer '+(await login.json()).token};
+      const ready=await fetch(localUrl+'/api/setup/status',{headers});
+      assert.equal(ready.status,200);assert.equal((await ready.json()).required,false);
+      assert.equal((await fetch(localUrl+'/api/shifts/current',{headers})).status,200);
+      console.log('PASS offline recovery through signed command, restarted server, manager login, open cashier, unchanged session ledger');
+    }finally{testDb.close();}
   } finally {
     clearInterval(clientHeartbeat);
     socket?.terminate();

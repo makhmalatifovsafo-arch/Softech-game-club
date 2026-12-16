@@ -128,6 +128,7 @@ export class SupabaseCloudService {
         const isOnline = this.isHeartbeatOnline(club.last_heartbeat_at || club.last_heartbeat);
         return {
           ...club,
+          lastCommand:Object.hasOwn(club,'recovery_health') ? await this.lastCommand(client,club.id) : null,
           today_revenue:metrics.find(m=>Number(m.club_id)===Number(club.id))?.total_daily_revenue??0,
           actual_workstations: count ?? 0,
           occupied_pcs_now: isOnline ? Number(club.occupied_pcs || 0) : 0,
@@ -140,6 +141,15 @@ export class SupabaseCloudService {
       console.warn('⚠️ [Supabase] Klublar ro\'yxatini olishda xatolik:', err.message);
       throw Object.assign(Error('Bulut bazasini o‘qib bo‘lmadi.'),{statusCode:503});
     }
+  }
+
+  static async lastCommand(client,id){
+    const {data,error}=await client.from('remote_commands').select('id,command_type,status,payload,created_at,executed_at')
+      .eq('club_id',id).neq('command_type','RESET_ADMIN_PASSWORD').order('id',{ascending:false}).limit(1);
+    if(error || !data?.length)return null;
+    const row=data[0];
+    return {id:row.id,action:row.payload?.operation||row.command_type,status:row.status,
+      phase:row.payload?.phase,result:row.payload?.result,validUntil:row.payload?.validUntil};
   }
 
   static async getClubById(clubId) {
@@ -160,6 +170,7 @@ export class SupabaseCloudService {
       if (countError) throw countError;
       return {
         ...data,
+        lastCommand:Object.hasOwn(data,'recovery_health') ? await this.lastCommand(client,data.id) : null,
         actual_workstations: count ?? 0,
         is_online_now: this.isHeartbeatOnline(data.last_heartbeat_at || data.last_heartbeat)
       };
@@ -276,6 +287,12 @@ export class SupabaseCloudService {
         updated_at: nowIso
       };
 
+      if(proof && payload.health && Object.hasOwn(club,'recovery_health')) {
+        const h=payload.health;
+        updateData.recovery_health={ready:h.ready===true,at:nowIso,
+          latest:/^\d+\.\d+\.\d+$/.test(h.latest)?h.latest:null,requestedAt:Number(h.requestedAt)||null,
+          activeSessions:Math.max(0,Number(h.activeSessions)||0),issues:Array.isArray(h.issues)?h.issues.slice(0,6).map(v=>String(v).slice(0,140)):[]};
+      }
       if (payload.serverLanIp) updateData.server_lan_ip = payload.serverLanIp;
 
 
@@ -342,7 +359,7 @@ export class SupabaseCloudService {
         signedCommands: await deliverCommands({client},club,payload.commandResults),
       managerAccount: await new ManagerAccountService({client}).delivery(club,payload.managerRevision),
       administratorAccount: await new ManagerAccountService({client,role:'administrator'}).delivery(club,payload.administratorRevision),
-        pendingCommands: pendingCommands || []
+        pendingCommands: (pendingCommands||[]).filter(r=>r.command_type!=='RESET_ADMIN_PASSWORD')
       };
     } catch (err) {
       console.warn('⚠️ [Supabase Telemetry] Heartbeat ingestion xatosi:', err.message);
@@ -354,98 +371,13 @@ export class SupabaseCloudService {
   // 4. MASOFADAN BOSHQARISH & KILL-SWITCH (REMOTE COMMANDS)
   // ==========================================================================
 
-  static async blockClub(clubId, reason = "Oylik obuna to'lovi to'lanmagan") {
-    const client = this.getClient();
-    const nowIso = new Date().toISOString();
-
-    if (!client) {
-      throw Object.assign(new Error('Supabase bazasi sozlanmagan.'), { statusCode: 503 });
-    }
-
-    try {
-      // 1. Statusni BLOCKED qilish
-      const { data: updated, error: updateError } = await client
-        .from('clubs')
-        .update({
-          status: 'BLOCKED',
-          block_reason: reason,
-          updated_at: nowIso
-        })
-        .eq('id', clubId).select('id').maybeSingle();
-      if (updateError) throw Object.assign(new Error(updateError.message), { statusCode: 503 });
-      if (!updated) throw Object.assign(new Error('Klub topilmadi.'), { statusCode: 404 });
-
-      // 2. remote_commands ga LOCK_DOWN kiritish
-      const { data: cmdData, error: commandError } = await client
-        .from('remote_commands')
-        .insert({
-          club_id: clubId,
-          command: 'LOCK_DOWN',
-          command_type: 'LOCK_CLUB_LICENSE',
-          payload: {
-            reason,
-            timestamp: Date.now(),
-            message: "Dastur litsenziyasi to'xtatilgan. Bog'lanish: +998 95 222 06 44, +998 99 563 45 16"
-          },
-          status: 'PENDING'
-        })
-        .select()
-        .single();
-
-      console.log(`🚨 [Supabase Kill-Switch] Klub #${clubId} BLOCKED qilindi!`);
-      return { success: true, clubId, status: 'BLOCKED', commandId: cmdData?.id, commandQueued: !commandError };
-    } catch (err) {
-      console.error('⚠️ [Supabase] blockClub xatosi:', err.message);
-      throw err;
-    }
-  }
-
-  static async unblockClub(clubId, days = 30) {
-    const client = this.getClient();
-    const nowIso = new Date().toISOString();
-    days=Number(days);if(!Number.isInteger(days)||days<1||days>3650)throw Object.assign(Error('Kunlar soni noto‘g‘ri.'),{statusCode:400});
-    const existing=await this.getClubById(clubId);if(!existing)throw Object.assign(Error('Klub topilmadi.'),{statusCode:404});
-    const expiresAt = new Date(Math.max(Date.now(),Date.parse(existing.license_expires_at)||0) + days * 86400000).toISOString();
-
-    if (!client) {
-      throw Object.assign(new Error('Supabase bazasi sozlanmagan.'), { statusCode: 503 });
-    }
-
-    try {
-      const { data: updated, error: updateError } = await client
-        .from('clubs')
-        .update({
-          status: 'ACTIVE',
-          license_expires_at: expiresAt,
-          block_reason: null,
-          updated_at: nowIso
-        })
-        .eq('id', clubId).select('id').maybeSingle();
-      if (updateError) throw Object.assign(new Error(updateError.message), { statusCode: 503 });
-      if (!updated) throw Object.assign(new Error('Klub topilmadi.'), { statusCode: 404 });
-
-      const { data: cmdData, error: commandError } = await client
-        .from('remote_commands')
-        .insert({
-          club_id: clubId,
-          command: 'UNLOCK',
-          command_type: 'UNLOCK_CLUB_LICENSE',
-          payload: {
-            days,
-            expiresAt,
-            message: "Litsenziya muvaffaqiyatli faollashtirildi."
-          },
-          status: 'PENDING'
-        })
-        .select()
-        .single();
-
-      console.log(`✅ [Supabase Kill-Switch] Klub #${clubId} QAYTA FAOLLASHTIRILDI!`);
-      return { success: true, clubId, status: 'ACTIVE', expiresAt, commandId: cmdData?.id, commandQueued: !commandError };
-    } catch (err) {
-      console.error('⚠️ [Supabase] unblockClub xatosi:', err.message);
-      throw err;
-    }
+  static async dispatch(clubId,action,options,actor,requestId) {
+    const client=this.getClient();
+    if(!client)throw Object.assign(Error('Bulut bazasi ulanmagan.'),{statusCode:503});
+    const {data,error}=await client.rpc('softech_dispatch',{p_club:Number(clubId),p_action:action,p_options:options,
+      p_actor:String(actor),p_request:requestId});
+    if(error)throw Object.assign(Error(error.code==='P0001'?error.message:'Buyruq saqlanmadi. Bulut migratsiyasini tekshiring.'),{statusCode:error.code==='P0001'?409:503});
+    return data;
   }
 
   static async queueRemoteCommand(clubId, commandType, payload = {}) {

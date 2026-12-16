@@ -1,3 +1,4 @@
+import {recoveryCard,safeText} from './remoteControlModal.js';
 const activationHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 /**
  * Softech Super Admin — Main Executive Cockpit Screen
@@ -379,12 +380,12 @@ function renderClubsList() {
         const occupiedPcs = club.occupied_pcs_now || 0;
 
         let statusBadge = '';
-        if (club.status === 'ACTIVE') {
+        if (club.status === 'ACTIVE' && Date.parse(club.license_expires_at)>Date.now()) {
           statusBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">FAOL</span>`;
         } else if (club.status === 'SUSPENDED_PAYMENT') {
           statusBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">TO'LOV KUTILMOQDA</span>`;
         } else {
-          statusBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-zinc-800 text-zinc-400">OFFLINE</span>`;
+          statusBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-zinc-800 text-zinc-400">Tekshiring</span>`;
         }
 
         return `
@@ -394,7 +395,7 @@ function renderClubsList() {
               <div>
                 <div class="flex items-center gap-2">
                   <span class="w-2.5 h-2.5 rounded-full ${isOnline ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-zinc-600'}"></span>
-                  <h3 class="font-bold text-sm text-white tracking-tight">${club.name}</h3>
+                  <h3 class="font-bold text-sm text-white tracking-tight">${safeText(club.name)}</h3>
                 </div>
                 <p class="text-[11px] text-zinc-400 mt-0.5 flex items-center gap-1.5 font-medium">
                   <span>📍 ${club.city || 'Toshkent'}</span>
@@ -417,17 +418,17 @@ function renderClubsList() {
               </div>
               <div>
                 <div class="text-[10px] font-medium text-zinc-500">Server</div>
-                <div class="text-xs font-bold font-mono text-sky-400 mt-0.5">v${club.server_version || '1.0.1'}</div>
+                <div class="text-xs font-bold font-mono text-sky-400 mt-0.5">v${safeText(club.server_version || '—')}</div>
               </div>
             </div>
 
-            <!-- One-Touch Quick Action Bar -->
+            ${recoveryCard(club)}
             <div class="club-quick-actions flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-zinc-800/60">
               <a href="tel:${club.owner_phone || '+998901234567'}" onclick="triggerHaptic(10)" class="flex-1 py-1.5 px-3 rounded-xl bg-zinc-800/60 hover:bg-zinc-700 text-zinc-300 text-center text-xs font-semibold flex items-center justify-center gap-1 transition">
                 <span>📞</span>
                 <span>Qo'ng'iroq</span>
               </a>
-              <button type="button" onclick="openRemoteCommandModal(${club.id}, '${club.name}')" class="flex-1 py-1.5 px-3 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 text-center text-xs font-bold flex items-center justify-center gap-1 active:scale-95 transition">
+              <button type="button" onclick="openRemoteCommandModal(${club.id}, ${safeText(JSON.stringify(String(club.name)))})" class="flex-1 py-1.5 px-3 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 text-center text-xs font-bold flex items-center justify-center gap-1 active:scale-95 transition">
                 <span>⚡</span>
                 <span>Buyruq Yuborish</span>
               </button>

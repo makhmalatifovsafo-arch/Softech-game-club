@@ -1,3 +1,4 @@
+import {recoveryCard,safeText} from './remoteControlModal.js';
 /**
  * Softech Super Admin — Interactive Clubs Live Directory View
  * Location: SoftechCloudAdmin/public/views/clubsList.js
@@ -210,7 +211,7 @@ function renderClubCard(club) {
       <div class="flex items-start justify-between gap-2">
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-2">
-            <h3 class="font-bold text-sm text-white tracking-tight truncate">${club.name}</h3>
+            <h3 class="font-bold text-sm text-white tracking-tight truncate">${safeText(club.name)}</h3>
             <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-medium bg-zinc-800 text-sky-300 border border-zinc-700">
               📍 ${club.city || 'Toshkent'}
             </span>
@@ -265,22 +266,7 @@ function renderClubCard(club) {
 
       <button type="button" onclick="openManagerAccount(${club.id})" class="w-full py-2 px-3 rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs font-semibold">Menejer akkaunti</button>
       <button type="button" onclick="openAdministratorAccount(${club.id})" class="w-full py-2 px-3 rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs font-semibold">Administrator akkaunti</button>
-      <!-- Additional Telemetry: Cashier & Server Health -->
-      <div class="club-metadata mt-2.5 px-1 flex items-center justify-between text-[11px] text-zinc-400">
-        <div class="flex items-center gap-1.5 truncate">
-          <span class="text-xs">👤</span>
-          <span class="text-zinc-500">Navbatchi kassir:</span>
-          <span class="font-mono font-semibold text-zinc-300 truncate">${dutyCashier}</span>
-        </div>
-
-        <div class="flex items-center gap-1.5 font-mono text-[10px] flex-shrink-0">
-          <span class="text-xs">📡</span>
-          <span class="text-zinc-400">v${club.server_version || '1.0.1'}</span>
-          <span class="text-zinc-600">•</span>
-          <span class="${pingColor} font-semibold">Ping: ${pingDisplay}</span>
-        </div>
-      </div>
-
+      ${recoveryCard(club)}
       <!-- Action Buttons Row -->
       <div class="mt-3.5 pt-3 border-t border-zinc-800/80 flex items-center gap-2">
         <button 
@@ -294,7 +280,7 @@ function renderClubCard(club) {
 
         <button 
           type="button" 
-          onclick="openRemoteCommandModal(${club.id}, '${club.name}')" 
+          onclick="openRemoteCommandModal(${club.id}, ${safeText(JSON.stringify(String(club.name)))})"
           class="py-2 px-3 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 active:scale-95 text-sky-400 border border-sky-500/30 font-semibold text-xs flex items-center justify-center gap-1.5 transition shadow-sm"
           title="Masofaviy Boshqaruv"
         >
@@ -304,7 +290,7 @@ function renderClubCard(club) {
 
         <button 
           type="button" 
-          onclick="deleteClubPrompt(${club.id}, '${club.name}')" 
+          onclick="deleteClubPrompt(${club.id}, ${safeText(JSON.stringify(String(club.name)))})"
           class="py-2 px-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 active:scale-95 text-rose-400 border border-rose-500/30 font-semibold text-xs flex items-center justify-center transition shadow-sm"
           title="Klubni butunlay o'chirish"
         >
@@ -416,13 +402,13 @@ function renderClubDetailModal() {
         <div class="flex items-start justify-between border-b border-zinc-800 pb-3">
           <div>
             <div class="flex items-center gap-2">
-              <h3 class="text-base font-extrabold text-white tracking-tight">${club.name}</h3>
+              <h3 class="text-base font-extrabold text-white tracking-tight">${safeText(club.name)}</h3>
               <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-sky-500/10 text-sky-400 border border-sky-500/20">
                 ${club.city}
               </span>
             </div>
             <p class="text-xs text-zinc-400 mt-1 font-mono">
-              Server: <span class="text-zinc-200">${club.server_lan_ip || '192.168.1.100'}</span> • v${club.server_version || '1.0.1'}
+              Server: <span class="text-zinc-200">${club.server_lan_ip || '192.168.1.100'}</span> • v${safeText(club.server_version || '—')}
             </p>
           </div>
           <button type="button" onclick="closeClubDetailView()" class="w-8 h-8 rounded-full bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center transition">
@@ -487,7 +473,7 @@ function renderClubDetailModal() {
           </div>
           <div class="flex items-center justify-between">
             <span class="text-zinc-400">Litsenziya muddati:</span>
-            <span class="text-zinc-300 font-mono">${club.license_expires_at ? club.license_expires_at.slice(0, 10) : '2026-12-31'}</span>
+            <span class="text-zinc-300 font-mono">${club.license_expires_at ? club.license_expires_at.slice(0, 10) : '—'}</span>
           </div>
         </div>
 
@@ -504,7 +490,7 @@ function renderClubDetailModal() {
 
           <button 
             type="button" 
-            onclick="closeClubDetailView(); openRemoteCommandModal(${club.id}, '${club.name}')" 
+            onclick="closeClubDetailView(); openRemoteCommandModal(${club.id}, ${safeText(JSON.stringify(String(club.name)))})"
             class="flex-1 py-2.5 px-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 active:scale-95 text-sky-400 border border-sky-500/40 font-bold text-xs flex items-center justify-center gap-2 transition"
           >
             <span>⚙️</span>

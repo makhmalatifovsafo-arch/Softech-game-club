@@ -56,7 +56,7 @@ export class LicenseManager {
   /**
    * 1. Litsenziya tizimini initsializatsiya qilish (Server ishga tushganda chaqiriladi)
    */
-  static init({ clientBroadcaster = null, sessionDropper = null, onLicenseActivated = null } = {}) {
+  static init({ clientBroadcaster = null, sessionDropper = null, onLicenseActivated = null, validateBinding = null, onVerified = null } = {}) {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
@@ -64,6 +64,8 @@ export class LicenseManager {
     this.clientBroadcaster = clientBroadcaster;
     this.sessionDropper = sessionDropper;
     this.onLicenseActivated = onLicenseActivated;
+    this.validateBinding = validateBinding;
+    this.onVerified = onVerified;
 
     const configFile = path.resolve(__dirname, '../../config.json');
     let config;
@@ -200,6 +202,7 @@ export class LicenseManager {
 
   static async fetchApprovalStatus() {
     this.approvalCheckInFlight = true;
+    const generation=this.lockGeneration;
     try {
       const hwid = HwidService.getHardwareFingerprint();
       const { response: res, data } = await requestCloudJson(this.cloudUrl + '/api/telemetry/activation-status?hwid=' + encodeURIComponent(hwid));
@@ -207,9 +210,11 @@ export class LicenseManager {
       if (!['APPROVED', 'PENDING', 'NONE', 'REJECTED'].includes(data.status)) throw new Error('Bulut aktivatsiya holatini qaytarmadi.');
       this.lastApprovalStatus = data.status;
       this.lastApprovalError = null;
+      if (generation!==this.lockGeneration) return false;
       if (data.status === 'APPROVED') {
         this.saveSignedLicense(data.signedLicense);
         if (this.approvalPollTimer) { clearInterval(this.approvalPollTimer); this.approvalPollTimer = null; }
+        return this.isOperational();
       } else if (data.status === 'NONE' && this.licenseData) {
         this.enforceLockdown('CLUB_REMOVED', 'Klub markaziy tizimdan o‘chirilgan.');
       } else if (data.status === 'NONE' && this.state === 'PENDING_ACTIVATION' &&
@@ -218,7 +223,11 @@ export class LicenseManager {
         // Only retry unregistered installations. PENDING requests and known bans stay untouched.
         await this.requestActivation(this.pendingClubName);
       } else if (data.status === 'REJECTED') {
-        if (this.state !== 'LOCKED_BY_ADMIN') this.enforceLockdown('REMOTE_BLOCKED', data.reason);
+        // Older clouds use the same rejection for expiry and a ban. Keep
+        // access locked but only settle sessions on an explicit admin ban.
+        const reason=['REMOTE_BLOCKED','LICENSE_EXPIRED'].includes(data.code) ? data.code : 'LICENSE_REJECTED';
+        if (this.state !== 'LOCKED_BY_ADMIN' || this.lockReason!==reason)
+          this.enforceLockdown(reason, data.reason);
         else this.lockMessage = data.reason || 'So\'rov rad etildi.';
       }
     } catch (error) {
@@ -230,7 +239,7 @@ export class LicenseManager {
   /**
    * 2. Mahalliy imzolangan litsenziyani yuklash va HWID ga mosligini tekshirish
    */
-  static loadAndVerifyLocalLicense() {
+  static loadAndVerifyLocalLicense(online=false) {
     if (!fs.existsSync(LICENSE_FILE)) {
       console.warn('⚠️ [Anti-Piracy] Litsenziya fayli topilmadi. Holat: PENDING_ACTIVATION');
       this.state = 'PENDING_ACTIVATION';
@@ -256,34 +265,26 @@ export class LicenseManager {
 
       // 2. Hardware Binding tekshiruvi (HWID solishtirish)
       const currentHwid = HwidService.getHardwareFingerprint();
-      const isWildcardHwid = !payload.hardwareFingerprint || 
-                             payload.hardwareFingerprint === 'UNKNOWN' || 
-                             payload.hardwareFingerprint.includes('UNKNOWN');
-
-      if (isWildcardHwid) {
-        console.log(`ℹ️ [Anti-Piracy] Birlamchi litsenziya ushbu qurilmaga (${currentHwid}) bog'lanmoqda...`);
-        payload.hardwareFingerprint = currentHwid;
-        const newSig = crypto.createHmac('sha256', CLOUD_MASTER_KEY).update(JSON.stringify(payload)).digest('hex');
-        writeDurableJson(LICENSE_FILE, { payload, signature: newSig });
-      } else if (payload.hardwareFingerprint !== currentHwid) {
+      if (!payload.hardwareFingerprint || payload.hardwareFingerprint.includes('UNKNOWN') ||
+          payload.hardwareFingerprint !== currentHwid) {
         console.error(`❌ [Anti-Piracy] HWID mos kelmadi! Litsenziya: ${payload.hardwareFingerprint}, Joriy: ${currentHwid}`);
         this.enforceLockdown('HWID_MISMATCH', `Ushbu dastur boshqa mashinaga nusxalangan! Ushbu qurilma (${currentHwid}) uchun litsenziya berilmagan.`);
         this.state = 'HWID_MISMATCH';
         return false;
       }
 
+      if(!Number.isSafeInteger(Number(payload.clubId)) || Number(payload.clubId)<=0)throw Error('Invalid club');
+      this.validateBinding?.(payload);
+      if(payload.status!=='ACTIVE') {
+        this.enforceLockdown('LOCKED_BY_ADMIN',payload.lockMessage||'Klub faol emas.'); return false;
+      }
+      this.licenseData=payload;
       // 3. Muddatni tekshirish
       const expiresAt = new Date(payload.expiresAt).getTime();
       if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) {
         console.warn('⚠️ [Anti-Piracy] Litsenziya muddati tugagan!');
         this.enforceLockdown('LICENSE_EXPIRED', 'Softech obuna muddati tugadi. Xizmatni davom ettirish uchun ta\'minotchi bilan bog\'laning: +998 95 222 06 44, +998 99 563 45 16');
         this.state = 'EXPIRED';
-        return false;
-      }
-
-      // 4. Admin tomonidan bloklanganmi?
-      if (payload.status === 'LOCKED_BY_ADMIN' || payload.status === 'SUSPENDED') {
-        this.enforceLockdown('LOCKED_BY_ADMIN', payload.lockMessage || 'Litsenziya Super Admin tomonidan to\'xtatilgan.');
         return false;
       }
 
@@ -301,16 +302,19 @@ export class LicenseManager {
       this.lockReason = '';
       this.lockMessage = '';
       this.lastVerifiedCloudTimestamp = Date.parse(payload.verifiedAt);
-      if (!Number.isFinite(this.lastVerifiedCloudTimestamp)) {
+      if (!Number.isFinite(this.lastVerifiedCloudTimestamp)||this.lastVerifiedCloudTimestamp>Date.now()+300000) {
         this.enforceLockdown('VERIFICATION_REQUIRED', 'Litsenziyani internet orqali qayta tasdiqlang.'); return false;
       }
       if (!this.verifyClockIntegrity()) return false;
+      this.onVerified?.(payload,online);
 
       console.log(`✅ [Anti-Piracy] Litsenziya tasdiqlandi: "${payload.clubName || 'Klub'}" (Amal qilish muddati: ${new Date(payload.expiresAt).toLocaleDateString()})`);
       return true;
     } catch (err) {
-      console.error('❌ [Anti-Piracy] Litsenziyani o\'qishda xatolik:', err);
-      this.state = 'PENDING_ACTIVATION';
+      this.state='LOCKED_BY_ADMIN';
+      this.lockReason='LICENSE_SYNC_ERROR';
+      this.lockMessage='Litsenziya, klub bog‘lanishi yoki lokal baza tekshiruvdan o‘tmadi.';
+      console.error('[License]',err.code||this.lockReason);
       return false;
     }
   }
@@ -431,8 +435,8 @@ export class LicenseManager {
     // B) LITSENZIYANI FOLLASHTIRISH / YANGILASH (Super Admin Tasdiqlaganda)
     if (msg.type === 'LICENSE_ISSUED' || msg.type === 'ACTIVATION_APPROVED') {
       if (msg.signedLicense) {
-        this.saveSignedLicense(msg.signedLicense);
-        this.loadAndVerifyLocalLicense();
+        // A delayed websocket notification cannot override a later block.
+        void this.checkApprovalStatus();
         console.log('🎉 [Anti-Piracy] Server muvaffaqiyatli faollashtirildi!');
       }
       return;
@@ -448,7 +452,9 @@ export class LicenseManager {
   /**
    * 6. REMOTE KILL-SWITCH IJROSI (Majburiy to'xtatish va barcha mijozlarni qulflash)
    */
+  static lockGeneration=0;
   static enforceLockdown(reason, message) {
+    this.lockGeneration++;
     this.state = 'LOCKED_BY_ADMIN';
     this.lockReason = reason || 'PAYMENT_OVERDUE';
     this.lockMessage = message || "DIQQAT: Dastur litsenziyasi to'xtatildi. Qayta faollashtirish uchun ta'minotchi bilan bog'laning: +998 95 222 06 44, +998 99 563 45 16";
@@ -514,16 +520,29 @@ export class LicenseManager {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const configFile = path.resolve(__dirname, '../../config.json');
     const config = readServerConfig(configFile);
+    const verified=Date.parse(payload.verifiedAt);
+    if (!Number.isFinite(verified) || verified<Date.now()-MAX_OFFLINE_LEASE_MS ||
+        verified>Date.now()+300000 || verified<this.lastVerifiedCloudTimestamp)
+      throw Error('Litsenziya tasdig‘i eskirgan yoki soat noto‘g‘ri.');
+    // The distributed config uses 1 even before the first activation. A
+    // verified local identity and any persistent staff/binding rows take priority.
+    if ((config.clubId && Number(config.clubId)!==1 && Number(config.clubId)!==Number(payload.clubId)) ||
+        (this.licenseData && Number(this.licenseData.clubId)!==Number(payload.clubId)))
+      throw Error('Klub ID mos kelmadi. Mavjud bog‘lanish saqlandi.');
+    this.validateBinding?.(payload);
     const changedClub = config.clubId !== payload.clubId;
     const wasActive = this.state === 'ACTIVE';
     config.clubId = payload.clubId;
     config.cloudUrl = this.cloudUrl;
     // Keep a separately persisted copy for recovery; do not copy corrupt input.
-    writeDurableJson(configFile + '.last-good', config);
-    writeDurableJson(configFile, config);
+    if(changedClub || !wasActive || !fs.existsSync(configFile+'.last-good') ||
+       readServerConfig(configFile).cloudUrl!==this.cloudUrl) {
+      writeDurableJson(configFile + '.last-good', config);
+      writeDurableJson(configFile, config);
+    }
     writeDurableJson(LICENSE_FILE, signedLicenseObj);
     fs.rmSync(LOCK_FILE, { force: true });
-    this.loadAndVerifyLocalLicense();
+    if(!this.loadAndVerifyLocalLicense(true)) throw Error(this.lockMessage||'Litsenziya tekshiruvdan o‘tmadi.');
     if (changedClub || !wasActive) this.onLicenseActivated?.(payload);
   }
 
@@ -551,7 +570,8 @@ export class LicenseManager {
    * 9. Litsenziya holatini tekshirish guard (API & DB operatsiyalari uchun)
    */
   static isOperational() {
-    return this.state === 'ACTIVE';
+    return this.state === 'ACTIVE' && Date.parse(this.licenseData?.expiresAt)>Date.now() &&
+      Date.now()-this.lastVerifiedCloudTimestamp<=MAX_OFFLINE_LEASE_MS;
   }
 
   static getSignedLicense() {

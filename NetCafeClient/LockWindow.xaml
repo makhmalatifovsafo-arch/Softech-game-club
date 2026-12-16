@@ -263,6 +263,7 @@
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtDownload" FontSize="11" Foreground="#38BDF8" Margin="0,0,8,0"/>
                         <TextBlock Text="{x:Static updates:VersionInfo.ClientLabel}" FontSize="11" FontWeight="SemiBold" Foreground="#94A3B8"/>
                     </StackPanel>
                 </Grid>

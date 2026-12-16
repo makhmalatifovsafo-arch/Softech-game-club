@@ -24,13 +24,17 @@ export function initializeClubSetup(db, { existingInstallation = true } = {}) {
     club_id INTEGER NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL, receipt_json TEXT NOT NULL,
     PRIMARY KEY(club_id,request_id), FOREIGN KEY(club_id) REFERENCES clubs(id) ON DELETE CASCADE)`);
   const insert=db.prepare('INSERT OR IGNORE INTO club_setup_drafts(club_id,installation_kind,draft_json) VALUES(?,?,?)');
-  for(const club of db.prepare('SELECT id FROM clubs').all())
-    insert.run(club.id, existingInstallation ? 'EXISTING' : 'NEW', JSON.stringify(emptySetupDraft()));
-  // Earlier draft-only builds did not gate NEW clubs. Never interrupt a club
-  // that has already traded before this workflow was introduced.
-  if(!columns.has('completed_at'))for(const table of ['sessions','transactions','zones']){
-    if(db.prepare("SELECT 1 FROM sqlite_master WHERE name=? AND type='table'").get(table))
-      db.exec(`UPDATE club_setup_drafts SET installation_kind='EXISTING' WHERE installation_kind='NEW' AND EXISTS(SELECT 1 FROM ${table} WHERE ${table}.club_id=club_setup_drafts.club_id)`);
+  // A pre-created empty file is not an installed club. Never treat an
+  // automatically discovered PC or an unfinished draft as a completed setup.
+  for (const club of db.prepare('SELECT id FROM clubs').all()) {
+    const has=(table,where='1')=>db.prepare(`PRAGMA table_info(${table})`).all().some(c=>c.name==='club_id') &&
+      !!db.prepare(`SELECT 1 FROM ${table} WHERE club_id=? AND ${where} LIMIT 1`).get(club.id);
+    const traded=['sessions','transactions','bookings','bar_orders'].some(table=>has(table));
+    const configured=has('zones') || has('tariffs') || has('computers','pc_number>0') ||
+      has('users',"role IN ('club_owner','manager','administrator','client')");
+    insert.run(club.id, existingInstallation && (traded || configured) ? 'EXISTING' : 'NEW', JSON.stringify(emptySetupDraft()));
+    if(traded || (!columns.has('completed_at') && has('zones')))
+      db.prepare("UPDATE club_setup_drafts SET installation_kind='EXISTING' WHERE club_id=? AND installation_kind='NEW' AND completed_at IS NULL").run(club.id);
   }
 }
 

@@ -1,6 +1,14 @@
 // These releases intentionally open without the full-screen presentation.
 export const presentationlessReleases=['1.3.5','1.3.6'];
 export const releaseNotes={
+ '1.3.13':{
+  title:'Kassaga kirish va yangilanish',
+  intro:'Kirishdagi muammo sababini ko‘ring va klub ma’lumotlarini saqlagan holda qayta tekshiring.',
+  slides:[
+   {roles:['club_owner','manager','administrator'],icon:'✓',title:'Litsenziyani qayta tekshirish',text:'Obuna uzaytirilgach server tasdiqlangan yangi muddatni qabul qiladi. Kirish oynasida muammo qolsa, diagnostikani oching va kerak bo‘lsa tiklash so‘rovini yuboring.',action:'Kirish oynasi → Diagnostika'},
+   {roles:['club_owner','manager','administrator'],icon:'↓',title:'Uzilgan yuklash qayta boshlanadi',text:'Aloqa uzilsa dastur yana urinadi. Yuklash manbasi ruxsat bersa fayl qolgan joyidan davom etadi. Yangilash uchun faol seanslar tugashini kuting.',action:'Kassa → Yangilanish'}
+  ]
+ },
  '1.3.12':{
   title:'Guruhli bron va aniq hisob',
   intro:'Bir nechta kompyuter uchun bron va depozitni bir joyda boshqaring.',

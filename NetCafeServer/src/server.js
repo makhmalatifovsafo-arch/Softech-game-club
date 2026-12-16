@@ -67,6 +67,7 @@ import { authenticate, getTenantClubId } from './middleware/auth.js';
 import { logAuditEvent, getOpenShift, getAuditTrail, formatAuditEntry } from './services/auditService.js';
 import { BarLedgerService } from './services/barLedgerService.js';
 import { ServerUpdater } from './services/updater.js';
+import { checkBinding, reconcileClub, inspectClub } from './services/clubRecovery.js';
 import { LicenseManager } from './services/licenseManager.js';
 import { HwidService } from './services/hwidService.js';
 import { CloudLicenseService } from './services/cloudLicenseService.js';
@@ -148,6 +149,16 @@ function handleRequest(req, res) {
 
   // 0. GET /api/health (Cockpit Desktop App Health-Check)
   if (url.pathname === '/api/health' && req.method === 'GET') {
+    if(updateProbation.pending){
+      try{
+        // No business writes or cloud sync during the rollback window.
+        db.prepare('SELECT id,username,permissions,password_hash FROM users LIMIT 1').get();
+        db.prepare('SELECT id,expires_at,is_active FROM clubs WHERE id=1').get();
+        clubSetupStatus(db,1);
+        for(const name of ['index.html','setup-gate.js','app.js','licenseGuard.js'])
+          if(!fs.statSync(path.join(__dirname,'../public',name)).size)throw Error();
+      }catch{return sendJson(res,503,{status:'CASHIER_FILES_OR_SCHEMA_INVALID'});}
+    }
     sendJson(res, 200, { status: 'ok', app: 'NetCafeServer', processId:process.pid, version: ServerUpdater.currentVersion, uptime: process.uptime(),updateToken:updateProbation.token,updatePending:updateProbation.pending });
     return;
   }
@@ -155,6 +166,7 @@ function handleRequest(req, res) {
   // 1. GET /api/license/status (Joriy litsenziya va HWID holati)
   if (url.pathname === '/api/license/status' && req.method === 'GET') {
     // Retrying a repaired settings file must not require reinstalling or resetting data.
+    res.setHeader('Cache-Control','no-store');
     if (LicenseManager.state === 'CONFIG_ERROR') initializeLicense();
     const respond = () => {
     const report = LicenseManager.getStatusReport();
@@ -212,11 +224,25 @@ function handleRequest(req, res) {
     sendJson(res,found?200:404,found?{success:true}:{error:'Xabar topilmadi.'});return;
   }
 
+  // These read-only checks and the support notification grant no business access.
+  if(url.pathname==='/api/setup/diagnostics' && ['GET','POST'].includes(req.method)){
+    res.setHeader('Cache-Control','no-store');
+    if(!authenticate(req,res,{roles:['club_owner','administrator'],allowExpiredClub:true}))return;
+    if(req.user.clubId!==1)return sendJson(res,403,{error:'Klub bog‘lanishi mos emas.'});
+    if(req.method==='POST'){
+      const changes=db.prepare('UPDATE installation_binding SET requested_at=? WHERE local_id=1 AND cloud_id=?').run(Date.now(),Number(LicenseManager.licenseData?.clubId)||0).changes;
+      return sendJson(res,changes?202:409,changes?{message:'So‘rov saqlandi. Server ulanganda superadmin panelida ko‘rinadi.'}:{error:'Klub bog‘lanmagan. Texnik yordamga murojaat qiling.'});
+    }
+    const report=inspectClub(db,LicenseManager,{blocked:CloudLicenseService.isBlocked()});
+    if(LicenseManager.lastApprovalError) report.issues.push('Bulutdan tasdiq olinmadi');
+    return sendJson(res,200,report);
+  }
+
   // A banned/unactivated installation cannot operate through any business API.
   if (url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/auth/') &&
       !url.pathname.startsWith('/api/updates/') &&
       (CloudLicenseService.isBlocked() || !LicenseManager.isOperational())) {
-    sendJson(res, 403, { success: false, error: LicenseManager.lockMessage || 'Litsenziya faol emas.', lockReason: LicenseManager.lockReason });
+    sendJson(res, 403, { success: false, error: CloudLicenseService.isBlocked()?CloudLicenseService.lockMessage:LicenseManager.lockMessage || 'Litsenziya faol emas.', code: CloudLicenseService.getLockReason()||LicenseManager.lockReason||LicenseManager.state, lockReason: LicenseManager.lockReason });
     return;
   }
 
@@ -310,7 +336,7 @@ function handleRequest(req, res) {
       let user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
       let passwordMatches = user && verifyPassword(password, user.password_hash);
       let syncResult;
-      if (!passwordMatches) {
+      if (!passwordMatches || (LicenseManager.isOperational() && user?.club_id===1 && ['club_owner','administrator'].includes(user.role))) {
         syncResult = await CloudLicenseService.syncStaffAccounts();
         user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
         passwordMatches = user && verifyPassword(password, user.password_hash);
@@ -323,6 +349,7 @@ function handleRequest(req, res) {
         return;
       }
 
+      if(user.is_active===0) return sendJson(res,403,{code:'ACCOUNT_INACTIVE',error:'Akkaunt faol emas.'});
       // Agar user klubga tegishli bo'lsa (SuperAdmin emas), klub ma'lumotlarini o'qiymiz
       let club = null;
       if (user.club_id) {
@@ -3960,17 +3987,27 @@ function startBookingExpiry() {
 function initializeLicense() {
 try {
 LicenseManager.init({
+  validateBinding: payload => checkBinding(db,payload),
+  onVerified: (payload,online) => {
+    reconcileClub(db,payload,online);
+    if(online) CloudLicenseService.confirmApproval(payload);
+  },
   onLicenseActivated: () => {
-    CloudLicenseService.stop();
-    CloudLicenseService.isBlockedState = false;
-    CloudLicenseService.status = 'ACTIVE';
-    CloudLicenseService.init().catch(error => console.warn('[CloudLicense]', error.message));
+    if(!CloudLicenseService.isInitialized) CloudLicenseService.init().catch(error=>console.warn('[CloudLicense]',error.message));
   },
   clientBroadcaster: (payload) => {
     ClientManager.broadcast(payload.type || payload.event, payload);
   },
+  // Lock clients and business APIs, but do not turn a temporary license
+  // failure into irreversible settlement of active sessions.
   sessionDropper: () => {
-    SessionScheduler.dropAllActiveSessions('LOCKED_BY_ADMIN');
+    if(['REMOTE_BLOCKED','LOCKED_BY_ADMIN','BLOCKED_BY_SUPERADMIN'].includes(LicenseManager.lockReason)){
+      const payload=LicenseManager.licenseData;
+      if(payload && checkBinding(db,payload)){
+        db.prepare('UPDATE clubs SET is_active=0 WHERE id=1').run();
+        SessionScheduler.dropAllActiveSessions('LOCKED_BY_ADMIN',1);
+      }
+    }
   }
 });
 

@@ -69,42 +69,20 @@ export class RemoteControlService {
       };
     }
 
-    if (normalizedAction === 'ACTIVATE' || normalizedAction === 'UNLOCK') {
-      // 30 kunga yoki ko'rsatilgan sanaga uzaytirish
-      const daysToAdd = parseInt(options.extensionDays || 30, 10);
-      const currentExpiry = new Date(club.license_expires_at).getTime();
-      const baseTime = currentExpiry > Date.now() ? currentExpiry : Date.now();
-      const newExpiryIso = new Date(baseTime + daysToAdd * 24 * 3600 * 1000).toISOString();
-
-      db.prepare(`
-        UPDATE clubs 
-        SET status = 'ACTIVE', license_expires_at = ?, updated_at = CURRENT_TIMESTAMP 
-        WHERE id = ?
-      `).run(newExpiryIso, clubId);
-
-      const payload = {
-        action: 'UNLOCK_CLUB_LICENSE',
-        lockScreen: false,
-        newStatus: 'ACTIVE',
-        licenseExpiresAt: newExpiryIso,
-        extensionDays: daysToAdd,
-        activatedAt: new Date().toISOString(),
-        message: "Klub litsenziyasi muvaffaqiyatli uzaytirildi va tizim faollashtirildi.",
-        timestamp: Date.now()
-      };
-
-      const cmd = TelemetryService.queueRemoteCommand(clubId, 'UNLOCK_CLUB_LICENSE', payload);
-
-      return {
-        success: true,
-        commandId: cmd.id,
-        clubId,
-        clubName: club.name,
-        newStatus: 'ACTIVE',
-        licenseExpiresAt: newExpiryIso,
-        action: 'UNLOCK',
-        message: `${club.name} litsenziyasi ${daysToAdd} kunga uzaytirildi va faollashtirildi.`
-      };
+    if (['ACTIVATE','UNLOCK','EXTEND'].includes(normalizedAction)) {
+      const extend=normalizedAction==='EXTEND', days=Number(options.days);
+      if(extend && (!Number.isSafeInteger(days)||days<1||days>3650))throw Error('Kunlar soni noto‘g‘ri.');
+      if(!extend && !(Date.parse(club.license_expires_at)>Date.now()))throw Error('Avval obunani uzaytiring.');
+      if(normalizedAction==='ACTIVATE' && club.status==='SUSPENDED_PAYMENT')throw Error('Avval blokdan chiqaring.');
+      const expiry=extend?new Date(Math.max(Date.now(),Date.parse(club.license_expires_at)||0)+days*86400000).toISOString():club.license_expires_at;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare('UPDATE clubs SET status=?,license_expires_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=?')
+          .run(extend?club.status:'ACTIVE',expiry,clubId);
+        const cmd=TelemetryService.queueRemoteCommand(clubId,extend?'SYNC_LICENSE':'UNLOCK_CLUB_LICENSE',{operation:normalizedAction,expiresAt:expiry});
+        db.exec('COMMIT');
+        return {success:true,commandId:cmd.id,clubId,expiresAt:expiry};
+      } catch(error){db.exec('ROLLBACK');throw error;}
     }
 
     throw new Error(`Noma'lum litsenziya amali: ${action}. Faqat 'LOCK' yoki 'ACTIVATE' qabul qilinadi.`);
@@ -123,7 +101,7 @@ export class RemoteControlService {
     requireRemoteMaintenance(club);
     const payload = {
       action: 'RESTART_SERVER',
-      force: options.force === true,
+      force:false, waitForIdle:true, restartOnly:true,
       delaySeconds: Math.max(0,Math.min(300,Number(options.delaySeconds) || 0)),
       reason: options.reason || "Super Admin tomonidan markaziy buyruq orqali qayta yuklash",
       issuedAt: new Date().toISOString(),
@@ -152,7 +130,7 @@ export class RemoteControlService {
     const club=db.prepare('SELECT id,name,server_version FROM clubs WHERE id=?').get(clubId);
     if(!club)throw Error('Filial topilmadi.');
     requireRemoteMaintenance(club);
-    const command=TelemetryService.queueRemoteCommand(clubId,'FORCE_UPDATE',{force:true});
+    const command=TelemetryService.queueRemoteCommand(clubId,'FORCE_UPDATE',{force:false,waitForIdle:true});
     return {success:true,commandId:command.id,clubId,action:'FORCE_UPDATE',message:'Yangilash buyrug‘i navbatga qo‘yildi.'};
   }
 
@@ -224,7 +202,7 @@ export class RemoteControlService {
 
     const rows = db.prepare(sql).all(...params);
 
-    return rows.map(r => ({
+    return rows.filter(r=>r.command_type!=='RESET_ADMIN_PASSWORD').map(r => ({
       ...r,
       payload: (() => {
         try { return JSON.parse(r.payload); }

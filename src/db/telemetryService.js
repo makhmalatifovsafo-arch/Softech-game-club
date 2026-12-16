@@ -244,12 +244,13 @@ export class TelemetryService {
    * 4. Klub serveriga masofaviy boshqaruv buyrug'ini navbatga qo'yish
    */
   static queueRemoteCommand(clubId, commandType, payload = {}) {
-    const validCommands = ['RESET_ADMIN_PASSWORD', 'LOCK_CLUB_LICENSE', 'UNLOCK_CLUB_LICENSE', 'FORCE_UPDATE', 'FORCE_CLIENT_UPDATE', 'RESTART_SERVER', 'BROADCAST_ANNOUNCEMENT'];
+    const validCommands = ['RESET_ADMIN_PASSWORD', 'LOCK_CLUB_LICENSE', 'UNLOCK_CLUB_LICENSE', 'FORCE_UPDATE', 'DIAGNOSE_SERVER', 'RECOVER_CLUB', 'SYNC_LICENSE', 'FORCE_CLIENT_UPDATE', 'RESTART_SERVER', 'BROADCAST_ANNOUNCEMENT'];
     if (!validCommands.includes(commandType)) {
       throw new Error(`Noto'g'ri buyruq turi: ${commandType}`);
     }
 
-    const payloadStr = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    const body=typeof payload==='string'?JSON.parse(payload):payload;
+    const payloadStr=JSON.stringify({...body,validUntil:new Date(Date.now()+86400000).toISOString(),phase:'QUEUED'});
 
     const stmt = db.prepare(`
       INSERT INTO remote_commands (club_id, command_type, payload, status)
@@ -417,11 +418,16 @@ export class TelemetryService {
         offlineMinutes = 999;
       }
 
+      const cmd=db.prepare("SELECT id,status,command_type,payload FROM remote_commands WHERE club_id=? AND command_type<>'RESET_ADMIN_PASSWORD' ORDER BY id DESC LIMIT 1").get(r.id);
+      const meta=cmd?JSON.parse(cmd.payload):{};
       const report=reports.find(m=>Number(m.club_id)===Number(r.id));
 
 
       return {
         ...r,
+        recovery_health:r.recovery_health?JSON.parse(r.recovery_health):null,
+        lastCommand:cmd?{id:cmd.id,status:cmd.status,action:cmd.command_type,phase:meta.phase,result:meta.result,validUntil:meta.validUntil}:null,
+        online_pcs:r.occupied_pcs_now+r.available_pcs_now,
         today_revenue:report?.total_daily_revenue??r.today_revenue,
         today_bar_revenue:report?.bar_revenue??r.today_bar_revenue,
         duty_cashier: r.duty_cashier || null,
@@ -479,6 +485,7 @@ export class TelemetryService {
     const date=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Tashkent'});
     const metrics=db.prepare('SELECT * FROM club_metrics WHERE club_id=? AND record_date=?').get(clubId,date)||{};
     const pcs=db.prepare('SELECT * FROM club_workstations_cache WHERE club_id=? ORDER BY id').all(clubId);
+    if(club.recovery_health)club.recovery_health=JSON.parse(club.recovery_health);
     return formatClubInspector(club,mergeFinancialReports([{...metrics,club_id:clubId,record_date:date}],localFinancialReports(db,date,date,clubId))[0],pcs);
   }
 }

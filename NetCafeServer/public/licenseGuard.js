@@ -75,6 +75,7 @@
     return overlay;
   }
 
+  let lastDetail;
   function updateLicenseOverlay(status) {
     const overlay = ensureOverlayContainer();
 
@@ -88,7 +89,11 @@
     }
 
     overlay.style.display = 'flex';
-    if (lastOverlayState === status.state && overlay.innerHTML) return;
+    const detail=JSON.stringify([status.lockReason,status.lockMessage,status.clubName,status.hwid]);
+    if (lastOverlayState === status.state && lastDetail===detail && overlay.innerHTML) return;
+    lastDetail=detail;
+    const escape=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+    status={...status,lockMessage:escape(status.lockMessage),clubName:escape(status.clubName),hwid:escape(status.hwid),supportPhone:escape(status.supportPhone)};
     lastOverlayState = status.state;
 
     if (status.state === 'CONFIG_ERROR') {

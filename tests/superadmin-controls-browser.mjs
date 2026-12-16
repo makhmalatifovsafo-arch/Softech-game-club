@@ -60,6 +60,32 @@ try {
     await modal.getByRole('button',{name:'Serverni Qayta Ishga Tushirish',exact:false}).click();
     await modal.waitFor({state:'hidden'});
     assert.equal(sent[3].action,'RESTART_SERVER');assert.equal(sent[3].payload.delaySeconds,0);
+    await page.locator('#remoteCommandProgress').evaluateAll(elements=>elements.forEach(element=>element.remove()));
+    page.on('dialog',d=>d.accept());
+    const recover=page.getByRole('button',{name:'Klubni tiklash',exact:true}).first();
+    await Promise.all([page.waitForResponse(r=>r.url().includes('/commands/7')&&r.request().method()==='POST'),recover.click()]);
+    assert.equal(sent[4].action,'RECOVER_CLUB');assert.equal(sent[4].url,'/api/telemetry/commands/7');
+    assert.match(sent[4].requestId,/^[a-f0-9-]{36}$/);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    for(const [action,name] of [['EXTEND','Muddatni uzaytirish'],['LOCK','Klubni bloklash'],
+      ['UNLOCK','Blokdan chiqarish'],['ACTIVATE','Faollashtirish'],['SYNC_LICENSE','Litsenziyani sinxronlash'],
+      ['DIAGNOSE_SERVER','Diagnostika']]){
+      await page.locator('#remoteCommandProgress').evaluateAll(elements=>elements.forEach(element=>element.remove()));
+      await open(8);
+      await modal.getByRole('button',{name:/Litsenziya$/}).click();
+      await modal.locator('#inputExtensionDays').fill('13');
+      if(action==='LOCK')await modal.locator('#lockReason').fill('Testing');
+      const before=sent.length;
+      await modal.getByRole('button',{name,exact:true}).click();
+      await modal.waitFor({state:'hidden'});
+      assert.equal(sent.length,before+1);
+      const job=sent.at(-1);
+      assert.equal(job.url,'/api/telemetry/commands/8');
+      assert.equal(job.action,action);
+      assert.deepEqual(job.payload,action==='EXTEND'?{days:13}:action==='LOCK'?{reason:'Testing'}:{});
+      assert.match(job.requestId,/^[a-f0-9]{36}$/);
+    }
+    assert.equal(new Set(sent.slice(4).map(job=>job.requestId)).size,7);
     assert.deepEqual(errors,[]);
     console.log(`PASS ${source}: actual club controls show Xabar, dispatch to selected club, reopen correctly and retain license/restart/force-update actions`);
     await context.close();

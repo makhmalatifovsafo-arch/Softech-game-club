@@ -41,6 +41,7 @@ export class ServerUpdater {
     let config = {};
     try { config = readServerConfig(path.join(ROOT_DIR, 'config.json')); } catch {}
     this.minimumIdleSeconds = Math.min(3600, Math.max(5, (Number(config.updateIdleSeconds) === 30 ? 10 : Number(config.updateIdleSeconds)) || 10));
+    this.fallbackManifest=process.env.UPDATE_FALLBACK_MANIFEST_URL||config.updateFallbackManifestUrl;
     this.manifestUrl = process.env.UPDATE_MANIFEST_URL || config.updateManifestUrl ||
       'https://github.com/makhmalatifovsafo-arch/Softech-game-club/releases/latest/download/version.json';
     // Staging is needed only during download. An unavailable updates directory
@@ -104,7 +105,13 @@ export class ServerUpdater {
         }
       } catch { /* An older helper has no cache command; downloading still works. */ }
       fs.mkdirSync(candidate, { recursive: true });
-      await this.downloadFile(release.url, zip);
+      try { await this.downloadFile(release.url,zip,release.sha256); }
+      catch(error) {
+        if(!this.fallbackManifest || /CERT|TLS|SSL|ENOSPC/.test(error.code||''))throw error;
+        const backup=validateRelease(await fetchUpdateManifest(this.fallbackManifest),'server');
+        if(backup.version!==release.version || backup.sha256!==release.sha256 || backup.url===release.url)throw error;
+        await this.downloadFile(backup.url,zip,release.sha256);
+      }
       if (await this.calculateSha256(zip) !== release.sha256) throw new Error('Release SHA256 mismatch');
       await this.extractZip(zip, extracted);
       const metadata = JSON.parse(fs.readFileSync(path.join(extracted, 'update-package.json'), 'utf8'));
@@ -166,7 +173,7 @@ export class ServerUpdater {
     finally { this.evaluating = false; }
   }
 
-  static async applyUpdate({ force = false, restartOnly = false } = {}) {
+  static async applyUpdate({ force = false, restartOnly = false, waitForIdle = false, validUntil = Infinity } = {}) {
     const manual = force === true;
     if (this.applying || this.preparing || (!restartOnly && !this.state.isStaged) || this.state.isDownloading)
       return { success: false, error: 'Yangilanish hali tayyor emas yoki allaqachon o‘rnatilmoqda.' };
@@ -217,6 +224,8 @@ export class ServerUpdater {
       while (this.pendingWrites > 0 && Date.now() < drainDeadline) await sleep(50);
       if (!canApplyUpdate({ ...policy(), applying: false, manual }))
         throw new Error('Amaldagi yozuvlar tugamadi. Yangilash keyinga qoldirildi.');
+      if(Date.now()>=validUntil || (waitForIdle && this.getActiveSessionsCount()!==0))
+        throw Error('Buyruq eskirgan yoki faol seans mavjud. O‘rnatish to‘xtatildi.');
       fs.writeFileSync(plan.CommitFile, plan.Version);
       if (useCockpit) fs.writeFileSync(path.join(this.updatesDir, 'cockpit-exit.json'),
         JSON.stringify({ pid: cockpitPid, at: Date.now() }));
@@ -239,10 +248,11 @@ export class ServerUpdater {
     return 0;
   }
   static async fetchJson(url) {
-    return fetchUpdateManifest(url);
+    if(this.fallbackManifest && new URL(this.fallbackManifest).protocol!=='https:')throw Error('Zaxira manbasi HTTPS bo‘lishi kerak.');
+    return fetchUpdateManifest(url,{fallback:this.fallbackManifest});
   }
-  static async downloadFile(url, destination) {
-    return downloadUpdateFile(url, destination, { onProgress: (bytes, total) => {
+  static async downloadFile(url, destination, sha256) {
+    return downloadUpdateFile(url, destination, { sha256, onProgress: (bytes, total) => {
       this.state.downloadedBytes = bytes; this.state.totalBytes = total;
     } });
   }

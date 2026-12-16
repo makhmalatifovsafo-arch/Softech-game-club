@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { handleMobileRoute } from '../src/services/mobileRelay.js';
 import { handleServerDiagnostics } from '../src/services/serverDiagnostics.js';
 import { handleMobileDashboard } from '../src/services/mobileDashboard.js';
@@ -38,6 +39,7 @@ function getAuthUser(req) {
 
 function sendJson(res, statusCode, data) {
   res.statusCode = statusCode;
+  res.setHeader('Cache-Control','no-store');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
@@ -293,7 +295,11 @@ export default async function handler(req, res) {
       if(!client)return sendJson(res,503,{error:'Bulut bazasi ulanmagan.'});
       const result=await client.from('remote_commands').select('id,club_id,command_type,status,payload,created_at,executed_at').eq('club_id',Number(commandHistory[1])).order('id',{ascending:false}).limit(100);
       if(result.error)throw result.error;
-      return sendJson(res,200,{success:true,history:result.data||[]});
+      const history=(result.data||[]).filter(row=>row.command_type!=='RESET_ADMIN_PASSWORD').map(row=>{
+        const {nonce,credential,authorization,...safe}=row.payload||{};
+        return {...row,payload:safe};
+      });
+      return sendJson(res,200,{success:true,history});
     }
     const killSwitchMatch = pathname.match(/^\/api\/telemetry\/kill-switch\/(\d+)$/);
     if ((pathname === '/api/remote/execute' || killSwitchMatch || commandMatch) && method === 'POST') {
@@ -309,26 +315,24 @@ export default async function handler(req, res) {
         return sendJson(res, 400, { success: false, error: 'clubId va action ko\'rsatilishi shart.' });
       }
 
-      // Kill-Switch Bloklash
-      if (action === 'LOCK' || action === 'LOCK_CLUB_LICENSE') {
-        const result = await SupabaseCloudService.blockClub(clubId, options.reason || "SaaS to'lovi muddati tugadi");
-        return sendJson(res, 200, { success: true, result, message: "Litsenziya holati yangilandi." });
-      }
-
-      // Qulfdan Chiqarish
-      if (action === 'UNLOCK' || action === 'ACTIVATE' || action === 'UNLOCK_CLUB_LICENSE') {
-        const result = await SupabaseCloudService.unblockClub(clubId, options.days || options.extensionDays || 30);
-        return sendJson(res, 200, { success: true, result });
-      }
-
-      if(action==='RESET_ADMIN_PASSWORD')return sendJson(res,400,{success:false,error:'Menejer akkaunti oynasidan login va parolni belgilang.'});
-      if(!['RESTART_SERVER','FORCE_UPDATE','FORCE_CLIENT_UPDATE','BROADCAST_ANNOUNCEMENT'].includes(action))return sendJson(res,400,{success:false,error:'Buyruq turi qo‘llab-quvvatlanmaydi.'});
+      const operation=({LOCK_CLUB_LICENSE:'LOCK',UNLOCK_CLUB_LICENSE:'UNLOCK'})[action]||action;
+      if(!['LOCK','ACTIVATE','UNLOCK','EXTEND','SYNC_LICENSE','DIAGNOSE_SERVER','RECOVER_CLUB','RESTART_SERVER','FORCE_UPDATE','FORCE_CLIENT_UPDATE','BROADCAST_ANNOUNCEMENT'].includes(operation))
+        return sendJson(res,400,{success:false,error:'Buyruq turi qo‘llab-quvvatlanmaydi.'});
+      if(operation==='EXTEND'){
+        const days=Number(options.days);
+        if(!Number.isSafeInteger(days)||days<1||days>3650)return sendJson(res,400,{error:'Kunlar soni noto‘g‘ri.'});
+        options={days};
+      }else if(operation==='LOCK')options={reason:String(options.reason||'Klub superadmin tomonidan bloklangan.').slice(0,500)};
+      else if(['RECOVER_CLUB','SYNC_LICENSE','DIAGNOSE_SERVER','ACTIVATE','UNLOCK'].includes(operation))options={};
+      else if(['RESTART_SERVER','FORCE_UPDATE'].includes(operation))options={delaySeconds:Math.min(300,Math.max(0,Number(options.delaySeconds)||0)),force:false,waitForIdle:true,restartOnly:operation==='RESTART_SERVER'};
+      const requestId=body.requestId||randomUUID();
+      if(!/^[a-zA-Z0-9_-]{16,80}$/.test(requestId))return sendJson(res,400,{error:'Buyruq ID xato.'});
       if(action==='BROADCAST_ANNOUNCEMENT') {
         try {options=announcementPayload(options);}catch(error){return sendJson(res,400,{success:false,error:error.message});}
       }
       if(clubId==='ALL'){
         if(action!=='BROADCAST_ANNOUNCEMENT')return sendJson(res,400,{error:'Bu buyruq faqat bitta klub uchun.'});
-        const clubs=await SupabaseCloudService.getAllClubs();for(const c of clubs)await SupabaseCloudService.queueRemoteCommand(c.id,action,options);
+        const clubs=await SupabaseCloudService.getAllClubs();for(const c of clubs)await SupabaseCloudService.dispatch(c.id,operation,options,auth.sub,requestId);
         return sendJson(res,200,{success:true,messageSummary:'Xabar '+clubs.length+' klub uchun navbatga qo‘yildi.'});
       }
       const commandClub=await SupabaseCloudService.getClubById(clubId);
@@ -336,8 +340,8 @@ export default async function handler(req, res) {
       if(['RESTART_SERVER','FORCE_UPDATE'].includes(action)) {
         try { requireRemoteMaintenance(commandClub); } catch(error) { return sendJson(res,409,{success:false,error:error.message}); }
       }
-      const queuedCmd=await SupabaseCloudService.queueRemoteCommand(clubId,action,options);
-      return sendJson(res,200,{success:true,commandId:queuedCmd.id,queuedCommand:queuedCmd,message:'Buyruq navbatga qo‘yildi.'});
+      const queuedCmd=await SupabaseCloudService.dispatch(clubId,operation,options,auth.sub,requestId);
+      return sendJson(res,200,{success:true,commandId:queuedCmd.id,queuedCommand:queuedCmd,result:{status:queuedCmd.payload?.status,expiresAt:queuedCmd.payload?.expiresAt},message:'Buyruq navbatga qo‘yildi.'});
     }
 
     // ========================================================================
