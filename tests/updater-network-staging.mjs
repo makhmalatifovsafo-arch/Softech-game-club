@@ -86,12 +86,18 @@ try{
     db.prepare("INSERT INTO bar_items(club_id,name,sell_price,stock_quantity) VALUES(1,'Update preservation drink',9000,17)").run();
     db.prepare("INSERT INTO bar_orders(club_id,order_number,computer_id,session_id,total_amount,payment_status,payment_method) VALUES(1,'UPDATE-TEST',77,'busy-session',9000,'PENDING_AT_CHECKOUT','ON_PC_SESSION')").run();
     db.prepare("UPDATE clubs SET is_active=1,expires_at=? WHERE id=1").run(end);
-    const userId=Number(db.prepare("INSERT INTO users(club_id,username,password_hash,role,permissions) VALUES(1,'update-test-admin','unused','administrator','[]')").run().lastInsertRowid);
-    const token='fixture_'+crypto.randomUUID(),expiresAt=Date.now()+3600000;
-    db.exec('CREATE TABLE IF NOT EXISTS auth_sessions(token_hash TEXT PRIMARY KEY,session_json TEXT NOT NULL,expires_at INTEGER NOT NULL)');
-    db.prepare('INSERT INTO auth_sessions VALUES(?,?,?)').run(crypto.createHash('sha256').update(token).digest('hex'),JSON.stringify({userId,expiresAt}),expiresAt);
+    // Use the packaged login route so the session contains the real tenant,
+    // role and account identity, including after the native helper restarts.
+    const username='update-test-admin',password=crypto.randomUUID();
+    const salt=crypto.randomBytes(16).toString('hex');
+    const hash=salt+':'+crypto.pbkdf2Sync(password,salt,100000,64,'sha512').toString('hex');
+    const userId=Number(db.prepare("INSERT INTO users(club_id,username,password_hash,role,permissions) VALUES(1,?,?,'administrator','[]')").run(username,hash).lastInsertRowid);
     db.close();
-    const url=`http://127.0.0.1:${port}`;
+    const url='http://127.0.0.1:'+port;
+    const login=await fetch(url+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});
+    assert.equal(login.status,200);
+    const {token,user}=await login.json();
+    assert.ok(token);assert.equal(user.id,userId);assert.equal(user.clubId,1);assert.equal(user.role,'administrator');
     const headers={'Content-Type':'application/json',Authorization:'Bearer '+token};
     assert.equal((await fetch(url+'/api/updates/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"force":true}'})).status,401);
     assert.equal((await fetch(url+'/api/updates/apply',{method:'POST',headers,body:'{"force":false}'})).status,400);
@@ -117,6 +123,10 @@ try{
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n>0,true);
     db.close();
     assert.equal(status.currentVersion,version);assert.equal(status.activeSessions,1);
+    const profile=await fetch(url+'/api/auth/me',{headers});
+    assert.equal(profile.status,200);
+    const restored=(await profile.json()).user;
+    assert.equal(restored.id,userId);assert.equal(restored.clubId,1);assert.equal(restored.role,'administrator');
     console.log('PASS: authenticated administrator installs while busy; native helper restarts healthy; active session, money, bar stock/order and login survive');
   }
 }finally{
