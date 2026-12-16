@@ -1,3 +1,9 @@
+2026-12-16: 1.3.14 Restore access after legacy manager re-provisioning
+- Resolve historical staff receipts during first-time club binding after
+  a verified cloud approval for the current hardware and manager.
+- Preserve account history and keep conflicting club identities locked.
+- Skip the full-screen welcome presentation for this maintenance update.
+
 2026-12-16: 1.3.13 Club login recovery and reliable Windows updates
 - Reconcile signed license renewals with the correct local club and show
   actionable diagnostics when cashier login is blocked.

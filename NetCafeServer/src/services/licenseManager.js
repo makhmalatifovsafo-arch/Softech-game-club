@@ -274,7 +274,7 @@ export class LicenseManager {
       }
 
       if(!Number.isSafeInteger(Number(payload.clubId)) || Number(payload.clubId)<=0)throw Error('Invalid club');
-      this.validateBinding?.(payload);
+      this.validateBinding?.(payload,online);
       if(payload.status!=='ACTIVE') {
         this.enforceLockdown('LOCKED_BY_ADMIN',payload.lockMessage||'Klub faol emas.'); return false;
       }
@@ -529,7 +529,7 @@ export class LicenseManager {
     if ((config.clubId && Number(config.clubId)!==1 && Number(config.clubId)!==Number(payload.clubId)) ||
         (this.licenseData && Number(this.licenseData.clubId)!==Number(payload.clubId)))
       throw Error('Klub ID mos kelmadi. Mavjud bog‘lanish saqlandi.');
-    this.validateBinding?.(payload);
+    this.validateBinding?.(payload,true);
     const changedClub = config.clubId !== payload.clubId;
     const wasActive = this.state === 'ACTIVE';
     config.clubId = payload.clubId;

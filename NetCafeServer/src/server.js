@@ -3987,7 +3987,7 @@ function startBookingExpiry() {
 function initializeLicense() {
 try {
 LicenseManager.init({
-  validateBinding: payload => checkBinding(db,payload),
+  validateBinding: (payload,online) => checkBinding(db,payload,online),
   onVerified: (payload,online) => {
     reconcileClub(db,payload,online);
     if(online) CloudLicenseService.confirmApproval(payload);

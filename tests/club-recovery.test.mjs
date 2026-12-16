@@ -46,6 +46,40 @@ test('old installation: cloud 17 maps only to local 1, no extra days or business
   }finally{db.close();}
 });
 
+test('legacy activation requires the current manager, newer receipt and fresh signed approval',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec(readFileSync('NetCafeServer/schema.sql','utf8'));
+    db.exec(`INSERT INTO clubs(id,name,owner_name,phone,expires_at) VALUES(1,'A','A','1','2020-01-01'),(9,'B','B','2','2035-01-01');
+      INSERT INTO users(id,club_id,username,password_hash,role,permissions,balance) VALUES
+        (1,1,'mgr','fixture','club_owner','["*"]',7000),(2,1,'admin','fixture','administrator','[]',50);
+      CREATE TABLE cloud_manager_state(club_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL,user_id INTEGER NOT NULL);
+      CREATE TABLE cloud_administrator_state(club_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL,user_id INTEGER NOT NULL);
+      INSERT INTO cloud_manager_state VALUES(9,42,1);
+      INSERT INTO cloud_administrator_state VALUES(9,49,2);`);
+    initializeBinding(db);
+    const verify=()=>reconcileClub(db,license,true);
+    assert.throws(verify,/Xodim/);
+    db.exec('INSERT INTO cloud_manager_state VALUES(17,48,1)');
+    assert.throws(verify,/Xodim/);
+    db.exec('UPDATE cloud_manager_state SET revision=50,user_id=2 WHERE club_id=17');
+    assert.throws(verify,/Xodim/);
+    db.exec('UPDATE cloud_manager_state SET user_id=1 WHERE club_id=17; UPDATE users SET club_id=9 WHERE id=1');
+    assert.throws(verify,/Xodim/);
+    db.exec('UPDATE users SET club_id=1 WHERE id=1');
+    assert.throws(()=>reconcileClub(db,license,false),/internet/);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM installation_binding').get().n,0);
+    const history=()=>['users','cloud_manager_state','cloud_administrator_state'].map(t=>db.prepare('SELECT * FROM '+t+' ORDER BY rowid').all());
+    const saved=history();verify();
+    assert.equal(db.prepare('SELECT cloud_id FROM installation_binding').get().cloud_id,17);
+    assert.equal(db.prepare('SELECT expires_at FROM clubs WHERE id=9').get().expires_at,'2035-01-01');
+    reconcileClub(db,license,false);
+    assert.throws(()=>reconcileClub(db,{...license,clubId:9},true));
+    assert.throws(()=>reconcileClub(db,{...license,hardwareFingerprint:'WRONG'},true));
+    assert.deepEqual(history(),saved);
+  }finally{db.close();}
+});
+
 test('signed recovery persists across restart, rejects tampering, timeout and wrong confirmation',async()=>{
   mkdirSync('.test-output',{recursive:true});
   const file=path.join(mkdtempSync(path.resolve('.test-output/receipt-')),'local.db');

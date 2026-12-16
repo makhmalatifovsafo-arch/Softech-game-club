@@ -10,7 +10,7 @@ export function initializeBinding(db) {
   )`);
 }
 
-export function checkBinding(db, payload) {
+export function checkBinding(db, payload, online = false) {
   const id = Number(payload?.clubId);
   const hwid = payload?.hardwareFingerprint;
   const row = db.prepare('SELECT * FROM installation_binding WHERE local_id=?').get(localClubId);
@@ -19,10 +19,26 @@ export function checkBinding(db, payload) {
     (row && (row.cloud_id !== id || row.hwid !== hwid));
   if (conflict) throw Error('Klub yoki qurilma bog‘lanishi boshqa. Texnik yordamga murojaat qiling.');
   if (!row) {
+    // Pre-binding versions kept one staff delivery receipt per cloud ID.
+    // Re-provisioning an existing manager left the earlier receipts intact.
+    // Revisions are signed remote_commands IDs from one increasing sequence.
+    let latestOther = null;
+    const hasTable = table => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
     for (const table of ['cloud_manager_state','cloud_administrator_state']) {
-      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table) &&
-          db.prepare(`SELECT 1 FROM ${table} WHERE club_id<>? LIMIT 1`).get(id))
-        throw Error('Mavjud xodimlar boshqa bulut klubiga bog‘langan.');
+      if (!hasTable(table)) continue;
+      const other = db.prepare(`SELECT max(revision) AS revision FROM ${table} WHERE club_id<>?`).get(id);
+      if (other.revision != null) latestOther = Math.max(latestOther ?? 0, other.revision);
+    }
+    if (latestOther != null) {
+      const manager = hasTable('cloud_manager_state') && db.prepare(`
+        SELECT s.revision FROM cloud_manager_state s JOIN users u ON u.id=s.user_id
+        WHERE s.club_id=? AND u.club_id=? AND u.role IN ('club_owner','manager')
+          AND u.password_hash IS NOT NULL AND length(u.password_hash)>0
+      `).get(id, localClubId);
+      if (!manager || !Number.isSafeInteger(manager.revision) || manager.revision <= latestOther)
+        throw Error('Xodimning joriy klubga bog‘lanishi tasdiqlanmadi. Superadmin HWID va menejer akkauntini tekshirsin.');
+      if (online !== true)
+        throw Error('Oldingi xodim yozuvlari topildi. Klub litsenziyasi internet orqali qayta tekshirilmoqda.');
     }
   }
   return row;
@@ -34,7 +50,7 @@ export function reconcileClub(db, payload, online) {
   if (payload?.status !== 'ACTIVE' || !(Date.parse(payload.expiresAt)>Date.now())) throw Error('Litsenziya faol emas.');
   db.exec('BEGIN IMMEDIATE');
   try {
-    if (!checkBinding(db, payload)) db.prepare('INSERT INTO installation_binding(local_id,cloud_id,hwid) VALUES(?,?,?)')
+    if (!checkBinding(db, payload, online)) db.prepare('INSERT INTO installation_binding(local_id,cloud_id,hwid) VALUES(?,?,?)')
       .run(localClubId,Number(payload.clubId),payload.hardwareFingerprint);
     const expires = new Date(payload.expiresAt).toISOString();
     db.prepare(`UPDATE clubs SET expires_at=?, is_active=CASE WHEN ? THEN 1 ELSE is_active END

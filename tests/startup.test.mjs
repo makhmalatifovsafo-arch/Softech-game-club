@@ -336,6 +336,14 @@ test(cloudSource + ': isolated cloud and club server start and accept a client h
     const before=ledger();
     try{
       testDb.exec("UPDATE clubs SET is_active=0,expires_at='2020-01-01' WHERE id=1");
+      // Simulate an upgrade from before installation_binding existed. The
+      // older manager receipt must not mask the manager already provisioned
+      // by this cloud for this same installation.
+      testDb.prepare('DELETE FROM installation_binding WHERE local_id=1').run();
+      const managerState=testDb.prepare('SELECT * FROM cloud_manager_state WHERE club_id=?').get(approved.club.id);
+      assert.ok(managerState?.revision>0);
+      testDb.prepare('INSERT INTO cloud_manager_state(club_id,revision,user_id) VALUES(?,?,?)')
+        .run(Number(approved.club.id)+500,managerState.revision-1,managerState.user_id);
       const route=env.SOFTECH_CLOUD_URL+'/api/telemetry/commands/';
       const queue=headers=>fetch(route+approved.club.id,{method:'POST',headers,body:JSON.stringify({action:'RECOVER_CLUB'})});
       assert.equal((await queue(jsonHeaders)).status,401);
@@ -356,6 +364,9 @@ test(cloudSource + ': isolated cloud and club server start and accept a client h
       const live=await (await fetch(localUrl+'/api/license/status')).json();
       const corrected=testDb.prepare('SELECT expires_at,is_active FROM clubs WHERE id=1').get();
       assert.equal(corrected.is_active,1);assert.equal(Date.parse(corrected.expires_at),Date.parse(live.expiresAt));
+      assert.equal(testDb.prepare('SELECT cloud_id FROM installation_binding WHERE local_id=1').get().cloud_id,Number(approved.club.id));
+      assert.deepEqual(testDb.prepare('SELECT * FROM cloud_manager_state WHERE club_id=?').get(approved.club.id),managerState);
+      assert.ok(testDb.prepare('SELECT 1 FROM cloud_manager_state WHERE club_id=?').get(Number(approved.club.id)+500));
       assert.deepEqual(ledger(),before);
       const login=await fetch(localUrl+'/api/auth/login',{method:'POST',headers:jsonHeaders,body:JSON.stringify({username:'manager',password:'central-owner-password'})});
       assert.equal(login.status,200);
