@@ -2605,8 +2605,8 @@
             🛑
           </div>
           <div>
-            <h3 class="text-sm font-bold text-white tracking-tight">Seansni To'xtatish & Qaytim</h3>
-            <p class="text-[11px] text-zinc-400">Muddatidan oldin yopish va hisob-kitob</p>
+            <h3 id="refundHeading" class="text-sm font-bold text-white tracking-tight">Seansni To'xtatish & Qaytim</h3>
+            <p id="refundSubtitle" class="text-[11px] text-zinc-400">Muddatidan oldin yopish va hisob-kitob</p>
           </div>
         </div>
         <a class="softech-help-link" data-help-topic="session.checkout" href="https://softech-game-club.vercel.app/site/help/seansni-yopish/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="To‘lov va qaytim — qisqa qo‘llanma" aria-label="To‘lov va qaytim — qisqa qo‘llanma">?</a>
@@ -2622,7 +2622,7 @@
         <div class="space-y-2.5 p-4 rounded-xl bg-[#09090b] border border-[#27272a] text-xs">
           <div class="flex items-center justify-between">
             <span class="text-zinc-400">Kompyuter:</span>
-            <span id="refundPcName" class="font-bold text-white font-mono">PC-04</span>
+            <span id="refundPcName" class="font-bold text-white font-mono">—</span>
           </div>
           <div class="flex items-center justify-between">
             <span class="text-zinc-400">Mijoz:</span>
@@ -2630,15 +2630,15 @@
           </div>
           <div class="flex items-center justify-between">
             <span class="text-zinc-400">O'ynagan vaqti:</span>
-            <span id="refundPlayedMinutes" class="font-bold text-sky-400 font-mono">42 daqiqa</span>
+            <span id="refundPlayedMinutes" class="font-bold text-sky-400 font-mono">—</span>
           </div>
           <div class="flex items-center justify-between">
             <span class="text-zinc-400">To'langan summa:</span>
-            <span id="refundTotalPaid" class="font-bold text-zinc-200 font-mono">20,000 so'm</span>
+            <span id="refundTotalPaid" class="font-bold text-zinc-200 font-mono">—</span>
           </div>
           <div class="flex items-center justify-between pt-1 border-t border-[#1e1e24]">
             <span class="text-zinc-400">Sarflangan summa:</span>
-            <span id="refundUsedAmount" class="font-bold text-amber-400 font-mono">7,000 so'm</span>
+            <span id="refundUsedAmount" class="font-bold text-amber-400 font-mono">—</span>
           </div>
         </div>
 
@@ -2647,9 +2647,7 @@
           <span class="text-[11px] uppercase tracking-wider font-bold text-emerald-400 block">
             💵 MIJOZGA QAYTIM (ZDACHA)
           </span>
-          <div id="refundZdachaAmount" class="text-2xl font-black font-mono text-emerald-300 tracking-tight">
-            13,000 SO'M
-          </div>
+          <div id="refundZdachaAmount" class="text-2xl font-black font-mono text-emerald-300 tracking-tight">—</div>
           <span id="refundZdachaNote" class="text-[10px] text-zinc-400 block pt-0.5">
             Summa kassadan chiqarilib, tranzaksiyaga yoziladi
           </span>
@@ -2657,7 +2655,7 @@
 
         <!-- Tugmalar -->
         <div class="flex items-center justify-end gap-2.5 pt-2">
-          <button type="button" onclick="closeModal('refundModal')" 
+          <button type="button" id="refundDismiss" onclick="closeModal('refundModal')"
                   class="px-4 py-2.5 rounded-xl text-xs font-semibold text-zinc-400 hover:text-white bg-[#18181b] hover:bg-[#27272a] transition">
             Bekor qilish
           </button>
@@ -5349,18 +5347,10 @@
         window.removeEventListener('mousemove', onMouseMove);
         window.removeEventListener('mouseup', onMouseUp);
         if (didMove) {
-          // Kompyuter biror xona ustiga qo'yilgan bo'lsa, xonaga avtomatik biriktiramiz
-          const insideZone = findZoneAtPoint(pc.x + 52, pc.y + 41);
-          if (insideZone) {
-            pc.zoneId = insideZone.id;
-            if (insideZone.zone_type === 'VIP') pc.zone = 'VIP';
-            else if (insideZone.zone_type === 'PS5' || insideZone.zone_type === 'PLAYSTATION') pc.zone = 'PLAYSTATION';
-            else if (insideZone.zone_type === 'BOOTCAMP_5V5' || insideZone.zone_type === 'BOOTCAMP') pc.zone = 'BOOTCAMP_5V5';
-          } else {
-            pc.zoneId = null;
-            if (pc.zone !== 'PLAYSTATION') {
-              pc.zone = 'STANDARD';
-            }
+          // Each desk can land in a different room, even in a single drag.
+          const moved = groupDesks.length > 1 ? groupDesks.map(item => item.pc) : [pc];
+          for (const desk of moved) {
+            assignDeskRoom(desk, findZoneAtPoint(desk.x + 52, desk.y + 41));
           }
           pushHistorySnapshot();
         }
@@ -5961,6 +5951,7 @@
 
           if (!zonesData) zonesData = [];
           zonesData.push(createdZone);
+          if (isMainLayoutEdit && activeQuickRoomBounds) offerNewRoomAssignment(createdZone);
           selectedZoneId = createdZone.id;
           showToast(`✓ "${name}" xonasi yaratildi. Endi xona tariflarini belgilang!`, 'success');
         }
@@ -6512,7 +6503,8 @@
     function updateDeskProperty(pcId, prop, value) {
       const pc = (computersData || []).find(c => c.id === pcId || String(c.pcNumber) === String(pcId) || String(c.id) === String(pcId));
       if (!pc) return;
-      pc[prop] = value;
+      if (prop === 'zoneId') assignDeskRoom(pc, zonesData.find(room => room.id === value));
+      else pc[prop] = value;
       renderFloorPlan();
       renderInspector();
     }
@@ -6644,7 +6636,7 @@
       if (selectedPcIds.size === 0) return;
       selectedPcIds.forEach(id => {
         const pc = computersData.find(c => c.id === id || String(c.pcNumber) === String(id));
-        if (pc) pc.zoneId = zoneId;
+        if (pc) assignDeskRoom(pc, zonesData.find(room => room.id === zoneId));
       });
       pushHistorySnapshot();
       renderFloorPlan();
@@ -6783,9 +6775,28 @@
       return { x: Math.round(sumX / pts.length), y: Math.round(sumY / pts.length) };
     }
 
-    function findZoneAtPoint(x, y) {
-      if (!zonesData) return null;
-      for (const z of zonesData) {
+    function assignDeskRoom(pc, room) {
+      pc.zoneId = room?.id ?? null;
+      if (room?.zone_type === 'VIP') pc.zone = 'VIP';
+      else if (['PS5', 'PLAYSTATION'].includes(room?.zone_type)) pc.zone = 'PLAYSTATION';
+      else if (['BOOTCAMP_5V5', 'BOOTCAMP'].includes(room?.zone_type)) pc.zone = 'BOOTCAMP_5V5';
+      else if (room || pc.zone !== 'PLAYSTATION') pc.zone = 'STANDARD';
+    }
+
+    function offerNewRoomAssignment(room) {
+      const desks = computersData.filter(pc => !pc.zoneId && !pc.activeSession &&
+        findZoneAtPoint(pc.x + 52, pc.y + 41, [room]) &&
+        !findZoneAtPoint(pc.x + 52, pc.y + 41, zonesData.filter(z => z.id !== room.id)));
+      if (!desks.length) return;
+      const names = desks.map(pc => pc.name || pc.id).join(', ');
+      if (confirm('“' + room.name + '” xonasiga biriktirilsinmi? ' + names + '. O‘zgarish uchun xaritani saqlang.')) {
+        desks.forEach(pc => assignDeskRoom(pc, room));
+      }
+    }
+
+    function findZoneAtPoint(x, y, rooms = zonesData) {
+      if (!rooms) return null;
+      for (const z of rooms) {
         if (z.polygon_points) {
           try {
             const poly = typeof z.polygon_points === 'string' ? JSON.parse(z.polygon_points) : z.polygon_points;
@@ -8643,7 +8654,10 @@
       const rows = await Promise.all(ids.map(async computerId => {
         const response = await fetch('/api/tariffs/calculate', { ...options, body: JSON.stringify({ ...body, computerId }) });
         const quote = await response.json();
-        if (!response.ok) throw new Error(quote.error || 'Tarif hisoblanmadi.');
+        if (!response.ok) {
+          const name = window.workstationsMap?.[computerId]?.name || computerId;
+          throw new Error(name + ' — ' + (quote.error || 'Tarif hisoblanmadi.'));
+        }
         return quote;
       }));
       const data = { ...rows[0], totalPrice: rows.reduce((sum, row) => sum + Number(row.price), 0),
@@ -8665,8 +8679,12 @@
     function setStartQuotePending(pending, error = false) {
       const button = document.getElementById('btnSubmitStart');
       if (button) button.disabled = pending;
+      const price = document.getElementById('startModalPrice');
+      price.className = error
+        ? 'text-xs text-amber-300 leading-5 pl-3 max-w-[72%] break-words'
+        : 'text-lg font-bold font-mono text-emerald-400';
       if (error) {
-        document.getElementById('startModalPrice').textContent = typeof error === 'string' ? error : 'Tarif hisoblanmadi. Sozlamalarda tarif kiriting.';
+        price.textContent = typeof error === 'string' ? error : 'Tarif hisoblanmadi. Sozlamalarda tarif kiriting.';
         document.getElementById('startModalPerPcPrice').textContent = '—';
       }
     }
@@ -9194,124 +9212,81 @@
     // ========================================================================
     // 6. SEANSNI MUDDATIDAN OLDIN TO'XTATISH VA QAYTIM (ZDACHA)
     // ========================================================================
+    let refundPending = false;
+    let checkoutRequest = 0;
+    function renderPrepaidRefund(data, closed) {
+      const field = id => document.getElementById(id);
+      const amounts = [data.paidBefore, data.gameBill, data.refundAmount, data.playedMinutes];
+      if (!amounts.every(value => Number.isFinite(value) && value >= 0)) {
+        throw new Error('Hisob-kitob to‘liq kelmadi. Seans holatini yangilang.');
+      }
+      field('refundHeading').textContent = closed ? 'Seans yopildi' : 'Seansni yopish va qaytim';
+      field('refundSubtitle').textContent = closed ? 'Yakuniy hisob-kitob' : 'Yakuniy summa seans yopilgan vaqtda hisoblanadi';
+      field('refundPlayedMinutes').textContent = data.playedMinutes + ' daqiqa';
+      field('refundTotalPaid').textContent = data.paidBefore.toLocaleString() + ' so‘m';
+      field('refundUsedAmount').textContent = data.gameBill.toLocaleString() + ' so‘m';
+      field('refundZdachaAmount').textContent = data.refundAmount.toLocaleString() + ' SO‘M';
+      field('refundZdachaNote').textContent = closed ? 'Kassada qayd etilgan qaytim' : 'Seans hali davom etmoqda';
+      field('refundDismiss').textContent = closed ? 'Yopish' : 'Bekor qilish';
+      field('btnConfirmRefund').hidden = closed;
+      field('btnConfirmRefund').disabled = closed;
+      field('btnConfirmRefund').textContent = 'Seansni yopish ↵';
+      field('refundModal').classList.remove('hidden');
+    }
+
     async function requestStopSession(pcId) {
+      if (refundPending) return;
+      const request = ++checkoutRequest;
       const pc = computersData.find(c => c.id === pcId);
-      if (!pc || !pc.activeSession) {
-        // Faol seans topilmasa zaxira stop
-        stopSession(pcId);
-        return;
-      }
-
-      const session = pc.activeSession;
-
-      // Agar VIP Postpaid bo'lsa YOKI to'lanmagan bar buyurtmalari mavjud bo'lsa -> Kassa Checkout modalini ochish
+      const sessionId = pc?.activeSession?.sessionId;
       try {
-        const previewRes = await fetch(`/api/sessions/${pcId}/checkout-preview`, {
-          headers: { 'Authorization': `Bearer ${authToken}` }
+        if (!sessionId) throw new Error('Faol seans topilmadi. Ro‘yxatni yangilang.');
+        const response = await fetch('/api/sessions/checkout-preview?sessionId=' + encodeURIComponent(sessionId), {
+          headers: { Authorization: 'Bearer ' + authToken }, cache: 'no-store'
         });
-        if (previewRes.ok) {
-          const previewData = await previewRes.json();
-          if (previewData.isMember || previewData.isPostpaid || previewData.barBill > 0) {
-            openVipCheckoutModal(pcId, previewData);
-            return;
-          }
+        const data = await response.json();
+        if (request !== checkoutRequest) return;
+        if (!response.ok) throw new Error(data.error || 'Hisob-kitobni olishda xatolik.');
+        if (data.sessionId !== sessionId || data.computerId !== pcId || data.sessionStatus !== 'ACTIVE') {
+          throw new Error('Seans o‘zgargan. Ro‘yxatni yangilang.');
         }
+        if (data.isMember || data.isPostpaid || data.barBill > 0 || data.balanceRefund > 0 || data.amountToCollect > 0) {
+          return openVipCheckoutModal(pcId, data);
+        }
+        document.getElementById('refundPcId').value = pcId;
+        document.getElementById('refundSessionId').value = sessionId;
+        document.getElementById('refundPcName').textContent = data.computerName || pc.name;
+        document.getElementById('refundCustomerName').textContent = data.customerName || 'Mehmon';
+        renderPrepaidRefund(data, false);
       } catch (err) {
-        console.warn('checkout-preview tekshirishda xatolik:', err);
+        if (request === checkoutRequest) showToast(err.message, 'error');
       }
-
-      if (session.paymentType === 'POSTPAID' || session.isPostpaid) {
-        openVipCheckoutModal(pcId);
-        return;
-      }
-
-      // Oldindan to'langan (Prepaid/Hours/Amount/Balance) seans uchun qaytim (Zdacha) modali
-      document.getElementById('refundPcId').value = pc.id;
-      document.getElementById('refundSessionId').value = session.sessionId || session.id || '';
-      document.getElementById('refundPcName').textContent = pc.name || pc.id.toUpperCase();
-      document.getElementById('refundCustomerName').textContent = session.customerName || 'Mehmon';
-
-      // 1. O'ynalgan aniq daqiqalarni hisoblash
-      let playedMins = 1;
-      const startTimeVal = session.startedAt || session.startTime;
-      if (startTimeVal) {
-        const start = new Date(startTimeVal).getTime();
-        const now = Date.now();
-        playedMins = Math.max(1, Math.ceil((now - start) / (1000 * 60)));
-      } else {
-        const remainingSecs = session.remainingSeconds || 0;
-        const totalDurationMins = session.durationMinutes || Math.max(60, Math.ceil(remainingSecs / 60));
-        playedMins = Math.max(1, totalDurationMins - Math.floor(remainingSecs / 60));
-      }
-      document.getElementById('refundPlayedMinutes').textContent = `${playedMins} daqiqa`;
-
-      // 2. To'langan summa
-      const totalPaid = Number(session.totalAmount || session.amount || 0);
-      document.getElementById('refundTotalPaid').textContent = `${totalPaid.toLocaleString()} so'm`;
-
-      // 3. Ishlatilgan summa va Qaytim (Zdacha)
-      let rate = 12000;
-      if (tariffsData && tariffsData.length > 0) {
-        const hourlyTariff = tariffsData.find(t => t.type === 'HOURLY') || tariffsData[0];
-        rate = hourlyTariff.price_per_hour || hourlyTariff.fixed_price || 12000;
-      }
-
-      const usedAmount = Math.min(totalPaid, Math.round((playedMins / 60) * rate));
-      const refundAmount = Math.max(0, totalPaid - usedAmount);
-
-      document.getElementById('refundUsedAmount').textContent = `${usedAmount.toLocaleString()} so'm`;
-      document.getElementById('refundZdachaAmount').textContent = `${refundAmount.toLocaleString()} SO'M`;
-      
-      const zdachaNote = document.getElementById('refundZdachaNote');
-      if (session.paymentType === 'BALANCE') {
-        zdachaNote.textContent = 'Mablag\' mijozning balansiga qaytariladi va qayd etiladi';
-      } else {
-        zdachaNote.textContent = 'Kassadan mijozga naqd/karta orqali qaytariladi va hisobdan chiqariladi';
-      }
-
-      // Modaldan oldin tugmani tayyorlash va modalni darhol ochish
-      const btn = document.getElementById('btnConfirmRefund');
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Qaytimni Berish & Yopish ↵';
-      }
-
-      document.getElementById('refundModal').classList.remove('hidden');
     }
 
     async function confirmStopEarlyRefund() {
-      const pcId = document.getElementById('refundPcId').value;
       const btn = document.getElementById('btnConfirmRefund');
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Yopilmoqda...';
-      }
-
+      if (refundPending || btn.disabled || btn.hidden) return;
+      const sessionId = document.getElementById('refundSessionId').value;
+      const computerId = document.getElementById('refundPcId').value;
+      refundPending = true;
+      ++checkoutRequest;
+      btn.disabled = true;
+      btn.textContent = 'Yopilmoqda...';
       try {
-        const res = await fetch(`/api/sessions/${pcId}/stop-early`, {
+        const response = await fetch('/api/sessions/stop-early', {
           method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${authToken}`
-          }
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken },
+          body: JSON.stringify({ sessionId, computerId, prepaidOnly: true })
         });
-
-        if (res.ok) {
-          const data = await res.json();
-          closeModal('refundModal');
-          fetchData();
-          alert(`🛑 Seans to'xtatildi va qulflandi!\n\nO'ynalgan vaqt: ${data.playedMinutes} daqiqa\nIshlatilgan summa: ${(data.usedAmount || 0).toLocaleString()} UZS\n💵 Qaytarilgan qaytim (Zdacha): ${(data.refundAmount || 0).toLocaleString()} UZS`);
-        } else {
-          const err = await res.json();
-          alert(err.error || 'Seansni to\'xtatishda xatolik yuz berdi');
-        }
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Seansni yopishda xatolik.');
+        renderPrepaidRefund(data, true);
       } catch (err) {
-        alert('Server bilan bog\'lanishda xatolik: ' + err.message);
+        closeModal('refundModal');
+        alert(err.message);
       } finally {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = 'Qaytimni Berish & Yopish ↵';
-        }
+        refundPending = false;
+        fetchData();
       }
     }
 

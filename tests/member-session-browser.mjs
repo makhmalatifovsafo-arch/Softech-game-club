@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const html=fs.readFileSync('NetCafeServer/public/index.html','utf8');
 for(const [,script] of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g))new Function(script);
-const render=html.slice(html.indexOf('    function renderComputers('),html.indexOf('    let currentStartMode'));
+const render=html.slice(html.indexOf('    function sessionBillLabel('),html.indexOf('    // Refresh only live bills'))+
+  html.slice(html.indexOf('    function canExtendPcSession('),html.indexOf('    function openContextMenu('))+
+  html.slice(html.indexOf('    function renderComputers('),html.indexOf('    let currentStartMode'));
 const checkout=html.slice(html.indexOf('    async function openVipCheckoutModal('),html.indexOf('    async function confirmVipCheckout('));
 assert.ok(checkout.length>100 && checkout.length<15000);
 const browser=await chromium.launch({channel:'msedge',headless:true});
@@ -33,7 +35,7 @@ try {
     ${confirm}`});
   await page.evaluate(()=>confirmVipCheckout());
   const messages=await page.evaluate(()=>messages);
-  assert.match(messages[0].replace(/\s/g,''),/10000UZS/);
-  assert.match(messages[1].replace(/\s/g,''),/46500/);
+  assert.match(messages[0].replace(/[\s,]/g,''),/10000UZS/);
+  assert.match(messages[1].replace(/[\s,]/g,''),/46500/);
   console.log('PASS member PC identity, balance, close action, safe username and accurate cashier collection');
 } finally {await browser.close();}

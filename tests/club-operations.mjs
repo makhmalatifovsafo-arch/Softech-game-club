@@ -55,7 +55,24 @@ export async function checkClubOperations({ databasePath, localUrl, cloudUrl, cl
   const noCoverage = await api('/api/zones','POST',{name:'Coverage fixture',tariffs:[tariffRule]});
   assert.equal(noCoverage.status,201,JSON.stringify(noCoverage.body));
   const noCoverageDb = new DatabaseSync(databasePath);
+  const quoteAtNoon = () => api('/api/tariffs/calculate','POST',{computerId:addedId,startTime:'2026-12-16T12:36:00',durationHours:1});
+  const general = await quoteAtNoon();
+  assert.equal(general.status,200);
+  assert.equal(general.body.price,8000,'unassigned PC inherits the configured weekday rate');
+  const schedules = noCoverageDb.prepare('SELECT id,days_of_week FROM tariff_schedules WHERE club_id=1').all();
+  try {
+    noCoverageDb.prepare("UPDATE tariff_schedules SET days_of_week='[]' WHERE club_id=1").run();
+    const unassigned = await quoteAtNoon();
+    assert.equal(unassigned.status,400,JSON.stringify(unassigned.body));
+    assert.equal(unassigned.body.code,'TARIFF_NOT_CONFIGURED');
+    assert.match(unassigned.body.error,/xonaga biriktirilmagan.*2026-12-16 12:36/);
+  } finally {
+    for (const row of schedules) noCoverageDb.prepare('UPDATE tariff_schedules SET days_of_week=? WHERE id=?').run(row.days_of_week,row.id);
+  }
   noCoverageDb.prepare('UPDATE computers SET zone_id=? WHERE id=?').run(noCoverage.body.zone.id,addedId);
+  const missingTime = await api('/api/tariffs/calculate','POST',{computerId:addedId,durationHours:1});
+  assert.equal(missingTime.status,400);
+  assert.match(missingTime.body.error,/Coverage fixture.*tarif belgilanmagan/);
   for (const [route,body] of [
     ['/api/sessions/start',{computerId:addedId,mode:'hours',durationMinutes:60}],
     ['/api/sessions/start',{computerId:addedId,mode:'postpaid'}],

@@ -71,6 +71,8 @@ jobs:
       - run: ./tests/window-work-area.ps1
       - name: Install isolated browser test runtime
         run: npm install --prefix .tools/browser-test --ignore-scripts --no-audit --no-fund playwright@1.65.0
+      - name: Verify room tariffs and prepaid refund receipts
+        run: node tests/tariff-browser.mjs
       - name: Verify booking desktop and mobile interfaces
         id: booking_browser
         run: |

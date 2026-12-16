@@ -1,3 +1,10 @@
+2026-12-16: 1.3.15 Cashier refunds and room tariff assignment
+- Show the server's prepaid checkout preview and the final recorded change
+  in the same window. Protect against closing a different session.
+- Assign each desk on group drag and offer to link unassigned, idle desks
+  when drawing a room. Identify missing rooms and tariff coverage in quotes.
+- Skip the full-screen welcome presentation for this maintenance update.
+
 2026-12-16: 1.3.14 Restore access after legacy manager re-provisioning
 - Resolve historical staff receipts during first-time club binding after
   a verified cloud approval for the current hardware and manager.

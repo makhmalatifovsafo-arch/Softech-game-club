@@ -1,5 +1,5 @@
 // These releases intentionally open without the full-screen presentation.
-export const presentationlessReleases=['1.3.5','1.3.6','1.3.14'];
+export const presentationlessReleases=['1.3.5','1.3.6','1.3.14','1.3.15'];
 export const releaseNotes={
  '1.3.13':{
   title:'Kassaga kirish va yangilanish',

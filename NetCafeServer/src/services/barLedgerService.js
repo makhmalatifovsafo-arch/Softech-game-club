@@ -292,6 +292,7 @@ export class BarLedgerService {
         success: true,
         sessionId: preview.sessionId,
         computerId: preview.computerId,
+        playedMinutes: preview.playedMinutes,
         gameBill: preview.gameBill,
         barBill: preview.barBill,
         finalBill: preview.finalBill,

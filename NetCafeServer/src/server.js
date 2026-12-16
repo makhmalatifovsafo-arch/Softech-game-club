@@ -1807,7 +1807,10 @@ function handleRequest(req, res) {
 
   // POST /api/tariffs/calculate — Dinamik Narx va Vaqt hisoblagichi (Zone-aware)
   if (url.pathname === '/api/tariffs/calculate' && req.method === 'POST') {
+    if (!authenticate(req, res, { allowExpiredClub: true })) return;
+    const clubId = getTenantClubId(req) || 1;
     readBody(req, (body) => {
+      let roomName = null, computerId;
       try {
         const {
           startTime = new Date(),
@@ -1815,20 +1818,13 @@ function handleRequest(req, res) {
           targetEndTime,
           amount,
           isVip = false,
-          clubId = 1,
-          computerId = body?.computer_id,
           zoneId: explicitZoneId = body?.zone_id
         } = body || {};
 
-        let zoneId = explicitZoneId ? parseInt(explicitZoneId, 10) : null;
-        if (!zoneId && computerId) {
-          zoneId = resolveZoneIdForComputer(computerId, clubId);
-        }
-
-        let roomName = null;
+        computerId = body?.computerId ?? body?.computer_id;
+        const zoneId = computerId ? resolveZoneIdForComputer(computerId, clubId) : Number(explicitZoneId) || null;
         if (zoneId) {
-          const zRow = db.prepare('SELECT name FROM zones WHERE id = ?').get(zoneId);
-          roomName = zRow?.name || null;
+          roomName = db.prepare('SELECT name FROM zones WHERE id = ? AND club_id = ?').get(zoneId, clubId)?.name;
         }
 
         const currentRateInfo = getActiveRateForMoment(startTime, isVip, clubId, zoneId);
@@ -1858,6 +1854,14 @@ function handleRequest(req, res) {
           isVipPostpaidAllowed: currentRateInfo.isVipPostpaidAllowed !== false
         });
       } catch (err) {
+        if (err.code === 'TARIFF_NOT_CONFIGURED' && computerId) {
+          const stamp = err.tariffTime;
+          const reason = roomName
+            ? '“' + roomName + '” xonasida ' + stamp + ' uchun tarif belgilanmagan. Sozlamalarda xona tarifini tekshiring.'
+            : 'PC xonaga biriktirilmagan va ' + stamp + ' uchun umumiy tarif yo‘q. “Tartibni Tahrirlash” orqali xonani tanlab, xaritani saqlang.';
+          sendJson(res, 400, { code: err.code, error: reason });
+          return;
+        }
         sendJson(res, 400, { error: 'Hisoblashda xatolik: ' + err.message });
       }
     });
@@ -2135,6 +2139,15 @@ function handleRequest(req, res) {
         if (clubId !== null && sessionRow.club_id && sessionRow.club_id !== clubId) {
           sendJson(res, 403, { error: 'Boshqa klubga tegishli seansni to\'xtatish taqiqlangan.' });
           return;
+        }
+
+        if (data.prepaidOnly) {
+          const preview = BarLedgerService.getSessionCheckoutPreview(sessionRow.id, sessionRow.club_id);
+          if (preview.sessionId !== data.sessionId || preview.computerId !== data.computerId ||
+              preview.isMember || preview.isPostpaid || preview.barBill > 0 || preview.balanceRefund > 0 || preview.amountToCollect > 0) {
+            sendJson(res, 409, { error: 'Seans yoki buyurtma o‘zgardi. Hisob-kitobni qayta oching.' });
+            return;
+          }
         }
 
         {

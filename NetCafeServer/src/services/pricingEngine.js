@@ -124,6 +124,7 @@ export function requireRateForMoment(momentDate, isVip = false, clubId = 1, zone
     const stamp = date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0')+' '+String(date.getHours()).padStart(2,'0')+':'+String(date.getMinutes()).padStart(2,'0');
     const error = new Error(stamp + ' uchun tarif belgilanmagan. ' + (zoneId ? 'Xona tariflariga yoki Sozlamalar → Dinamik tariflarga' : 'Sozlamalar → Dinamik tariflarga') + ' tarif kiriting.');
     error.code = 'TARIFF_NOT_CONFIGURED';
+    error.tariffTime = stamp;
     throw error;
   }
   return rate;
