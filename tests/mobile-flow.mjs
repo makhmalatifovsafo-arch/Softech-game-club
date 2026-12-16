@@ -58,7 +58,13 @@ export async function checkMobileFlow({cloudUrl,localUrl,clubId,ownerToken,recon
  const arrived=await mobile('/api/bookings/'+held.body.booking.id+'/check-in','POST',checkBody,cashierToken);assert.equal(arrived.status,201,JSON.stringify(arrived));assert.equal((await mobile('/api/bookings/'+held.body.booking.id+'/check-in','POST',checkBody,cashierToken)).body.sessionId,arrived.body.sessionId);
  assert.equal((await mobile('/api/sessions/'+arrived.body.sessionId+'/checkout','POST',{paymentMethod:'CASH'},cashierToken)).status,200);
  console.log('PASS real mobile booking relay: bounded list, server quote, cash deposit, manager denial, atomic check-in and replay');
- const groupPc=await desktop('/api/admin/computers','POST',{name:'Mobile group test',pcNumber:947});assert.equal(groupPc.status,201,JSON.stringify(groupPc));
+ // This check-in exercises a fixed quote and split deposits. An unassigned PC
+ // inherits the demo schedule, whose 09:00/18:00 transitions change the
+ // purchased duration between preview and confirmation on UTC runners.
+ const firstRoom=(await desktop('/api/computers')).body.find(row=>row.id===pc.id).zoneId;
+ assert.ok(firstRoom,'First-run fixture must have a room with all-day coverage');
+ const groupPc=await desktop('/api/admin/computers','POST',{name:'Mobile group test',pcNumber:947,zoneId:firstRoom});assert.equal(groupPc.status,201,JSON.stringify(groupPc));
+ assert.equal(groupPc.body.computer.zoneId,firstRoom);
  const groupInput={requestId:'mobile-group-create',computerIds:[pc.id,groupPc.body.computer.id],customerName:'Mobile group',startTime:new Date(Date.now()+172800000).toISOString(),endTime:new Date(Date.now()+176400000).toISOString(),payment:{kind:'CASH',amount:1001}};
  const allocation=await mobile('/api/bookings/allocation-preview','POST',groupInput,cashierToken);assert.equal(allocation.status,200,JSON.stringify(allocation));assert.deepEqual(allocation.body.allocations.map(p=>p.deposit),[501,500]);
  const group=await mobile('/api/bookings','POST',groupInput,cashierToken);assert.equal(group.status,201,JSON.stringify(group));for(const b of group.body.bookings)await activateBooking(b.id);

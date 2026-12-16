@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 export function readClubCatalog(databasePath) {
   const db=new DatabaseSync(databasePath,{readOnly:true});
+  db.exec('PRAGMA busy_timeout=5000');
   try {
     return {
       computers:db.prepare('SELECT id,club_id,pc_number,name,ip_address,mac_address,zone,zone_id FROM computers ORDER BY id').all(),
@@ -55,6 +56,7 @@ export async function checkClubOperations({ databasePath, localUrl, cloudUrl, cl
   const noCoverage = await api('/api/zones','POST',{name:'Coverage fixture',tariffs:[tariffRule]});
   assert.equal(noCoverage.status,201,JSON.stringify(noCoverage.body));
   const noCoverageDb = new DatabaseSync(databasePath);
+  noCoverageDb.exec('PRAGMA busy_timeout=5000');
   const quoteAtNoon = () => api('/api/tariffs/calculate','POST',{computerId:addedId,startTime:'2026-12-16T12:36:00',durationHours:1});
   const general = await quoteAtNoon();
   assert.equal(general.status,200);
@@ -122,6 +124,7 @@ export async function checkClubOperations({ databasePath, localUrl, cloudUrl, cl
   const preview = await api('/api/sessions/'+sessionId+'/checkout-preview');
   assert.equal(preview.body.barBill,5000,'Context-menu session order must be included in checkout');
   const orderDb = new DatabaseSync(databasePath);
+  orderDb.exec('PRAGMA busy_timeout=5000');
   try {
     const saved = orderDb.prepare('SELECT computer_id, session_id, payment_status FROM bar_orders WHERE session_id=?').get(sessionId);
     const actualPc = orderDb.prepare('SELECT pc_number FROM computers WHERE id=?').get(pc.id);
@@ -274,6 +277,7 @@ export async function checkClubOperations({ databasePath, localUrl, cloudUrl, cl
       ...(batch?{computerIds:[pc.id]}:{computerId:pc.id}),mode:'client',customerId:member.id,durationMinutes:120,amount:1,paymentType});
     assert.equal(memberStart.status,201,JSON.stringify(memberStart.body));
     const auditDb=new DatabaseSync(databasePath,{readOnly:true});
+    auditDb.exec('PRAGMA busy_timeout=5000');
     const row=auditDb.prepare("SELECT * FROM sessions WHERE computer_id=? AND status='ACTIVE'").get(pc.id);auditDb.close();
     const authoritative=(await api('/api/tariffs/calculate','POST',{computerId:pc.id,durationHours:2,startTime:row.started_at})).body.price;
     assert.equal(row.total_amount,authoritative,'Single and batch member starts must ignore stale/browser supplied prices');
