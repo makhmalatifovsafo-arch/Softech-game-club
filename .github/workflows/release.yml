@@ -35,17 +35,12 @@ jobs:
           REQUESTED_VERSION: ${{ inputs.version }}
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           if ($env:REQUESTED_VERSION) { $version = $env:REQUESTED_VERSION }
           elseif ($env:REF_TYPE -eq 'tag') { $version = $env:REF_NAME -replace '^v','' }
           else { $version = (Get-Content -Raw package.json | ConvertFrom-Json).version }
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
           if ($version -ne (Get-Content -Raw package.json | ConvertFrom-Json).version) { throw 'Release version must match package.json. Run npm run version:set first.' }
-          gh release view "v$version" --json tagName 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) { throw "Release v$version already exists. Set a new version before publishing." }
-          $global:LASTEXITCODE = 0
           "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
           "DOTNET_EXE=$((Get-Command dotnet).Source)" >> $env:GITHUB_ENV
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -141,11 +136,38 @@ jobs:
         run: node tests/release-artifacts.mjs $env:RELEASE_VERSION
       - name: Verify unlicensed update staging and busy installation with data preservation
         run: node tests/updater-network-staging.mjs $env:RELEASE_VERSION --apply-busy
+      - name: Check whether the tested version is already published
+        id: release_state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:RELEASE_VERSION"
+          $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
+          $release = Invoke-RestMethod -Uri $uri -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -SkipHttpErrorCheck -StatusCodeVariable status
+          if ($status -eq 404) {
+            "publish=true" >> $env:GITHUB_OUTPUT
+          } elseif ($status -eq 200) {
+            if ($release.tag_name -ne $tag -or $release.draft -or $release.prerelease -or !$release.published_at) {
+              throw "Unexpected or unfinished release for $tag. Inspect it before retrying."
+            }
+            $uploaded = @($release.assets | Where-Object { $_.state -eq 'uploaded' -and $_.size -gt 0 } | ForEach-Object { $_.name })
+            foreach ($name in 'SoftechClient.zip','SoftechServer.zip','SoftechClientSetup.exe','SoftechServerSetup.exe','version.json') {
+              if ($name -cnotin $uploaded) { throw "Published release $tag is missing $name." }
+            }
+            "publish=false" >> $env:GITHUB_OUTPUT
+            $note = "All checks passed. $tag is already published. Its tag and assets were left unchanged."
+            Write-Output "::notice::$note"
+            $note >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            throw "Cannot verify release $tag (HTTP $status). No publication attempted."
+          }
       - uses: actions/upload-artifact@v4
+        if: steps.release_state.outputs.publish == 'true'
         with:
           name: softech-${{ env.RELEASE_VERSION }}
           path: Releases/v${{ env.RELEASE_VERSION }}/*
       - name: Publish only after every asset is uploaded
+        if: steps.release_state.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
