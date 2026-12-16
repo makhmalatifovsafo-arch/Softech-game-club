@@ -78,8 +78,7 @@ public static class Program
         string transaction = Path.Combine(target, ".ota", Guid.NewGuid().ToString("N"));
         string prepared = Path.Combine(transaction, "prepared");
         string backup = Path.Combine(transaction, "backup");
-        var applied = new List<string>();
-        var originals = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var changed = new List<string>();
         var databases = new Dictionary<string, string>();
         Process? restarted = null;
         FileStream? serverGuard=null;
@@ -91,27 +90,50 @@ public static class Program
         if(helperRelative.StartsWith("updates/staging/handover-",StringComparison.OrdinalIgnoreCase))journal.HelperRelativePath=helperRelative;
         Directory.CreateDirectory(Path.Combine(target, ".ota"));
         FileStream transactionLock;
-        try
+        // The service status probe and startup cleanup briefly hold the same lock.
+        // Never bypass it or interrupt another updater.
+        for (int attempt = 0; ; attempt++)
         {
-            transactionLock = new FileStream(Path.Combine(target, ".ota", "update.lock"),
-                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            try
+            {
+                transactionLock = new FileStream(Path.Combine(target, ".ota", "update.lock"),
+                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                break;
+            }
+            catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33)
+            {
+                if (plan.Kind != "server" || attempt >= 20 || File.Exists(plan.CancelFile))
+                {
+                    Log("Another update owns the transaction lock.");
+                    return 3;
+                }
+                await Task.Delay(100);
+            }
         }
-        catch (IOException) { return 3; } // Another transaction still owns preparation/health/rollback.
         using var exclusiveTransaction = transactionLock;
         if(UpdateJournal.HasPending(target))throw new IOException("An interrupted update requires startup recovery first.");
         Directory.CreateDirectory(transaction);
         try
         {
-            var package = PackageManifest.Validate(source, plan.Version, plan.Kind);
+            var preparation = Stopwatch.StartNew();
+            var package = PackageManifest.Validate(source, plan.Version, plan.Kind, plan.CancelFile);
             var files = package.Files.Keys.Append("update-package.json").ToArray();
-            journal.Files=files;
             if(plan.Kind=="server") {
                 if(!Uri.TryCreate(plan.HealthUrl,UriKind.Absolute,out var healthUri)||!healthUri.IsLoopback||healthUri.Scheme!="http")throw new InvalidDataException("Server health URL must be local HTTP.");
                 journal.Port=healthUri.Port;
             }
             foreach (string relative in files)
             {
+                if (File.Exists(plan.CancelFile)) throw new OperationCanceledException();
                 string destination = PackageManifest.ChildPath(target, relative);
+                // Compare actual bytes, never the previous manifest: a damaged
+                // installation must be repaired even when the versions match.
+                // Always replace the manifest itself, including on a metadata-only update.
+                if (plan.Kind == "server" && relative != "update-package.json" &&
+                    File.Exists(destination) &&
+                    string.Equals(UpdateJournal.Hash(destination), package.Files[relative], StringComparison.OrdinalIgnoreCase))
+                    continue;
+                changed.Add(relative);
                 string staged = PackageManifest.ChildPath(prepared, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
                 UpdateStorage.EnsureFreeSpace(target, new FileInfo(PackageManifest.ChildPath(source,relative)).Length);
@@ -124,11 +146,13 @@ public static class Program
                     UpdateStorage.EnsureFreeSpace(target, new FileInfo(destination).Length);
                     File.Copy(destination, old, true);
                     UpdateJournal.Flush(old);
-                    originals.Add(relative);
                     journal.Originals[relative]=UpdateJournal.Hash(old);
                 }
             }
-            // All slow copying and access checks finish while the application still runs.
+            if (File.Exists(plan.CancelFile)) throw new OperationCanceledException();
+            // Recovery must not remove unchanged files for which there is no backup.
+            journal.Files = changed.ToArray();
+            Log($"v{plan.Version}: prepared {changed.Count}/{files.Length} files in {preparation.ElapsedMilliseconds} ms.");
             File.WriteAllText(plan.ReadyFile, JsonSerializer.Serialize(new { version = plan.Version, pid = Environment.ProcessId }));
             var deadline = DateTime.UtcNow.AddSeconds(Math.Clamp(plan.TimeoutSeconds, 10, 180));
             while (!File.Exists(plan.CommitFile))
@@ -169,11 +193,10 @@ public static class Program
             journal.Save(transaction); // Durable intent precedes the first replacement.
             committed = true;
             var downtime = Stopwatch.StartNew();
-            foreach (string relative in files)
+            foreach (string relative in journal.Files)
             {
                 string destination = PackageManifest.ChildPath(target, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                applied.Add(relative);
                 UpdateJournal.ReplaceFile(PackageManifest.ChildPath(prepared, relative), destination);
             }
             serverGuard?.Dispose();serverGuard=null;
@@ -221,6 +244,11 @@ public static class Program
             try { UpdateCleanup.AfterSuccess(target, plan.Version, transaction, Log); }
             catch (Exception cleanupError) { Log("Cleanup deferred: " + cleanupError.Message); }
             return 0;
+        }
+        catch (OperationCanceledException) when (!committed && File.Exists(plan.CancelFile))
+        {
+            Log("Preparation cancelled by the running application.");
+            return 3;
         }
         catch (Exception ex)
         {

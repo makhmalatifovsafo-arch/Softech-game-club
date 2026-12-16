@@ -28,6 +28,10 @@ try{
   assert.equal(await button.isVisible(),true);
   assert.equal(await button.isDisabled(),true);
   await page.evaluate(s=>renderUpdateBadge(s),status);
+  await page.evaluate(s=>renderUpdateBadge({...s,isPreparing:true}),status);
+  assert.equal(await button.isDisabled(),true);
+  assert.match(await page.locator('#sidebarUpdateStatus').innerText(),/4 daqiqa/);
+  await page.evaluate(s=>renderUpdateBadge(s),status);
   assert.equal(await button.isEnabled(),true,'Busy sessions must not disable an explicit install');
   await button.click();
   await page.evaluate(()=>{void applyServerUpdate(true);});

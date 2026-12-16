@@ -75,7 +75,7 @@ public sealed class PackageManifest
         return full;
     }
 
-    public static PackageManifest Validate(string source, string version, string kind)
+    public static PackageManifest Validate(string source, string version, string kind, string? cancelFile = null)
     {
         var manifest = JsonSerializer.Deserialize<PackageManifest>(
             File.ReadAllText(Path.Combine(source, "update-package.json")), JsonOptions)
@@ -87,6 +87,7 @@ public sealed class PackageManifest
             throw new InvalidDataException("Incomplete update package.");
         foreach (var file in manifest.Files)
         {
+            if (cancelFile != null && File.Exists(cancelFile)) throw new OperationCanceledException();
             if (Preserved(file.Key)) throw new InvalidDataException("Package contains local configuration or data.");
             string path = ChildPath(source, file.Key);
             using var stream = File.OpenRead(path);

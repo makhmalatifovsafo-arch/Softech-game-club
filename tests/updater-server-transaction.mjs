@@ -29,6 +29,11 @@ for(const scenario of ['success','rollback','interrupted','restart']){
   fs.writeFileSync(preload,"import fs from 'node:fs';if(process.argv[1]?.endsWith('server.js'))fs.writeFileSync('fixture-server.pid',String(process.pid));");
   const database=path.join(target,'netcafe.db'),seed=new DatabaseSync(database);seed.exec('CREATE TABLE saved_balance(amount);INSERT INTO saved_balance VALUES(5320)');seed.close();
   if(scenario==='rollback')fs.writeFileSync(path.join(source,'src/server.js'),"import {DatabaseSync} from 'node:sqlite';const db=new DatabaseSync('netcafe.db');db.exec('UPDATE saved_balance SET amount=999');db.close();process.exit(42);");
+  // Include an equal-length edit and an identical file to exercise actual byte comparison.
+  for(const folder of [target,source]){
+    fs.writeFileSync(path.join(folder,'same.txt'),'unchanged');
+    fs.writeFileSync(path.join(folder,'repair.txt'),folder===target?'old':'new');
+  }
   const files={};for(const relative of fs.readdirSync(source,{recursive:true})){
     const file=path.join(source,relative);if(fs.statSync(file).isFile())files[relative.replaceAll('\\','/')]=hash(file);
   }
@@ -46,6 +51,14 @@ for(const scenario of ['success','rollback','interrupted','restart']){
   const health=async()=>{try{return await(await fetch(plan.HealthUrl,{signal:AbortSignal.timeout(500)})).json();}catch{return null;}};
   try{
     await until(()=>fs.existsSync(plan.ReadyFile)||updater.exitCode!==null);assert.ok(fs.existsSync(plan.ReadyFile));
+    if(scenario!=='restart'){
+      const ota=path.join(target,'.ota');
+      const txn=path.join(ota,fs.readdirSync(ota).find(x=>/^[a-f0-9]{32}$/.test(x)));
+      for(const folder of ['backup','prepared'])
+        assert.equal(fs.existsSync(path.join(txn,folder,'same.txt')),false,'unchanged file was copied');
+      assert.equal(fs.readFileSync(path.join(txn,'prepared','repair.txt'),'utf8'),'new');
+      assert.equal(fs.readFileSync(path.join(txn,'backup','repair.txt'),'utf8'),'old');
+    }
     fs.writeFileSync(plan.CommitFile,'commit');parent.kill();await parentExit;
     if(scenario==='interrupted'){
       const pending=await until(async()=>{const h=await health();return h?.updatePending?h:null;});
@@ -102,6 +115,8 @@ for(const scenario of ['success','rollback','interrupted','restart']){
         assert.equal(JSON.parse(fs.readFileSync(path.join(interrupted,'journal.json'))).Phase,'APPLYING');
       }finally{fs.unlinkSync(path.join(interrupted,'journal.json'));fs.rmdirSync(interrupted);}
     }
+    assert.equal(fs.readFileSync(path.join(target,'same.txt'),'utf8'),'unchanged');
+    assert.equal(fs.readFileSync(path.join(target,'repair.txt'),'utf8'),scenario==='success'?'new':'old');
     assert.equal(fs.readFileSync(path.join(target,'config.json'),'utf8'),'{}');
     console.log('PASS real server OTA: '+scenario+'; balances retained and business writes gated until acceptance');
   }finally{

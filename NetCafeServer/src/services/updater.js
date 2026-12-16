@@ -173,6 +173,25 @@ export class ServerUpdater {
     finally { this.evaluating = false; }
   }
 
+  static preparationFailure(plan, spawnError, exitCode) {
+    let reason = '';
+    try { reason = fs.readFileSync(plan.ReadyFile + '.error', 'utf8'); } catch {}
+    // Raw Windows errors may contain local paths. Keep them out of the public status API.
+    if (/diskda bo.sh joy|disk full|not enough space/i.test(reason) || spawnError?.code === 'ENOSPC')
+      return 'Diskda bo‘sh joy yetarli emas. Joy bo‘shatib qayta urinib ko‘ring.';
+    if (['EACCES','EPERM'].includes(spawnError?.code) || /access .*denied|отказано в доступе/i.test(reason))
+      return 'Windows yangilash fayllariga ruxsat bermadi. Papka ruxsatlarini tekshiring.';
+    if (exitCode === 3)
+      return 'Boshqa yangilanish davom etmoqda. Biroz kutib, qayta urinib ko‘ring.';
+    if (!plan.RestartOnly && /package integrity failure|incomplete update package|package version\/kind mismatch|could not find file/i.test(reason)) {
+      this.state.isStaged = false;
+      this.state.source = this.state.stagedVersion = null;
+      return 'Yangilanish fayllari tekshiruvdan o‘tmadi. Paket qayta yuklanadi.';
+    }
+    if (spawnError) return 'Yangilovchi ishga tushmadi (' + (spawnError.code || 'START') + ').';
+    return 'Yangilashga tayyorlashda xato (' + (exitCode ?? 'PREPARE') + '). logs/updater.log faylini tekshiring.';
+  }
+
   static async applyUpdate({ force = false, restartOnly = false, waitForIdle = false, validUntil = Infinity } = {}) {
     const manual = force === true;
     if (this.applying || this.preparing || (!restartOnly && !this.state.isStaged) || this.state.isDownloading)
@@ -188,7 +207,7 @@ export class ServerUpdater {
       if (!canApplyUpdate({ ...policy(), manual, ...(manual ? { pendingWrites: 0 } : {}) }))
         return { success: false, error: 'Waiting for idle input, no active sessions and no pending writes.' };
       this.state.error = null;
-      fs.mkdirSync(handover);
+      fs.mkdirSync(handover, { recursive: true });
       fs.copyFileSync(path.join(source, 'SoftechUpdater.exe'), helperPath);
       const cockpitPid = Number(process.env.SOFTECH_COCKPIT_PID);
       const cockpitExe = process.env.SOFTECH_COCKPIT_EXE;
@@ -209,10 +228,15 @@ export class ServerUpdater {
       let spawnError;
       helper.on('error', error => { spawnError = error; });
       helper.unref();
-      const deadline = Date.now() + 55000;
+      // Verify the package and build rollback copies while the cashier is still available.
+      // The UI allows another 30 seconds for draining writes and sending the response.
+      const deadline = Date.now() + 240000;
       while (!fs.existsSync(plan.ReadyFile)) {
-        if (spawnError || helper.exitCode !== null || Date.now() > deadline || fs.existsSync(plan.ReadyFile + '.error'))
-          throw new Error('Updater preparation failed; current server stays running.');
+        if (spawnError || helper.exitCode !== null || helper.signalCode || fs.existsSync(plan.ReadyFile + '.error'))
+          throw new Error(this.preparationFailure(plan, spawnError, helper.exitCode) + ' Server ishlashda davom etmoqda.');
+        if (Date.now() >= validUntil) throw new Error('Yangilash buyrug‘ining muddati tugadi.');
+        if (Date.now() >= deadline)
+          throw new Error('Fayllarni tayyorlash 4 daqiqada tugamadi. Server ishlashda davom etmoqda. Diskni va logs/updater.log faylini tekshiring.');
         await sleep(100);
       }
       if (!manual) this.idleSeconds = await this.probeIdle();
@@ -234,7 +258,8 @@ export class ServerUpdater {
       setTimeout(() => this.onShutdown(), 100);
       return { success: true, message: 'Yangilanish o‘rnatilmoqda. Server qayta ishga tushadi.' };
     } catch (error) {
-      if (fs.existsSync(handover)) fs.writeFileSync(path.join(handover, 'cancel'), 'cancel');
+      try { if (fs.existsSync(handover)) fs.writeFileSync(path.join(handover, 'cancel'), 'cancel'); }
+      catch { /* Without a commit, the helper will abandon preparation on its own. */ }
       this.state.error = error.message;
       this.nextApplyAttempt = Date.now() + 60000;
       return { success: false, error: error.message };

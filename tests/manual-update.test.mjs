@@ -28,11 +28,13 @@ function fixture(options = {}) {
     setTimeout(fn, ms) {
       if (ms === 100 && updater?.applying) { timers.push(fn); return; }
       now += ms;
+      if (plan && options.readyAfter && now >= options.readyAfter) files.set(plan.ReadyFile,'ready');
       if (updater?.applying && options.drain !== false) updater.pendingWrites = 0;
       return Promise.resolve().then(fn);
     },
     fs: {
       existsSync: file => files.has(file),
+      readFileSync: file => files.get(file) || '',
       mkdirSync: file => files.set(file, 'directory'),
       copyFileSync() {},
       writeFileSync(file, value) {
@@ -42,7 +44,8 @@ function fixture(options = {}) {
     },
     spawn() {
       spawns++;
-      if (!options.helperFails) files.set(plan.ReadyFile, 'ready');
+      if (options.detail) files.set(plan.ReadyFile+'.error',options.detail);
+      else if (!options.helperFails && !options.readyAfter) files.set(plan.ReadyFile, 'ready');
       return { exitCode: options.helperFails ? 4 : null, on() {}, unref() {} };
     }
   };
@@ -102,6 +105,37 @@ test('in-flight writes timing out cancel preparation and resume the existing ser
   assert.equal(f.updater.preparing, false);
   assert.equal(f.timers.length, 0);
 });
+test('slow server preparation can finish after the old 55s limit, but never past expiry', async () => {
+  const slow = fixture({readyAfter:110000});
+  assert.equal((await slow.updater.applyUpdate({force:true})).success,true);
+  assert.equal(slow.files.get(slow.plan.CommitFile),'1.0.29');
+  for (const [readyAfter,validUntil,reason] of [[250000,Infinity,/4 daqiqada/],[100000,65000,/muddati/]]) {
+    const f = fixture({readyAfter});
+    const result = await f.updater.applyUpdate({force:true,validUntil});
+    assert.equal(result.success,false);
+    assert.match(result.error,reason);
+    assert.equal(f.files.has(f.plan.CancelFile),true);
+    assert.equal(f.files.has(f.plan.CommitFile),false);
+    assert.equal(f.timers.length,0);
+    assert.equal(f.updater.preparing,false);
+  }
+});
+
+test('preparation errors identify the cause without returning paths and discard only broken staged packages', async () => {
+  for (const [detail,reason,staged] of [
+    ['Package integrity failure: private/path/file',/qayta yuklanadi/,false],
+    ['Access to the path private/path/file is denied.',/ruxsat/,true],
+    ["Diskda bo'sh joy yetarli emas.",/joy/,true]
+  ]) {
+    const f=fixture({detail});
+    const result=await f.updater.applyUpdate({force:true});
+    assert.match(result.error,reason);
+    assert.doesNotMatch(result.error,/private/);
+    assert.equal(f.updater.state.isStaged,staged);
+    assert.equal(f.files.has(f.plan.CommitFile),false);
+  }
+});
+
 test('duplicate clicks, failed helper and unknown session state cannot commit', async () => {
   const f = fixture();
   const first = f.updater.applyUpdate({ force: true });

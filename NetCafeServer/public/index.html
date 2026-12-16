@@ -8121,7 +8121,8 @@
       const busy = manualUpdateInFlight || status.isPreparing || status.isApplying;
       button.disabled = busy || !status.isStaged || status.isDownloading;
       button.textContent = busy ? "O'rnatilmoqda..." : "Yangilanishni o'rnatish";
-      document.getElementById('sidebarUpdateStatus').textContent = busy ? 'Server yangilanmoqda, biroz kuting...' :
+      document.getElementById('sidebarUpdateStatus').textContent = status.isPreparing ? 'Fayllar tekshirilmoqda. Bu 4 daqiqagacha davom etishi mumkin.' :
+        busy ? 'Server yangilanmoqda, biroz kuting...' :
         status.isDownloading ? (status.totalBytes ? 'Yuklanmoqda · '+Math.floor(100*status.downloadedBytes/status.totalBytes)+'%' : 'Yuklanmoqda…') : status.error ? status.error :
         status.isStaged ? "O'rnatishga tayyor" : 'Yangilanish tayyorlanmoqda...';
     }
@@ -8215,7 +8216,7 @@
       try {
         const response = await fetch('/api/updates/apply', {
           method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken },
-          body: JSON.stringify({ force: force === true }), signal: AbortSignal.timeout(90000)
+          body: JSON.stringify({ force: force === true }), signal: AbortSignal.timeout(270000)
         });
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.error || "Yangilanish o'rnatilmadi.");
