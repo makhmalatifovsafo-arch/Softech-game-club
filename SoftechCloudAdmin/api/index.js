@@ -1,3 +1,4 @@
+import { kioskPublicKey } from '../src/services/kioskSigning.js';
 import { randomUUID } from 'node:crypto';
 import { handleMobileRoute } from '../src/services/mobileRelay.js';
 import { handleServerDiagnostics } from '../src/services/serverDiagnostics.js';
@@ -90,6 +91,9 @@ export default async function handler(req, res) {
       if(getAuthUser(request))return true;
       sendJson(response,401,{success:false,error:'Ruxsat berilmagan'});return false;
     }))return;
+    if (pathname === '/api/kiosk/public-key' && method === 'GET') {
+      return sendJson(res,200,{publicKey:kioskPublicKey()});
+    }
     if (pathname === '/api/version' && method === 'GET') {
       res.setHeader('Cache-Control', 'no-store');
       return sendJson(res, 200, { app: 'Softech Cloud', version: appVersion });
