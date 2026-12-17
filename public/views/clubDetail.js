@@ -1,4 +1,4 @@
-import {recoveryCard,safeText} from './remoteControlModal.js';
+import {recoveryCard,safeText,perpetualSubscription} from './remoteControlModal.js';
 /**
  * Softech Super Admin — Individual Club Inspector View
  * Location: SoftechCloudAdmin/public/views/clubDetail.js
@@ -125,7 +125,9 @@ function renderOverviewHeader(club) {
 
   // Litsenziya holati badgesi
   let licenseBadge = '';
-  if (daysLeft <= 0) {
+  if (perpetualSubscription(club)) {
+    licenseBadge = '<span class="text-emerald-400">Oflayn muddat cheklanmagan</span>';
+  } else if (daysLeft <= 0) {
     licenseBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-rose-500/20 text-rose-400 border border-rose-500/40">Muddati tugagan</span>`;
   } else if (daysLeft <= 14) {
     licenseBadge = `<span class="px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-amber-500/20 text-amber-400 border border-amber-500/40">${daysLeft} kun qoldi</span>`;
@@ -225,7 +227,7 @@ function renderOverviewHeader(club) {
           <span class="text-base">🔐</span>
           <div>
             <span class="text-zinc-300 font-medium">Litsenziya muddati:</span>
-            <span class="text-[11px] text-zinc-500 block font-mono">${club.license_expires_at ? club.license_expires_at.slice(0, 10) : '—'}</span>
+            <span class="text-[11px] text-zinc-500 block font-mono">${perpetualSubscription(club) ? 'Muddatsiz' : club.license_expires_at ? club.license_expires_at.slice(0, 10) : '—'}</span>
           </div>
         </div>
         <div>

@@ -20,6 +20,7 @@ import { validateSchedule } from './services/tariffValidation.js';
 import { getFinancialBreakdown } from './services/financialBreakdown.js';
 import { AnalyticsCache } from './services/analyticsCache.js';
 import { runMoneyOperation } from './services/moneyOperations.js';
+import { hasPerpetualLicense } from './services/offlinePolicy.js';
 import { autoWakeComputer } from './services/autoWake.js';
 import { normalizeMacAddress } from './services/macAddress.js';
 import { MobileAgent } from './services/mobileAgent.js';
@@ -336,7 +337,11 @@ function handleRequest(req, res) {
       let user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
       let passwordMatches = user && verifyPassword(password, user.password_hash);
       let syncResult;
-      if (!passwordMatches || (LicenseManager.isOperational() && user?.club_id===1 && ['club_owner','administrator'].includes(user.role))) {
+      // Do not wait for a second WAN timeout on a valid local login when
+      // the last cloud poll already failed. Unknown credentials still sync.
+      const offlineLogin = hasPerpetualLicense(LicenseManager.licenseData) && LicenseManager.lastApprovalError &&
+        LicenseManager.isOperational() && !CloudLicenseService.isBlocked();
+      if (!passwordMatches || (!offlineLogin && LicenseManager.isOperational() && user?.club_id===1 && ['club_owner','administrator'].includes(user.role))) {
         syncResult = await CloudLicenseService.syncStaffAccounts();
         user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
         passwordMatches = user && verifyPassword(password, user.password_hash);

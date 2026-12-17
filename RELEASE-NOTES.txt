@@ -1,3 +1,7 @@
+2026-12-17: 1.3.18 Local network and offline license support
+- Use the local route to the cashier server during client connection, without an external IP or DNS probe.
+- Honor the designated perpetual offline license on the authorized installation. Standard license periods, device checks and administrator blocks remain in effect.
+
 2026-12-17: 1.3.17 Cashier responsiveness and session recovery
 - Read tariff schedules once per calculation, including prepaid refunds and room transfers.
 - Combine dashboard refreshes during reconnects and send a single session start to the selected workstation.

@@ -20,6 +20,7 @@ server.on('connection',socket=>{const index=++connections;socket.on('message',ra
  }
  if(['CLIENT_HELLO','HEARTBEAT_PING'].includes(m.type) && (m.payload?.sessionSyncVersion!==1 || !Object.hasOwn(m.payload,'activeSessionId')))failure='Session reconciliation capability missing';
  if(m.type!=='CLIENT_HELLO')return;hellos++;if(m.pcNumber!=='PC-07')failure='Wrong PC identity';
+ if(m.payload?.ipAddress!=='127.0.0.1'||m.ip!==m.payload.ipAddress)failure='Client did not use local server route';
  if(m.payload?.bookingScreenVersion!==1)failure='Booking screen capability missing';
  const send=(type,payload)=>socket.send(JSON.stringify({type,payload}));
  send('SEND_MESSAGE',{messageId:'notice-'+index,title:'Admin',message:'Hello <b>literal</b>\nSecond line'});

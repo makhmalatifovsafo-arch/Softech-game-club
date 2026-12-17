@@ -342,8 +342,7 @@ public class WebSocketClientService
 
     private async Task SendHandshakeAsync()
     {
-        string localIp = GetLocalIpAddress();
-        string mac = GetMacAddress();
+        var (localIp, mac) = GetLanIdentity(new Uri(_config.ServerUrl));
         var update = AutoUpdateService.Instance.GetReport();
         var helloMsg = new
         {
@@ -927,50 +926,43 @@ public class WebSocketClientService
         }
     }
 
-    public static string GetLocalIpAddress()
+    // Derive the interface from the cashier's LAN route. A UDP connect only
+    // selects the local endpoint and sends no packet. No WAN or DNS probe.
+    private static (string ip, string mac) GetLanIdentity(Uri server)
     {
-        try
+        IPAddress? route = null;
+        if (IPAddress.TryParse(server.Host, out var host) && host.AddressFamily == AddressFamily.InterNetwork)
         {
-            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, 0);
-            socket.Connect("8.8.8.8", 65530);
-            if (socket.LocalEndPoint is IPEndPoint endPoint)
-                return endPoint.Address.ToString();
-        }
-        catch { }
-
-        try
-        {
-            var host = Dns.GetHostEntry(Dns.GetHostName());
-            foreach (var ip in host.AddressList)
+            try
             {
-                if (ip.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ip))
-                    return ip.ToString();
+                using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                socket.Connect(host, server.Port);
+                route = (socket.LocalEndPoint as IPEndPoint)?.Address;
             }
+            catch (SocketException) { }
         }
-        catch { }
 
-        return "127.0.0.1";
-    }
-
-    private static string GetMacAddress()
-    {
+        const string unknownMac = "00:00:00:00:00:00";
+        (string ip, string mac)? fallback = null;
         try
         {
             foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (nic.OperationalStatus == OperationalStatus.Up &&
-                    nic.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                    continue;
+                var bytes = nic.GetPhysicalAddress().GetAddressBytes();
+                var mac = bytes.Length == 6 ? BitConverter.ToString(bytes).Replace('-', ':') : unknownMac;
+                foreach (var entry in nic.GetIPProperties().UnicastAddresses)
                 {
-                    string raw = nic.GetPhysicalAddress().ToString();
-                    if (!string.IsNullOrEmpty(raw) && raw.Length == 12)
-                    {
-                        return string.Join(":", System.Linq.Enumerable.Range(0, 6).Select(i => raw.Substring(i * 2, 2)));
-                    }
-                    return raw;
+                    var ip = entry.Address;
+                    if (ip.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(ip)) continue;
+                    if (ip.Equals(route)) return (ip.ToString(), mac);
+                    fallback ??= (ip.ToString(), mac);
                 }
             }
         }
-        catch { }
-        return "00:00:00:00:00:00";
+        catch (NetworkInformationException) { }
+        if (route != null) return (route.ToString(), IPAddress.IsLoopback(route) ? fallback?.mac ?? unknownMac : unknownMac);
+        return fallback ?? ("127.0.0.1", unknownMac);
     }
 }

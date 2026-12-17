@@ -54,6 +54,9 @@ export function recoveryButtons(id){
     <button type="button" class="py-3 rounded-xl bg-zinc-800 text-zinc-200" onclick="clubAction(this,${Number(id)},'SYNC_LICENSE')">Litsenziyani sinxronlash</button>
   </div>`;
 }
+export function perpetualSubscription(club){
+  return Number(club.id)===22 && Date.parse(club.license_expires_at ?? club.licenseExpiresAt)===Date.parse('9999-12-31T00:00:00Z');
+}
 export function recoveryCard(club){
   const h=club.recovery_health||{},c=club.lastCommand,online=club.is_online_now;
   const date=value=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('uz-UZ',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):'—';
@@ -65,7 +68,7 @@ export function recoveryCard(club){
   return `<section class="my-3 p-3 rounded-xl border text-xs space-y-2 ${ok?'border-zinc-800':'border-amber-500/40 bg-amber-500/5'}" style="line-height:1.6;overflow-wrap:anywhere">
     <div class="flex justify-between gap-2"><strong class="${online?'text-emerald-400':'text-amber-400'}">${online?'Online':'Offline'}</strong><span>Oxirgi aloqa · ${date(club.last_heartbeat_at||club.last_heartbeat)}</span></div>
     <div>Server v${safeText(club.server_version||'—')} · Eng yangi ${safeText(h.latest||'—')} · ${!online?'Aloqa kutilmoqda':h.ready===true?'Kassa tayyor':h.ready===false?'Tekshiruv kerak':'Holat noma’lum'}</div>
-    <div>${state} · ${date(club.license_expires_at)} · ${Number.isFinite(days)?days>0?days+' kun qoldi':'Muddati tugagan':'—'}</div>
+    <div>${state} · ${perpetualSubscription(club)?'Muddatsiz':`${date(club.license_expires_at)} · ${Number.isFinite(days)?days>0?days+' kun qoldi':'Muddati tugagan':'—'}`}</div>
     <div>PC online / jami · ${online?Number(club.online_pcs||0):'—'} / ${Number(club.actual_workstations||0)} · Faol seanslar ${online?safeText(h.activeSessions??club.occupied_pcs_now??'—'):'—'}</div>
     ${Number.isFinite(new Date(h.requestedAt||NaN).getTime())?`<strong class="text-amber-300">Kassadan tiklash so‘rovi · ${date(new Date(h.requestedAt).toISOString())}</strong>`:''}
     <div class="text-amber-300">Oxirgi xatolik · ${safeText(h.issues?.join(' · ') || (c?.status==='FAILED'&&c.result?.message)||'—')}</div>

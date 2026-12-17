@@ -15,6 +15,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
+import { hasPerpetualLicense, localLicenseTerms, lockApplies } from './offlinePolicy.js';
 import { HwidService } from './hwidService.js';
 import { resolveCloudUrl } from './cloudUrl.js';
 import { requestCloudJson } from './cloudConnection.js';
@@ -250,7 +251,8 @@ export class LicenseManager {
     try {
       const raw = fs.readFileSync(LICENSE_FILE, 'utf8');
       const parsed = JSON.parse(raw);
-      const { payload, signature } = parsed;
+      const { signature } = parsed;
+      let payload = parsed.payload;
 
       // 1. Imzoni tekshirish (HMAC-SHA256)
       const expectedSignature = crypto.createHmac('sha256', CLOUD_MASTER_KEY)
@@ -278,6 +280,7 @@ export class LicenseManager {
       if(payload.status!=='ACTIVE') {
         this.enforceLockdown('LOCKED_BY_ADMIN',payload.lockMessage||'Klub faol emas.'); return false;
       }
+      if (!online) payload = localLicenseTerms(payload);
       this.licenseData=payload;
       // 3. Muddatni tekshirish
       const expiresAt = new Date(payload.expiresAt).getTime();
@@ -290,11 +293,12 @@ export class LicenseManager {
 
       if (fs.existsSync(LOCK_FILE)) {
         const lock = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
-        this.licenseData = payload;
-        this.state = 'LOCKED_BY_ADMIN';
-        this.lockReason = lock.reason;
-        this.lockMessage = lock.message;
-        return false;
+        if (lockApplies(payload, lock)) {
+          this.state = 'LOCKED_BY_ADMIN';
+          this.lockReason = lock.reason;
+          this.lockMessage = lock.message;
+          return false;
+        }
       }
       // Muvaffaqiyatli
       this.licenseData = payload;
@@ -302,7 +306,7 @@ export class LicenseManager {
       this.lockReason = '';
       this.lockMessage = '';
       this.lastVerifiedCloudTimestamp = Date.parse(payload.verifiedAt);
-      if (!Number.isFinite(this.lastVerifiedCloudTimestamp)||this.lastVerifiedCloudTimestamp>Date.now()+300000) {
+      if (!Number.isFinite(this.lastVerifiedCloudTimestamp)||this.lastVerifiedCloudTimestamp<=0||this.lastVerifiedCloudTimestamp>Date.now()+300000) {
         this.enforceLockdown('VERIFICATION_REQUIRED', 'Litsenziyani internet orqali qayta tasdiqlang.'); return false;
       }
       if (!this.verifyClockIntegrity()) return false;
@@ -347,7 +351,7 @@ export class LicenseManager {
     }
 
     // 72 soatlik oflayn muddatni tekshirish
-    if (this.lastVerifiedCloudTimestamp > 0) {
+    if (this.lastVerifiedCloudTimestamp > 0 && !hasPerpetualLicense(this.licenseData)) {
       const offlineElapsed = now - this.lastVerifiedCloudTimestamp;
       if (offlineElapsed > MAX_OFFLINE_LEASE_MS) {
         console.error(`🚨 [Anti-Piracy] 72 soatlik oflayn muddat tugadi! Oxirgi cloud tasdiq: ${new Date(this.lastVerifiedCloudTimestamp).toISOString()}`);
@@ -571,7 +575,9 @@ export class LicenseManager {
    */
   static isOperational() {
     return this.state === 'ACTIVE' && Date.parse(this.licenseData?.expiresAt)>Date.now() &&
-      Date.now()-this.lastVerifiedCloudTimestamp<=MAX_OFFLINE_LEASE_MS;
+      Number.isFinite(this.lastVerifiedCloudTimestamp) && this.lastVerifiedCloudTimestamp>0 &&
+      this.lastVerifiedCloudTimestamp<=Date.now()+300000 &&
+      (hasPerpetualLicense(this.licenseData) || Date.now()-this.lastVerifiedCloudTimestamp<=MAX_OFFLINE_LEASE_MS);
   }
 
   static getSignedLicense() {
@@ -586,6 +592,7 @@ export class LicenseManager {
       cloudUrl: this.cloudUrl,
       state: this.state,
       isOperational: this.isOperational(),
+      unlimitedOffline: this.isOperational() && hasPerpetualLicense(this.licenseData),
       hwid: HwidService.getHardwareFingerprint(),
       clubName: this.licenseData?.clubName || 'Noma\'lum',
       clubId: this.licenseData?.clubId || null,

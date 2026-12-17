@@ -166,12 +166,15 @@ function renderBillingKpiCards() {
  */
 function renderClubBillingCard(club) {
   const lic = club.licenseStatus;
+  const perpetual = Number(club.id)===22 && Date.parse(club.licenseExpiresAt)===Date.parse('9999-12-31T00:00:00Z');
   const tariff = club.tariff;
   const isPerPc = tariff.type === 'PER_PC';
 
   // Litsenziya holati badgesi
   let statusBadge = '';
-  if (lic.code === 'GREEN') {
+  if (perpetual) {
+    statusBadge = '<span class="text-emerald-400">Muddatsiz</span>';
+  } else if (lic.code === 'GREEN') {
     statusBadge = `
       <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
@@ -260,7 +263,7 @@ function renderClubBillingCard(club) {
       <!-- Expiration Date & Actions -->
       <div class="pt-2 border-t border-zinc-800/80 flex items-center justify-between">
         <div class="text-[10px] text-zinc-400 font-mono">
-          Amal qilish muddati: <strong class="text-zinc-200">${club.licenseExpiresAt ? club.licenseExpiresAt.slice(0, 10) : '2026-12-31'}</strong>
+          Amal qilish muddati: <strong class="text-zinc-200">${perpetual ? 'Muddatsiz' : club.licenseExpiresAt ? club.licenseExpiresAt.slice(0, 10) : '2026-12-31'}</strong>
         </div>
 
         <!-- [To'lov Kiritish] Tugmasi -->

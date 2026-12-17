@@ -1,4 +1,4 @@
-import {recoveryCard,safeText} from './remoteControlModal.js';
+import {recoveryCard,safeText,perpetualSubscription} from './remoteControlModal.js';
 /**
  * Softech Super Admin — Interactive Clubs Live Directory View
  * Location: SoftechCloudAdmin/public/views/clubsList.js
@@ -473,7 +473,7 @@ function renderClubDetailModal() {
           </div>
           <div class="flex items-center justify-between">
             <span class="text-zinc-400">Litsenziya muddati:</span>
-            <span class="text-zinc-300 font-mono">${club.license_expires_at ? club.license_expires_at.slice(0, 10) : '—'}</span>
+            <span class="text-zinc-300 font-mono">${perpetualSubscription(club) ? 'Muddatsiz' : club.license_expires_at ? club.license_expires_at.slice(0, 10) : '—'}</span>
           </div>
         </div>
 
