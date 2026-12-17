@@ -96,6 +96,8 @@ jobs:
       - run: node tests/postgres-api-audit.mjs
       - run: dotnet build tests/ClientProtocol/ClientProtocol.csproj
       - run: node tests/client-protocol-audit.mjs
+      - name: Verify Super Admin rotation in two offline Windows login dialogs
+        run: node tests/kiosk-windows.mjs
       - run: dotnet run --project tests/UpdatePolicy/UpdatePolicy.csproj
       - run: dotnet run --project tests/StartupSafety/StartupSafety.csproj
       - run: dotnet run --project tests/ClientAutoStart/ClientAutoStart.csproj

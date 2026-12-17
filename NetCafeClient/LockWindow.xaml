@@ -113,57 +113,15 @@
     </Window.Resources>
 
     <Grid x:Name="RootGrid">
-        <!-- 1. DYNAMIC BACKGROUND LAYER (Wallpaper with Blur Effect) -->
-        <Image x:Name="ImgWallpaper"
-               Stretch="UniformToFill"
-               HorizontalAlignment="Center"
-               VerticalAlignment="Center"
-               Opacity="0.25">
-            <Image.Effect>
-                <BlurEffect Radius="18" RenderingBias="Performance"/>
-            </Image.Effect>
-        </Image>
-
-        <!-- Semi-transparent Dark Veil Overlay -->
-        <Border Background="#DE050508"/>
-
-        <!-- Futuristic Cyber Radial Glows -->
-        <!-- Center Violet Ambient Glow -->
-        <Border HorizontalAlignment="Center" VerticalAlignment="Center"
-                Width="850" Height="850"
-                CornerRadius="425"
-                Opacity="0.14" IsHitTestVisible="False">
+        <!-- Static tint keeps the wallpaper readable without a full-screen blur. -->
+        <Image x:Name="ImgWallpaper" Stretch="UniformToFill" Opacity="0.035"/>
+        <Border IsHitTestVisible="False">
             <Border.Background>
-                <RadialGradientBrush>
-                    <GradientStop Color="#8B5CF6" Offset="0"/>
-                    <GradientStop Color="Transparent" Offset="0.85"/>
-                </RadialGradientBrush>
-            </Border.Background>
-        </Border>
-
-        <!-- Top-Left Cyan Ambient Glow -->
-        <Border HorizontalAlignment="Left" VerticalAlignment="Top"
-                Width="600" Height="600" Margin="-150,-150,0,0"
-                CornerRadius="300"
-                Opacity="0.12" IsHitTestVisible="False">
-            <Border.Background>
-                <RadialGradientBrush>
-                    <GradientStop Color="#06B6D4" Offset="0"/>
-                    <GradientStop Color="Transparent" Offset="1"/>
-                </RadialGradientBrush>
-            </Border.Background>
-        </Border>
-
-        <!-- Bottom-Right Emerald Ambient Glow -->
-        <Border HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                Width="550" Height="550" Margin="0,0,-120,-120"
-                CornerRadius="275"
-                Opacity="0.10" IsHitTestVisible="False">
-            <Border.Background>
-                <RadialGradientBrush>
-                    <GradientStop Color="#10B981" Offset="0"/>
-                    <GradientStop Color="Transparent" Offset="1"/>
-                </RadialGradientBrush>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#D50A1720" Offset="0"/>
+                    <GradientStop Color="#DF0E0D19" Offset="0.5"/>
+                    <GradientStop Color="#D5081615" Offset="1"/>
+                </LinearGradientBrush>
             </Border.Background>
         </Border>
 
@@ -278,9 +236,6 @@
                         BorderThickness="1.5"
                         CornerRadius="20"
                         Padding="30,26">
-                    <Border.Effect>
-                        <DropShadowEffect BlurRadius="50" Color="#000000" Opacity="0.8" Direction="270" ShadowDepth="12"/>
-                    </Border.Effect>
                     <Border.RenderTransform>
                         <TranslateTransform x:Name="CardTranslateTransform" X="0" Y="0"/>
                     </Border.RenderTransform>
@@ -474,9 +429,6 @@
                                     Padding="8"
                                     HorizontalAlignment="Center"
                                     Margin="0,0,0,12">
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="20" Color="#06B6D4" Opacity="0.4" Direction="270" ShadowDepth="4"/>
-                                </Border.Effect>
                                 <Image x:Name="ImgQrCode"
                                        Width="200" Height="200"
                                        RenderOptions.BitmapScalingMode="NearestNeighbor"
@@ -525,9 +477,6 @@
                     VerticalAlignment="Center"
                     HorizontalAlignment="Center"
                     Padding="26">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="30" Color="#000000" Opacity="0.9" ShadowDepth="8"/>
-                </Border.Effect>
 
                 <StackPanel>
                     <!-- Header -->

@@ -367,6 +367,21 @@
   <link rel="stylesheet" href="/brand.css">
   <!-- Precompiled locally. Session timers must not run a CSS compiler. -->
   <link rel="stylesheet" href="/cashier-utilities.css">
+  <style>
+    /* The cashier can run all day on integrated graphics. Keep focus outlines,
+       status colors and progress indicators, without continuously repainting them. */
+    #leftSidebar, #appShell .softech-glass, body > .fixed, body > .fixed .softech-glass,
+    #appShell [class*="backdrop-blur"], #leftSidebar .liquid-nav-pill {
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
+    }
+    #leftSidebar { background: var(--bg-secondary) !important; box-shadow: none !important; }
+    #leftSidebar .sidebar-noise-overlay, #leftSidebar .sidebar-gleam { display: none; }
+    #appShell .floor-desk, #appShell .pc-grid-card { transition: border-color 80ms; }
+    #appShell .floor-desk:not(.pc-selected) { box-shadow: none !important; }
+    #appShell .animate-pulse, #appShell .spa-view { animation: none; }
+    #appShell [id^="desk-progress-"], #appShell [id^="progress-"] { transition: none; }
+  </style>
 </head>
 <body class="min-h-screen selection:bg-white selection:text-black">
 

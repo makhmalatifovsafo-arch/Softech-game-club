@@ -180,8 +180,12 @@ public class WebSocketClientService
         return Path.Combine(AppContext.BaseDirectory, "config.json");
     }
 
+    private readonly KioskPolicy _kiosk = new();
+    public event Action? OnKioskPasswordChanged;
+
     private static void SaveConfigFile(ConfigModel config)
     {
+        lock (KioskPolicy.ConfigLock)
         try
         {
             string path = GetConfigFilePath();
@@ -192,8 +196,7 @@ public class WebSocketClientService
             payload["serverUrl"] = config.ServerUrl;
             payload["pcNumber"] = config.PcNumber;
             payload["heartbeatIntervalSeconds"] = config.HeartbeatIntervalSeconds;
-            var options = new JsonSerializerOptions { WriteIndented = true };
-            File.WriteAllText(path, JsonSerializer.Serialize(payload, options));
+            KioskPolicy.WriteAtomic(path, payload);
         }
         catch (Exception ex)
         {
@@ -355,6 +358,7 @@ public class WebSocketClientService
             payload = new
             {
                 pcNumber = _config.PcNumber,
+                kioskKey = _kiosk.ChannelKey,
                 bookingScreenVersion = 1,
                 sessionSyncVersion = 1,
                 activeSessionId = _activeSessionId,
@@ -477,6 +481,12 @@ public class WebSocketClientService
 
             switch (eventName.ToUpperInvariant())
             {
+                case "KIOSK_POLICY":
+                {
+                    var ack = _kiosk.Receive(data, GetConfigFilePath(), () => OnKioskPasswordChanged?.Invoke());
+                    if (ack != null) _ = SendRawAsync(new { type = "KIOSK_SAVED", payload = ack });
+                    break;
+                }
                 case "BOOKING_STATE":
                     if (data.TryGetProperty("pcNumber", out var bp) && bp.TryGetInt32(out int bookingPc) && bookingPc == PcNumber &&
                         data.TryGetProperty("serverNow", out var bt) && bt.TryGetInt64(out long bookingAt) && bookingAt > _bookingStateAt &&

@@ -116,6 +116,10 @@ test('VIP remains open until cashier checkout and sends a final product and tota
   ProtocolDispatcher.handleClientLogout(socket,{});
   assert.equal(db.prepare("SELECT status FROM sessions WHERE id='vip'").get().status,'ACTIVE');
   assert.ok(sent.every(m=>['CLIENT_LOGOUT_REJECTED','SESSION_INFO'].includes(m.type)),'VIP must not receive timed expiry or client-logout STOP');
+  // VIP is billed until checkout. Compare the preview and receipt at the same
+  // instant in this isolated process, even if SQLite or the CI host pauses.
+  const checkoutAt=Date.now();
+  Date.now=()=>checkoutAt;
   const preview=BarLedgerService.getSessionCheckoutPreview('vip',1);
   assert.ok(preview.gameBill>0);assert.equal(preview.barBill,10000);
   const receipt=BarLedgerService.executeSessionCheckout({target:'vip',clubId:1,paymentMethod:'CASH'});

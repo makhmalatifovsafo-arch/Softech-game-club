@@ -12,9 +12,18 @@ try {
     await context.addInitScript(()=>localStorage.setItem('softech_access_token','fixture'));
     const page=await context.newPage();page.setDefaultTimeout(10000);
     const errors=[],sent=[];page.on('pageerror',error=>errors.push(error.message));
+    let updated=false;
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url());
       if(url.origin!=='http://controls.test')return route.abort();
+      if(url.pathname==='/api/clubs/7/kiosk-access'){
+        const write=route.request().method()==='PUT';
+        if(write){
+          assert.deepEqual(route.request().postDataJSON(),{clubId:7,password:'fixture‑only',confirmation:'fixture‑only'});
+          updated=true;
+        }
+        return route.fulfill({json:{success:true,kiosk:{revision:updated?3:0,pcs:updated&&!write?[[1,'ok'],[2,'waiting']]:[]}}});
+      }
       if(url.pathname.startsWith('/api/')){
         if(route.request().method()==='POST'){
           sent.push({url:url.pathname,...route.request().postDataJSON()});
@@ -33,6 +42,17 @@ try {
     const open=id=>page.locator(`button[onclick^="openRemoteCommandModal(${id},"]`).click();
     const modal=page.locator('#remoteCommandModal');
     await open(7);
+    const kiosk=modal.locator('#kioskPasswordForm');
+    await kiosk.locator('input[name=password]').fill('fixture‑only');
+    await kiosk.locator('input[name=confirmation]').fill('fixture‑only');
+    page.once('dialog',dialog=>dialog.accept());
+    await kiosk.getByText('Klient parolini yangilash').click();
+    await kiosk.getByText(/Bulutda saqlandi/).waitFor();
+    assert.equal(await kiosk.locator('input[name=password]').inputValue(),'');
+    await kiosk.getByText('Yetkazilishini tekshirish').click();
+    await kiosk.getByText(/1 \/ 2 ta PC/).waitFor();
+    assert.match(await kiosk.innerText(),/PC-02/);
+    console.log('PASS Super Admin kiosk form at '+width+'px, confirmation and partial progress');
     await modal.getByRole('button',{name:/Xabar$/}).click();
     assert.equal(await modal.locator('#inputBroadcastTarget').inputValue(),'SINGLE');
     await modal.locator('#inputBroadcastMessage').fill('Club 7 uchun sinov xabari');

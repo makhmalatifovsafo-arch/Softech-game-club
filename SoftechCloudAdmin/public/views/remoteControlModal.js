@@ -25,7 +25,72 @@ export const remoteControlState = {
  * 1. Admin Parolini Yangilash Dialogi
  */
 function renderPasswordDialog() {
-  return `<div class="space-y-3"><p class="text-sm text-zinc-300">Klub menejerining login va parolini super admin belgilaydi.</p><button type="button" onclick="openManagerAccount(${remoteControlState.activeClubId})" class="w-full py-3 rounded-xl bg-sky-400 text-black font-bold">Menejer akkauntini sozlash</button></div>`;
+  return `<div class="space-y-3"><p class="text-sm text-zinc-300">Klub menejerining login va parolini super admin belgilaydi.</p><button type="button" onclick="openManagerAccount(${remoteControlState.activeClubId})" class="w-full py-3 rounded-xl bg-sky-400 text-black font-bold">Menejer akkauntini sozlash</button>
+    <form id="kioskPasswordForm" class="space-y-3 border-t border-zinc-700 pt-4">
+      <h4 class="text-sm font-bold text-white">Klient • Favqulodda chiqish paroli</h4>
+      <p class="text-xs leading-5 text-zinc-300">Faqat №${Number(remoteControlState.activeClubId)} klubning barcha klientlari uchun. Eski parol kerak emas. Server va klientlarda v1.3.20 yoki yangiroq versiya bo‘lsin.</p>
+      <label class="block text-xs text-zinc-300">Yangi parol (8–256 belgi)
+        <input required type="password" name="password" autocomplete="new-password" minlength="8" maxlength="256" class="mt-1 w-full rounded-xl bg-zinc-900 p-3 text-base text-white">
+      </label>
+      <label class="block text-xs text-zinc-300">Parolni takrorlang
+        <input required type="password" name="confirmation" autocomplete="new-password" minlength="8" maxlength="256" class="mt-1 w-full rounded-xl bg-zinc-900 p-3 text-base text-white">
+      </label>
+      <button type="submit" class="w-full rounded-xl bg-emerald-400 py-3 text-sm font-bold text-black">Klient parolini yangilash</button>
+      <p role="status" class="whitespace-pre-line text-xs leading-5 text-zinc-300"></p>
+      <button type="button" class="text-xs text-sky-300 py-2">Yetkazilishini tekshirish</button>
+    </form>
+  </div>`;
+}
+
+function bindKioskForm(form,id){
+  const status=form.querySelector('[role=status]'),submit=form.querySelector('[type=submit]');
+  let timer,sequence=0;
+  async function refresh(input){
+    clearTimeout(timer);
+    const seq=++sequence;
+    if(!form.isConnected||remoteControlState.activeClubId==null)return;
+    try{
+      const response=await fetch('/api/clubs/'+id+'/kiosk-access',{
+        method:input?'PUT':'GET',cache:'no-store',signal:AbortSignal.timeout(15000),
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('softech_access_token')},
+        body:input?JSON.stringify(input):undefined
+      });
+      const data=await response.json();
+      if(seq!==sequence||!form.isConnected)return;
+      if(!response.ok||!data.kiosk)throw Error(data.error||'Parol holati olinmadi.');
+      if(input)form.reset();
+      const {revision,pcs}=data.kiosk;
+      const lines=[];
+      if(!revision)lines.push('Bu klub uchun bulut orqali parol hali belgilanmagan.');
+      else if(!pcs.length)lines.push('Bulutda saqlandi. Klub serveridan tasdiq kutilmoqda.');
+      else {
+        const count=pcs.filter(([,s])=>s==='ok').length;
+        lines.push(count+' / '+pcs.length+' ta PC saqlaganini tasdiqladi.');
+        for(const [key,title] of [['ok','Tasdiqlandi'],['waiting','Ulanishi kutilmoqda'],['upgrade','Klientni yangilang'],['error','Saqlash xatosi']]){
+          const group=pcs.filter(([,s])=>s===key).map(([n])=>'PC-'+String(n).padStart(2,'0'));
+          if(group.length)lines.push(title+' — '+group.join(', '));
+        }
+      }
+      status.textContent=lines.join('\n');
+      if(revision&&(!pcs.length||pcs.some(([,s])=>s!=='ok')))timer=setTimeout(()=>refresh(),15000);
+    }catch(e){
+      if(seq===sequence)status.textContent=e.name==='TimeoutError'?'Javob kelmadi. Qayta yuborishdan oldin yetkazilishini tekshiring.':e.message;
+    }
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(submit.disabled||Number(remoteControlState.activeClubId)!==id)return;
+    const password=form.elements.password.value,confirmation=form.elements.confirmation.value;
+    if(password!==confirmation||password.trim().length<8){status.textContent='8–256 belgili ikkita bir xil parol kiriting.';return;}
+    if(!confirm('№'+id+' klubning barcha klientlarida favqulodda chiqish paroli o‘zgartirilsinmi?'))return;
+    submit.disabled=true;
+    form.querySelector('[type=button]').disabled=true;
+    status.textContent='Saqlanmoqda…';
+    try{await refresh({clubId:id,password,confirmation});}
+    finally{submit.disabled=false;form.querySelector('[type=button]').disabled=false;}
+  };
+  form.querySelector('[type=button]').onclick=()=>refresh();
+  refresh();
 }
 
 function renderLicenseDialog() {
@@ -333,6 +398,8 @@ export function renderRemoteControlModalContent() {
       </div>
     </div>
   `;
+  const form=modal.querySelector('#kioskPasswordForm');
+  if(form)bindKioskForm(form,Number(remoteControlState.activeClubId));
 }
 
 // ============================================================================
@@ -497,7 +564,7 @@ window.openRemoteCommandModal = function(clubId, clubName) {
 
 window.closeRemoteCommandModal = function() {
   const modal = document.getElementById('remoteCommandModal');
-  if (modal) modal.classList.add('hidden');
+  if (modal) {modal.classList.add('hidden');modal.replaceChildren();}
   remoteControlState.activeClubId = null;
   remoteControlState.activeClubName = '';
 };

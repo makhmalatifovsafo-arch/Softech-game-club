@@ -911,7 +911,9 @@ public partial class LockWindow : Window, INotifyPropertyChanged
         });
     }
 
-    private void BtnCloseAdminModal_Click(object sender, RoutedEventArgs e)
+    private void BtnCloseAdminModal_Click(object sender, RoutedEventArgs e) => InvalidateAdminAccess();
+
+    public void InvalidateAdminAccess()
     {
         _adminAccessGranted = false;
         _adminAuthGeneration++;

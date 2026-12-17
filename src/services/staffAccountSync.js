@@ -1,3 +1,4 @@
+import { deliverKiosk } from './kioskAccess.js';
 import { ManagerAccountService } from './managerAccountService.js';
 import { verifyTelemetryLicense } from './telemetryAuth.js';
 
@@ -21,6 +22,10 @@ export async function deliverStaffAccounts(storage, body) {
   for (const role of ['manager', 'administrator']) {
     try { result[role + 'Account'] = await new ManagerAccountService({ ...storage, role }).delivery(club, body[role + 'Revision']); }
     catch (error) { result.errors[role] = error.message; }
+  }
+  if(body.kiosk?.v===1){
+    try {result.kiosk=await deliverKiosk(storage,club,body.kiosk);}
+    catch {result.errors.kiosk='Klient parolini sinxronlab bo‘lmadi.';}
   }
   return result;
 }

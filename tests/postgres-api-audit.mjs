@@ -48,6 +48,31 @@ try{
  assert.equal((await api('/api/telemetry/commands/1','POST',{action:'BROADCAST_ANNOUNCEMENT',payload:{message:'x'.repeat(4001)}})).status,400);
  assert.equal((await api('/api/clubs/1/manager','PUT',{username:'owner',password:'private-owner-pass'})).status,200);
  const club=(await db.query('SELECT * FROM clubs WHERE id=1')).rows[0];const license=signClubLicense(json(club),club.hardware_fingerprint);
+ {
+ const access='/api/clubs/1/kiosk-access',password=crypto.randomBytes(24).toString('hex');
+ const update={clubId:1,password,confirmation:password};
+ assert.equal((await api(access,'PUT',update,false)).status,401);
+ assert.equal((await api(access,'PUT',{...update,clubId:2})).status,400);
+ assert.equal((await api(access,'PUT',{...update,confirmation:'wrong'})).status,400);
+ const reset=await api(access,'PUT',update);
+ assert.equal(reset.status,200,JSON.stringify(reset));
+ const {revision}=reset.body.kiosk;
+ assert.ok(revision>0);
+ const saved=(await db.query('SELECT payload FROM remote_commands WHERE id=$1',[revision])).rows[0].payload;
+ assert.ok(saved.credential&&!JSON.stringify(saved).includes(password));
+ const syncKiosk=kiosk=>api('/api/telemetry/staff-accounts','POST',{clubId:1,signedLicense:license,kiosk},false);
+ const pending=(await syncKiosk({v:1,revision:0})).body.kiosk;
+ assert.equal(JSON.parse(Buffer.from(pending.body,'base64')).revision,revision);
+ const partial=[[1,'ok'],[2,'waiting']];
+ await syncKiosk({v:1,revision,pcs:partial});
+ assert.deepEqual((await api(access)).body.kiosk.pcs,partial);
+ const full=[[1,'ok'],[2,'ok']];
+ await syncKiosk({v:1,revision,pcs:full});
+ assert.deepEqual((await api(access)).body.kiosk.pcs,full);
+ assert.equal((await db.query('SELECT status FROM remote_commands WHERE id=$1',[revision])).rows[0].status,'EXECUTED');
+ assert.ok(!JSON.stringify((await api('/api/telemetry/commands/history/1')).body).includes(saved.credential));
+ console.log('PASS PostgreSQL kiosk reset: authorized club, private verifier, pending and confirmed workstations');
+ }
  const cashierSaved=await api('/api/clubs/1/administrator','PUT',{username:'cashier_sync',password:'cashier-sync-password'});
  assert.equal(cashierSaved.status,200,JSON.stringify(cashierSaved));
  assert.equal((await api('/api/telemetry/staff-accounts','POST',{clubId:1},false)).status,401);

@@ -268,6 +268,7 @@ public partial class App : WpfApplication
             _ = AutoUpdateService.Instance.ForceCheckAsync(commandId, targetVersion);
 
         // ---- 10.5. SaaS Anti-Piracy & Remote Kill-Switch Enforcer ----
+        _wsService.OnKioskPasswordChanged += () => Dispatcher.InvokeAsync(() => _lockWindow?.InvalidateAdminAccess());
         _wsService.OnEmergencyLockdown += (reason, message) =>
         {
             Dispatcher.Invoke(() =>

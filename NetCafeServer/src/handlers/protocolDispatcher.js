@@ -1,3 +1,4 @@
+import { syncKiosk,confirmKiosk } from '../services/kioskAccess.js';
 import { acknowledgeScreenMessage } from '../services/screenMessages.js';
 import { sendReservationState } from '../services/bookingPresentation.js';
 import { localLoginThrottle } from '../services/loginThrottle.js';
@@ -60,6 +61,11 @@ export class ProtocolDispatcher {
     if (!type) return;
 
     switch (type) {
+      case 'KIOSK_SAVED': {
+        const pc=ClientManager.clients.get(ClientManager.socketToPcId.get(socket));
+        if(pc?.socket===socket)confirmKiosk(db,LicenseManager.licenseData,pc,message.payload);
+        break;
+      }
       case 'MESSAGE_DISPLAYED':
         acknowledgeScreenMessage(socket, message.payload || message);
         break;
@@ -196,6 +202,8 @@ export class ProtocolDispatcher {
     }
 
     const connectedClient=ClientManager.registerClient(socket, pcId, numericPcNum || 1, macAddress, ipAddress, pcName);
+    connectedClient.kioskKey=typeof payload.kioskKey==='string'&&payload.kioskKey.length===124?payload.kioskKey:null;
+    syncKiosk(db,LicenseManager.licenseData,connectedClient,ClientManager.send.bind(ClientManager));
     connectedClient.bookingScreenSupported=payload.bookingScreenVersion===1;
     sendReservationState(db,ClientManager,pcId);
     this.saveClientUpdateState(pcId, { ...payload, agentVersion });
@@ -300,6 +308,7 @@ export class ProtocolDispatcher {
     if (pcId) {
       // Merge heartbeat and agent metadata into a single durable SQLite write.
       ClientManager.recordHeartbeat(pcId);
+      syncKiosk(db,LicenseManager.licenseData,ClientManager.clients.get(pcId),ClientManager.send.bind(ClientManager));
       if (!this.saveClientUpdateState(pcId, payload))
         db.prepare('UPDATE computers SET last_heartbeat=CURRENT_TIMESTAMP WHERE id=?').run(pcId);
       sendReservationState(db,ClientManager,pcId);

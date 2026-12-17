@@ -2,6 +2,7 @@ import { handleMobileRoute } from './services/mobileRelay.js';
 import { handleServerDiagnostics } from './services/serverDiagnostics.js';
 import { handleMobileDashboard } from './services/mobileDashboard.js';
 import { appVersion } from './services/appVersion.js';
+import { handleKioskAdmin } from './services/kioskAccess.js';
 import { handleStaffSyncRoute } from './services/staffAccountSync.js';
 import { ManagerAccountService } from './services/managerAccountService.js';
 import { db as managerDb } from './db/connection.js';
@@ -71,6 +72,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     return sendJson(res, 200, { app: 'Softech Cloud', version: appVersion });
   }
+  if(await handleKioskAdmin(req,res,{db:managerDb},requireSuperAdminAuth))return;
   if(await handleStaffSyncRoute(req,res,{db:managerDb}))return;
   if(await handleMobileDashboard(req,res,{db:managerDb}))return;
   if(await handleMobileRoute(req,res,{db:managerDb}))return;

@@ -77,20 +77,6 @@ function initLiquidSidebar() {
   if (sidebar.dataset.liquidInitialized === 'true') return;
   sidebar.dataset.liquidInitialized = 'true';
 
-  // Dynamic Interactive Specular Lighting (Cursor-Refraction Radial Gleam)
-  sidebar.addEventListener('mousemove', (e) => {
-    const rect = sidebar.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    sidebar.style.setProperty('--mouse-x', `${x}px`);
-    sidebar.style.setProperty('--mouse-y', `${y}px`);
-    sidebar.style.setProperty('--gleam-opacity', '1');
-  });
-
-  sidebar.addEventListener('mouseleave', () => {
-    sidebar.style.setProperty('--gleam-opacity', '0');
-  });
-
   const buttons = nav.querySelectorAll('.sidebar-nav-btn');
   buttons.forEach(btn => {
     // Faqat tugma bosilganda (click) shisha kapsula (liquid pill) siljiydi

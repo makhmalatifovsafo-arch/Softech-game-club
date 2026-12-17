@@ -1,3 +1,7 @@
+2026-12-17: 1.3.20 Club-wide emergency password and lighter visuals
+- Super Admin can rotate the emergency exit password for one club and check individual client confirmations. Update both server and clients. Disconnected PCs receive the current policy on reconnect.
+- Reduce background effects in the cashier and client lock screen. Billing and session calculations are unchanged.
+
 2026-12-17: 1.3.19 Faster cashier session dialog and map
 - Prepare the session dialog and cashier styles before the first PC click. Request preset quotes immediately and keep confirmation locked until the server responds.
 - Reuse unchanged map cards and room shapes, combine duplicate refresh notifications and refresh the dashboard after reconnecting.

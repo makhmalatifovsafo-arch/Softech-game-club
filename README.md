@@ -48,6 +48,11 @@ Softech-game-club/
 
 ### Kiosk: parolli favqulodda chiqish
 
+- v1.3.20 dan boshlab **Super Admin → Klublar → tanlangan klub → Masofaviy boshqaruv → Parol → Klient • Favqulodda chiqish paroli** orqali yangi parolni ikki marta kiriting. Bu o‘zgarish faqat shu klubning barcha klientlari uchun. Eski parolni ko‘rish yoki kiritish kerak emas.
+- Server va klientlar v1.3.20 yoki yangiroq bo‘lishi kerak. Faol litsenziyali server internet orqali bulutdan yangilanishni oladi, klientlarga mahalliy tarmoq orqali uzatadi. «Yetkazilishini tekshirish» natijasida har bir PC tasdig‘ini kuting. Ulanmagan PC yangilanishni olguncha avvalgi paroli saqlanadi. PC raqamlari takrorlanmasin.
+- Bulut imzosi uchun alohida kalit HKDF orqali SOFTECH_KIOSK_SECRET yoki mavjud Super Admin maxfiy kalitidan olinadi. Ochiq kalit server va klientga biriktirilgan. Maxfiy kalit o‘zgarishidan oldin yangi ochiq kalit bilan mos reliz rejalashtiring. Mahalliy, alohida bulutda ham juftlik mos bo‘lishi kerak. Imzoning mos kelmasligi yoki klubni boshqa serverga ko‘chirish texnik xizmatni talab qiladi.
+
+
 - Qulflangan ekranda `Ctrl+Shift+Alt+F12` texnik xizmat oynasini ochadi. Alohida favqulodda parol bilan kirib, «Clientni yopish» tugmasini tanlang. Klub menejeri yoki mijoz paroli bu ruxsatni bermaydi. Server va internet talab qilinmaydi.
 - Yangi Client Setup o‘rnatuvchisida dastur egasi kamida 8 belgili parolni ikki marta kiritadi. Tayyor umumiy parol yo‘q. Eski clientga bu imkoniyatni qo‘shish uchun yangi o‘rnatuvchini ishga tushirib parol belgilang; faqat avtomatik yangilanish parol yaratmaydi.
 - Qayta o‘rnatishda mavjud favqulodda parol talab qilinadi. Yangi parol maydonlari bo‘sh qolsa avvalgisi saqlanadi; almashtirish uchun mavjud va yangi parolni kiriting. Parolni xavfsiz parol menejerida saqlang, GitHub yoki chatga yozmang.
