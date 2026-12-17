@@ -9,7 +9,7 @@ fs.mkdirSync('.test-output',{recursive:true});
 try {
  const page=await browser.newPage({viewport:{width:1100,height:850}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.setContent(html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<link\b[^>]*>/gi,''));
- await page.addScriptTag({path:'NetCafeServer/public/vendor/tailwind-3.4.17.js'});
+ await page.addStyleTag({path:'NetCafeServer/public/cashier-utilities.css'});
  await page.addStyleTag({path:'NetCafeServer/public/style.css'});
  const source=html.slice(html.indexOf('    let transferQuote = null;'),html.indexOf('    // 8. MASOFAVIY'));
  const duration=html.slice(html.indexOf('    function quoteDurationLabel'),html.indexOf('    async function fetchStartQuote'));
@@ -36,15 +36,21 @@ try {
  assert.deepEqual(errors,[]);await page.close();
 
  const mobile=await browser.newPage({viewport:{width:390,height:844}});
- await mobile.setContent('<dialog id="dialog"><h2 id="title"></h2><div id="body"></div><button id="actionSubmit">Tasdiqlash</button></dialog>');
+ await mobile.route('https://transfer.test/**',route=>{
+   const file=new URL(route.request().url()).pathname.split('/').at(-1);
+   if(file.endsWith('.js'))return route.fulfill({contentType:'text/javascript',body:fs.readFileSync('public/mobile/'+file,'utf8')});
+   return route.fulfill({contentType:'text/html',body:'<dialog id="dialog"><h2 id="title"></h2><div id="body"></div><button id="actionSubmit">Tasdiqlash</button></dialog>'});
+ });
+ await mobile.goto('https://transfer.test/');
  await mobile.addStyleTag({path:'public/mobile/style.css'});
- const tools=fs.readFileSync('public/mobile/operator-tools.js','utf8').replace('export function createOperatorTools','function createOperatorTools');
- await mobile.addScriptTag({content:`${tools}
-   window.calls=[];window.state={pcs:${JSON.stringify(pcs)},meta:{serverOnline:true}};
+ await mobile.evaluate(async({pcs,quote})=>{
+   const {createOperatorTools}=await import('/operator-tools.js');
+   window.calls=[];window.state={pcs,meta:{serverOnline:true}};
    const modal=(title,html,action)=>{document.getElementById('title').textContent=title;document.getElementById('body').innerHTML=html;window.action=action;document.getElementById('dialog').showModal();};
    window.tools=createOperatorTools({state,modal,esc:s=>String(s),money:n=>Number(n).toLocaleString()+" so'm",notice:console.log,can:()=>true,refresh:()=>{},
-    remote:async(path,method,body)=>{calls.push({path,method,body});return ${JSON.stringify(quote)};}});
-   tools.transfer(state.pcs[0]);`});
+    remote:async(path,method,body)=>{calls.push({path,method,body});return quote;}});
+   tools.transfer(state.pcs[0]);
+ },{pcs,quote});
  await mobile.waitForFunction(()=>document.getElementById('transferPreview').textContent.includes('15 daqiqa'));
  assert.equal(await mobile.locator('#transferPreview [style*="line-through"]').count(),1);
  await mobile.locator('#dialog').screenshot({path:'.test-output/transfer-mobile.png'});

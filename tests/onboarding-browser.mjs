@@ -22,7 +22,7 @@ try{
   const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
   async function load(){
     await page.goto('http://onboarding.test/');
-    await page.addScriptTag({url:'/vendor/tailwind-3.4.17.js'});
+    await page.addStyleTag({url:'/cashier-utilities.css'});
     await page.addStyleTag({url:'/style.css'});await page.addStyleTag({url:'/onboarding.css'});
     await page.evaluate(()=>{
       localStorage.setItem('softech_token','fixture');window.softechSetupReady=true;

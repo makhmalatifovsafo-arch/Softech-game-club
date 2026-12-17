@@ -22,6 +22,27 @@ test('blocked/failed dashboard requests preserve the last valid catalog',async()
   assert.equal(statsRenders,3,'one running refresh plus one trailing refresh for the latest state');
 });
 
+test('socket bursts share a refresh and a direct session read cancels the pending timer',async()=>{
+  const html=readFileSync('NetCafeServer/public/index.html','utf8');
+  const start=html.indexOf('    function queueDashboardRefresh()');
+  const timers=new Set();
+  let reads=0;
+  const context=vm.createContext({authToken:'test',
+    setTimeout(fn){timers.add(fn);return fn;}, clearTimeout(fn){timers.delete(fn);},
+    async loadDashboard(){reads++;}
+  });
+  vm.runInContext(html.slice(start,html.indexOf('    async function loadDashboard()',start)),context);
+  for(let i=0;i<20;i++)context.queueDashboardRefresh();
+  assert.equal(timers.size,1);
+  await context.fetchData();
+  assert.equal(timers.size,0);
+  assert.equal(reads,1);
+  context.queueDashboardRefresh();
+  const [callback]=timers;
+  callback();
+  assert.equal(reads,2);
+});
+
 test('license recovery notifies the dashboard once per blocked-to-active transition',async()=>{
   const elements=new Map();
   const element=id=>{if(!elements.has(id))elements.set(id,{id,style:{},innerHTML:'',textContent:''});return elements.get(id);};

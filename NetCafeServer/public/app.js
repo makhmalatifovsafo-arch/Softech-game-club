@@ -2778,7 +2778,9 @@ function initAdminWebSocket() {
         if (eventType === 'NEW_BAR_ORDER') {
           handleIncomingBarOrder(msg.payload || msg);
         } else if (eventType === 'ADMIN_DATA_UPDATED' || eventType === 'COMPUTERS_UPDATED') {
-          if (typeof fetchData === 'function') fetchData();
+          // The map and bar subscriptions receive the same commit notification.
+          if (typeof queueDashboardRefresh === 'function') queueDashboardRefresh();
+          else if (typeof fetchData === 'function') fetchData();
         } else if (eventType === 'AUDIT_LOG_ENTRY' || eventType === 'AUDIT_LOG' || eventType === 'LIVE_LOG') {
           const entry = msg.payload?.log || msg.payload || msg.log;
           if (entry && reportDataCache) {

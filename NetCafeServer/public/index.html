@@ -18,23 +18,7 @@
   <!-- Shriftlar: Plus Jakarta Sans va JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-
-  <!-- Tailwind CSS CDN -->
-  <script src="/vendor/tailwind-3.4.17.js"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['"Plus Jakarta Sans"', 'sans-serif'],
-            mono: ['"JetBrains Mono"', 'monospace'],
-          }
-        }
-      }
-    }
-  </script>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 
   <!-- External Stylesheet -->
   <link rel="stylesheet" href="style.css">
@@ -119,6 +103,23 @@
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
       border: 1px solid var(--border-color);
+    }
+
+    /* Lay out the dialog once before the first card click. Keep it out of
+       hit testing, focus navigation and the accessibility tree while closed. */
+    #startSessionModal { contain: layout paint; }
+    #startSessionModal > div { max-height: 100%; overflow-y: auto; }
+    #startSessionModal > div > * { flex-shrink: 0; }
+    #startModalPcBadge { width: auto; min-width: 2rem; padding: 0 4px; white-space: nowrap; }
+    @media (max-height: 760px) {
+      #startSessionForm { padding: 12px 18px; }
+      #startSessionForm > :not([hidden]) ~ :not([hidden]) { margin-top: 8px; }
+    }
+    #startSessionModal.hidden {
+      display: flex;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
     }
 
     .softech-timer {
@@ -364,6 +365,8 @@
   </style>
 <script src="/power-confirm.js" defer></script>
   <link rel="stylesheet" href="/brand.css">
+  <!-- Precompiled locally. Session timers must not run a CSS compiler. -->
+  <link rel="stylesheet" href="/cashier-utilities.css">
 </head>
 <body class="min-h-screen selection:bg-white selection:text-black">
 
@@ -2285,8 +2288,8 @@
   <!-- ===================================================================== -->
   <!-- 4. MODAL: SEANS OCHISH (Clean 4-Mode Architecture) -->
   <!-- ===================================================================== -->
-  <div id="startSessionModal" class="fixed inset-0 z-50 hidden bg-black/60 backdrop-blur-md flex items-center justify-center p-4">
-    <div class="softech-glass w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl border border-[var(--border-color)] bg-[var(--bg-secondary)] flex flex-col">
+  <div id="startSessionModal" class="fixed inset-0 z-50 hidden bg-black/70 flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl border border-[var(--border-color)] bg-[var(--bg-secondary)] flex flex-col">
       
       <!-- Sarlavha -->
       <div class="px-6 py-4 border-b border-[var(--border-color)] flex items-center justify-between">
@@ -3953,6 +3956,7 @@
     }
 
     function clearMultiSelect() {
+      if (!selectedPcIds.size) { lastSelectedPcIndex = -1; return; }
       selectedPcIds.clear();
       lastSelectedPcIndex = -1;
       updateMultiSelectUi();
@@ -4138,9 +4142,10 @@
     setInterval(() => {
       computersData.forEach(pc => {
         if (pc.activeSession?.isPostpaid) {
+          const elapsed = postpaidTimeLabel(pc.activeSession);
           for (const prefix of ['timer-', 'desk-timer-', 'table-timer-']) {
             const el = document.getElementById(prefix + pc.id);
-            if (el) el.textContent = postpaidTimeLabel(pc.activeSession);
+            if (el && el.textContent !== elapsed) el.textContent = elapsed;
           }
           return;
         }
@@ -4190,9 +4195,9 @@
             const totalSecs = Math.max(1, Math.floor((new Date(pc.activeSession.endsAt) - new Date(pc.activeSession.startedAt)) / 1000));
             const pct = Math.min(100, Math.max(0, Math.round((pc.activeSession.remainingSeconds / totalSecs) * 100)));
             const barEl = document.getElementById(`progress-${pc.id}`);
-            if (barEl) barEl.style.width = `${pct}%`;
+            if (barEl && barEl.style.width !== pct + '%') barEl.style.width = `${pct}%`;
             const deskBarEl = document.getElementById(`desk-progress-${pc.id}`);
-            if (deskBarEl) deskBarEl.style.width = `${pct}%`;
+            if (deskBarEl && deskBarEl.style.width !== pct + '%') deskBarEl.style.width = `${pct}%`;
           }
         }
       });
@@ -4923,9 +4928,207 @@
       const desksContainer = document.getElementById('floorPlanDesksContainer');
       if (!zonesContainer || !desksContainer) return;
 
+      const zoneKey = isMainLayoutEdit ? null : JSON.stringify([selectedZoneId, zonesData]);
+      if (isMainLayoutEdit || zonesContainer.zoneKey !== zoneKey) {
+        drawFloorRooms(svgRoomsLayer, zonesContainer);
+        zonesContainer.zoneKey = zoneKey;
+      }
+
+      // 2. STOLLARNI (KOMPYUTER VA PLAYSTATION) CHIZISH
+      let filteredComputers = computersData;
+      if (currentZoneFilter !== 'ALL') {
+        filteredComputers = filteredComputers.filter(c => (c.zone || 'STANDARD') === currentZoneFilter);
+      }
+      if (pcSearchQuery) {
+        filteredComputers = filteredComputers.filter(pc => {
+          const matchName = (pc.name || '').toLowerCase().includes(pcSearchQuery);
+          const matchIp = (pc.ipAddress || '').toLowerCase().includes(pcSearchQuery);
+          const matchCust = pc.activeSession?.customerName?.toLowerCase().includes(pcSearchQuery);
+          return matchName || matchIp || matchCust;
+        });
+      }
+
+      const visibleIds = new Set(filteredComputers.map(pc => String(pc.id)));
+      for (const desk of Array.from(desksContainer.children)) {
+        if (!visibleIds.has(desk.dataset.pcId)) desk.remove();
+      }
+      filteredComputers.forEach((pc, index) => {
+        const activeS = pc.activeSession || pc.active_session || null;
+        const isOccupied = pc.status === 'OCCUPIED' || Boolean(activeS);
+        const state = computerState(pc);
+        const isAvailable = state.key === 'AVAILABLE';
+        const isOffline = !state.online;
+        const isSelected = selectedPcIds.has(pc.id) || (selectedDeskId === pc.id);
+
+        const isPs = (pc.zone === 'PLAYSTATION') || String(pc.name).toLowerCase().includes('ps');
+        // Only visible card content affects the DOM. Heartbeat timestamps change
+        // continuously. The existing clock updates remaining time between renders.
+        const key = isMainLayoutEdit ? null : JSON.stringify([
+          pc.name, pc.pcNumber, pc.zone, pc.status, state.key, pc.x, pc.y, pc.rotation,
+          isOccupied, activeS?.sessionId, activeS?.startedAt, activeS?.endsAt,
+          activeS?.isMember, activeS?.customerName, activeS?.memberId, activeS?.isPostpaid,
+          activeS?.isPostpaid ? sessionBillLabel(activeS) : null, activeS?.billingError,
+          activeS?.barPendingAmount || pc.barPendingAmount, activeS?.endsAt ? null : activeS?.remainingSeconds
+        ]);
+        const old = document.getElementById('floor-desk-' + pc.id);
+        if (old && old.parentNode === desksContainer && !isMainLayoutEdit && old.renderKey === key) {
+          old.classList.toggle('pc-selected', isSelected);
+          if (desksContainer.children[index] !== old) desksContainer.insertBefore(old, desksContainer.children[index] || null);
+          return;
+        }
+        const deskEl = document.createElement('div');
+        deskEl.renderKey = key;
+        deskEl.id = `floor-desk-${pc.id}`;
+        deskEl.className = `floor-desk ${isPs ? 'desk-ps5' : ''} flex flex-col justify-between p-2 shadow-lg`;
+        deskEl.setAttribute('data-pc-id', pc.id);
+        deskEl.setAttribute('data-status', pc.status);
+        const rot = pc.rotation || 0;
+        deskEl.setAttribute('data-rotation', rot);
+
+        const posX = pc.x !== undefined && pc.x !== null ? pc.x : (100 + ((pc.pcNumber || 1) % 5) * 140);
+        const posY = pc.y !== undefined && pc.y !== null ? pc.y : (100 + Math.floor(((pc.pcNumber || 1) - 1) / 5) * 120);
+        deskEl.style.left = `${posX}px`;
+        deskEl.style.top = `${posY}px`;
+        deskEl.style.transform = `rotate(${rot}deg)`;
+
+        let border = 'border-2 border-rose-500/80 bg-rose-950/30 shadow-[0_0_12px_rgba(244,63,94,0.3)]';
+        if (isOffline) {
+          border = 'border-2 border-rose-500/80 bg-rose-950/30 shadow-[0_0_12px_rgba(244,63,94,0.3)]';
+        } else if (isOccupied) {
+          border = 'border-2 border-amber-400/80 bg-amber-950/30 shadow-[0_0_15px_rgba(245,158,11,0.35)]';
+        } else if (isAvailable) {
+          border = 'border-2 border-emerald-500/80 bg-emerald-950/30 shadow-[0_0_14px_rgba(16,185,129,0.3)]';
+        }
+
+        if (isSelected) {
+          border += ' pc-selected';
+        }
+
+        deskEl.className += ` ${border}`;
+        deskEl.style.borderColor = state.color;
+        deskEl.style.backgroundColor = state.color + '15';
+        deskEl.style.boxShadow = '0 0 12px ' + state.color + '30';
+        deskEl.title = state.label + ': ' + state.detail;
+        deskEl.setAttribute('data-status', isOffline ? 'OFFLINE' : pc.status);
+
+        const deskIcon = isPs ? '🎮' : '🖥️';
+
+        let statusDotClass = 'bg-rose-500 shadow-[0_0_6px_#f43f5e]';
+        if (isOffline) statusDotClass = 'bg-rose-500 shadow-[0_0_6px_#f43f5e]';
+        else if (isOccupied) statusDotClass = 'bg-amber-400 shadow-[0_0_6px_#f59e0b] animate-pulse';
+        else if (isAvailable) statusDotClass = 'bg-emerald-400 shadow-[0_0_6px_#10b981]';
+
+        let bottomText = '';
+        if (isOffline) {
+          bottomText = `<span class="text-[9px] font-mono font-semibold text-rose-400 leading-none">O'chiq</span>`;
+        } else if (isOccupied) {
+          bottomText = `
+            ${activeS?.isMember ? `<div class="text-[8px] text-emerald-300 truncate" title="Mijoz hisobi #${Number(activeS.memberId)}">👤 ${escapeHtml(activeS.customerName || 'Mijoz')}</div>` : ''}
+            <div id="desk-timer-${pc.id}" class="text-[10px] font-mono font-bold text-amber-300 leading-none truncate">
+              ${activeS?.isPostpaid ? postpaidTimeLabel(activeS) : formatTime(activeS ? (activeS.remainingSeconds || 0) : 0)}
+            </div>
+            ${activeS?.isPostpaid ? `<div data-session-bill="${pc.id}" title="${escapeHtml(activeS.billingError || '')}" class="text-[9px] text-amber-300 truncate mt-1">${sessionBillLabel(activeS)}</div>` : ''}
+            <div class="w-full bg-zinc-800/80 rounded-full h-1 mt-1 overflow-hidden">
+              <div id="desk-progress-${pc.id}" class="bg-amber-400 h-full transition-all" style="width: 100%"></div>
+            </div>
+          `;
+        } else if (isAvailable) {
+          bottomText = `<span class="text-[9px] font-mono font-semibold text-emerald-400 leading-none">${isPs ? 'PS Bo\'sh' : 'Bo\'sh'}</span>`;
+        } else {
+          bottomText = `<span class="text-[9px] font-mono font-semibold text-rose-400 leading-none">O'chiq</span>`;
+        }
+
+        if (isOffline || state.key === 'MAINTENANCE') bottomText = `<span class="text-[9px] font-semibold leading-none" style="color:${state.color}">${state.label}</span>`;
+        let headerRightContent = `<span class="w-2 h-2 rounded-full ${statusDotClass} shrink-0" style="background:${state.color};box-shadow:0 0 6px ${state.color}"></span>`;
+        if (Number(activeS?.barPendingAmount || pc.barPendingAmount || 0) > 0) {
+          headerRightContent = `<span data-session-bar="${pc.id}" title="Bar qarzi: ${Number(activeS?.barPendingAmount || pc.barPendingAmount).toLocaleString()} UZS" class="text-[10px] text-amber-300 shrink-0">&#128722;</span>` + headerRightContent;
+        }
+        if (isMainLayoutEdit) {
+          headerRightContent = `
+            <div class="flex items-center gap-1">
+              <button type="button" onclick="quickRotateDesk('${pc.id}', event)" onmousedown="event.stopPropagation()" class="w-4 h-4 rounded hover:bg-white/20 text-sky-300 text-[10px] flex items-center justify-center transition cursor-pointer" title="90° Burish">🔄</button>
+              <button type="button" onclick="quickDeleteDesk('${pc.id}', event)" onmousedown="event.stopPropagation()" class="w-4 h-4 rounded hover:bg-rose-500/20 text-rose-400 text-[10px] flex items-center justify-center transition cursor-pointer" title="O'chirish">✕</button>
+            </div>
+          `;
+        }
+
+        deskEl.innerHTML = `
+          <div class="floor-desk-monitor"></div>
+          <div class="flex items-center justify-between px-1">
+            <div class="flex items-center gap-1 overflow-hidden">
+              <span class="text-[10px]">${deskIcon}</span>
+              <span class="text-xs font-bold text-white tracking-tight font-mono truncate">${pc.name}</span>
+            </div>
+            ${headerRightContent}
+          </div>
+          <div class="px-1 text-center mt-auto">
+            ${bottomText}
+          </div>
+        `;
+
+        if (isMainLayoutEdit) {
+          deskEl.classList.add('cursor-grab');
+          deskEl.onmousedown = (e) => {
+            if (e.target.closest('button')) return;
+            handleDeskMouseDown(pc.id, e);
+          };
+        } else {
+          deskEl.onclick = (e) => {
+            if (e.shiftKey || e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              e.stopPropagation();
+              if (selectedPcIds.has(pc.id)) {
+                selectedPcIds.delete(pc.id);
+              } else {
+                selectedPcIds.add(pc.id);
+              }
+              updateMultiSelectUi();
+              return;
+            }
+            if (selectedPcIds.size > 0 && selectedPcIds.has(pc.id)) {
+              selectedPcIds.delete(pc.id);
+              updateMultiSelectUi();
+              return;
+            }
+            if (isOccupied) {
+              handleCardClick(pc.id, 0, e);
+            } else if (isAvailable) {
+              openStartModal(pc.id, pc.name);
+            } else {
+              openPowerMenu(pc.id, true, e);
+            }
+          };
+        }
+
+        deskEl.oncontextmenu = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openContextMenu(pc.id, e.clientX, e.clientY);
+        };
+
+        if (old?.parentNode === desksContainer) old.remove();
+        desksContainer.insertBefore(deskEl, desksContainer.children[index] || null);
+      });
+
+      // Ko'p tanlash kontekst toolbarini yangilash
+      const alignBar = document.getElementById('figmaAlignToolbar');
+      const alignCount = document.getElementById('figmaAlignCount');
+      if (alignBar) {
+        if (isMainLayoutEdit && selectedPcIds.size >= 2) {
+          alignBar.classList.remove('hidden');
+          alignBar.classList.add('flex');
+          if (alignCount) alignCount.textContent = `${selectedPcIds.size} ta stol`;
+        } else {
+          alignBar.classList.add('hidden');
+          alignBar.classList.remove('flex');
+        }
+      }
+    }
+
+    function drawFloorRooms(svgRoomsLayer, zonesContainer) {
       if (svgRoomsLayer) svgRoomsLayer.innerHTML = '';
       zonesContainer.innerHTML = '';
-      desksContainer.innerHTML = '';
+
 
       // 1. ZONALARNI CHIZISH (To'rtburchak va SVG Ko'pburchak xonalar)
       (zonesData || []).forEach(zone => {
@@ -5059,176 +5262,6 @@
           zonesContainer.appendChild(zoneEl);
         }
       });
-
-      // 2. STOLLARNI (KOMPYUTER VA PLAYSTATION) CHIZISH
-      let filteredComputers = computersData;
-      if (currentZoneFilter !== 'ALL') {
-        filteredComputers = filteredComputers.filter(c => (c.zone || 'STANDARD') === currentZoneFilter);
-      }
-      if (pcSearchQuery) {
-        filteredComputers = filteredComputers.filter(pc => {
-          const matchName = (pc.name || '').toLowerCase().includes(pcSearchQuery);
-          const matchIp = (pc.ipAddress || '').toLowerCase().includes(pcSearchQuery);
-          const matchCust = pc.activeSession?.customerName?.toLowerCase().includes(pcSearchQuery);
-          return matchName || matchIp || matchCust;
-        });
-      }
-
-      filteredComputers.forEach(pc => {
-        const activeS = pc.activeSession || pc.active_session || null;
-        const isOccupied = pc.status === 'OCCUPIED' || Boolean(activeS);
-        const isAvailable = computerState(pc).key === 'AVAILABLE';
-        const isOnline = computerState(pc).online;
-        const isOffline = !isOnline;
-        const isSelected = selectedPcIds.has(pc.id) || (selectedDeskId === pc.id);
-
-        const isPs = (pc.zone === 'PLAYSTATION') || String(pc.name).toLowerCase().includes('ps');
-        const deskEl = document.createElement('div');
-        deskEl.id = `floor-desk-${pc.id}`;
-        deskEl.className = `floor-desk ${isPs ? 'desk-ps5' : ''} flex flex-col justify-between p-2 shadow-lg backdrop-blur-md`;
-        deskEl.setAttribute('data-pc-id', pc.id);
-        deskEl.setAttribute('data-status', pc.status);
-        const rot = pc.rotation || 0;
-        deskEl.setAttribute('data-rotation', rot);
-
-        const posX = pc.x !== undefined && pc.x !== null ? pc.x : (100 + ((pc.pcNumber || 1) % 5) * 140);
-        const posY = pc.y !== undefined && pc.y !== null ? pc.y : (100 + Math.floor(((pc.pcNumber || 1) - 1) / 5) * 120);
-        deskEl.style.left = `${posX}px`;
-        deskEl.style.top = `${posY}px`;
-        deskEl.style.transform = `rotate(${rot}deg)`;
-
-        let border = 'border-2 border-rose-500/80 bg-rose-950/30 shadow-[0_0_12px_rgba(244,63,94,0.3)]';
-        if (isOffline) {
-          border = 'border-2 border-rose-500/80 bg-rose-950/30 shadow-[0_0_12px_rgba(244,63,94,0.3)]';
-        } else if (isOccupied) {
-          border = 'border-2 border-amber-400/80 bg-amber-950/30 shadow-[0_0_15px_rgba(245,158,11,0.35)]';
-        } else if (isAvailable) {
-          border = 'border-2 border-emerald-500/80 bg-emerald-950/30 shadow-[0_0_14px_rgba(16,185,129,0.3)]';
-        }
-
-        if (isSelected) {
-          border += ' pc-selected';
-        }
-
-        deskEl.className += ` ${border}`;
-        const state = computerState(pc);
-        deskEl.style.borderColor = state.color;
-        deskEl.style.backgroundColor = state.color + '15';
-        deskEl.style.boxShadow = '0 0 12px ' + state.color + '30';
-        deskEl.title = state.label + ': ' + state.detail;
-        deskEl.setAttribute('data-status', isOffline ? 'OFFLINE' : pc.status);
-
-        const deskIcon = isPs ? '🎮' : '🖥️';
-
-        let statusDotClass = 'bg-rose-500 shadow-[0_0_6px_#f43f5e]';
-        if (isOffline) statusDotClass = 'bg-rose-500 shadow-[0_0_6px_#f43f5e]';
-        else if (isOccupied) statusDotClass = 'bg-amber-400 shadow-[0_0_6px_#f59e0b] animate-pulse';
-        else if (isAvailable) statusDotClass = 'bg-emerald-400 shadow-[0_0_6px_#10b981]';
-
-        let bottomText = '';
-        if (isOffline) {
-          bottomText = `<span class="text-[9px] font-mono font-semibold text-rose-400 leading-none">O'chiq</span>`;
-        } else if (isOccupied) {
-          bottomText = `
-            ${activeS?.isMember ? `<div class="text-[8px] text-emerald-300 truncate" title="Mijoz hisobi #${Number(activeS.memberId)}">👤 ${escapeHtml(activeS.customerName || 'Mijoz')}</div>` : ''}
-            <div id="desk-timer-${pc.id}" class="text-[10px] font-mono font-bold text-amber-300 leading-none truncate">
-              ${activeS?.isPostpaid ? postpaidTimeLabel(activeS) : formatTime(activeS ? (activeS.remainingSeconds || 0) : 0)}
-            </div>
-            ${activeS?.isPostpaid ? `<div data-session-bill="${pc.id}" title="${escapeHtml(activeS.billingError || '')}" class="text-[9px] text-amber-300 truncate mt-1">${sessionBillLabel(activeS)}</div>` : ''}
-            <div class="w-full bg-zinc-800/80 rounded-full h-1 mt-1 overflow-hidden">
-              <div id="desk-progress-${pc.id}" class="bg-amber-400 h-full transition-all" style="width: 100%"></div>
-            </div>
-          `;
-        } else if (isAvailable) {
-          bottomText = `<span class="text-[9px] font-mono font-semibold text-emerald-400 leading-none">${isPs ? 'PS Bo\'sh' : 'Bo\'sh'}</span>`;
-        } else {
-          bottomText = `<span class="text-[9px] font-mono font-semibold text-rose-400 leading-none">O'chiq</span>`;
-        }
-
-        if (isOffline || state.key === 'MAINTENANCE') bottomText = `<span class="text-[9px] font-semibold leading-none" style="color:${state.color}">${state.label}</span>`;
-        let headerRightContent = `<span class="w-2 h-2 rounded-full ${statusDotClass} shrink-0" style="background:${state.color};box-shadow:0 0 6px ${state.color}"></span>`;
-        if (Number(activeS?.barPendingAmount || pc.barPendingAmount || 0) > 0) {
-          headerRightContent = `<span data-session-bar="${pc.id}" title="Bar qarzi: ${Number(activeS?.barPendingAmount || pc.barPendingAmount).toLocaleString()} UZS" class="text-[10px] text-amber-300 shrink-0">&#128722;</span>` + headerRightContent;
-        }
-        if (isMainLayoutEdit) {
-          headerRightContent = `
-            <div class="flex items-center gap-1">
-              <button type="button" onclick="quickRotateDesk('${pc.id}', event)" onmousedown="event.stopPropagation()" class="w-4 h-4 rounded hover:bg-white/20 text-sky-300 text-[10px] flex items-center justify-center transition cursor-pointer" title="90° Burish">🔄</button>
-              <button type="button" onclick="quickDeleteDesk('${pc.id}', event)" onmousedown="event.stopPropagation()" class="w-4 h-4 rounded hover:bg-rose-500/20 text-rose-400 text-[10px] flex items-center justify-center transition cursor-pointer" title="O'chirish">✕</button>
-            </div>
-          `;
-        }
-
-        deskEl.innerHTML = `
-          <div class="floor-desk-monitor"></div>
-          <div class="flex items-center justify-between px-1">
-            <div class="flex items-center gap-1 overflow-hidden">
-              <span class="text-[10px]">${deskIcon}</span>
-              <span class="text-xs font-bold text-white tracking-tight font-mono truncate">${pc.name}</span>
-            </div>
-            ${headerRightContent}
-          </div>
-          <div class="px-1 text-center mt-auto">
-            ${bottomText}
-          </div>
-        `;
-
-        if (isMainLayoutEdit) {
-          deskEl.classList.add('cursor-grab');
-          deskEl.onmousedown = (e) => {
-            if (e.target.closest('button')) return;
-            handleDeskMouseDown(pc.id, e);
-          };
-        } else {
-          deskEl.onclick = (e) => {
-            if (e.shiftKey || e.ctrlKey || e.metaKey) {
-              e.preventDefault();
-              e.stopPropagation();
-              if (selectedPcIds.has(pc.id)) {
-                selectedPcIds.delete(pc.id);
-              } else {
-                selectedPcIds.add(pc.id);
-              }
-              updateMultiSelectUi();
-              return;
-            }
-            if (selectedPcIds.size > 0 && selectedPcIds.has(pc.id)) {
-              selectedPcIds.delete(pc.id);
-              updateMultiSelectUi();
-              return;
-            }
-            if (isOccupied) {
-              handleCardClick(pc.id, 0, e);
-            } else if (isAvailable) {
-              openStartModal(pc.id, pc.name);
-            } else {
-              openPowerMenu(pc.id, true, e);
-            }
-          };
-        }
-
-        deskEl.oncontextmenu = (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          openContextMenu(pc.id, e.clientX, e.clientY);
-        };
-
-        desksContainer.appendChild(deskEl);
-      });
-
-      // Ko'p tanlash kontekst toolbarini yangilash
-      const alignBar = document.getElementById('figmaAlignToolbar');
-      const alignCount = document.getElementById('figmaAlignCount');
-      if (alignBar) {
-        if (isMainLayoutEdit && selectedPcIds.size >= 2) {
-          alignBar.classList.remove('hidden');
-          alignBar.classList.add('flex');
-          if (alignCount) alignCount.textContent = `${selectedPcIds.size} ta stol`;
-        } else {
-          alignBar.classList.add('hidden');
-          alignBar.classList.remove('flex');
-        }
-      }
     }
 
     function handleZoneSelect(zoneId, e) {
@@ -7326,7 +7359,7 @@
     // ========================================================================
     let vipSettingsDirty = false;
     let vipSettingsSaving = false;
-    function updateVipUiState() {
+    function updateVipUiState(syncSettings = true) {
       const firstPc = (typeof targetSelectedPcIds !== 'undefined' && targetSelectedPcIds.length > 0)
         ? (computersData || []).find(c => c.id === targetSelectedPcIds[0])
         : null;
@@ -7354,7 +7387,7 @@
       }
 
       // 2. Settings modalidagi VIP blokini sinxronlash
-      renderVipSettings();
+      if (syncSettings) renderVipSettings();
     }
 
     function renderVipSettings() {
@@ -7958,6 +7991,9 @@
       ws = new WebSocket(wsUrl);
 
       ws.onopen = () => {
+        // A workstation may have come online while the cashier socket was down.
+        if (initWebSocket.reconnecting && authToken) queueDashboardRefresh();
+        initWebSocket.reconnecting = false;
         window.SoftechMessages?.refresh();
         document.getElementById('wsStatusDot').className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
         document.getElementById('wsStatusText').textContent = 'Tarmoq faol';
@@ -8011,6 +8047,7 @@
       };
 
       ws.onclose = () => {
+        initWebSocket.reconnecting = true;
         document.getElementById('wsStatusDot').className = 'w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse';
         document.getElementById('wsStatusText').textContent = 'Qayta ulanmoqda...';
         setTimeout(initWebSocket, 3000);
@@ -8037,7 +8074,7 @@
 
     function queueDashboardRefresh() {
       // A reconnect burst should schedule one refresh without delaying it indefinitely.
-      if (!queueDashboardRefresh.timer) queueDashboardRefresh.timer = setTimeout(() => {
+      if (queueDashboardRefresh.timer == null) queueDashboardRefresh.timer = setTimeout(() => {
         queueDashboardRefresh.timer = null;
         fetchData();
       }, 80);
@@ -8045,6 +8082,11 @@
 
     async function fetchData() {
       if (!authToken) return;
+      // A direct read after a committed operation covers earlier socket events.
+      if (typeof queueDashboardRefresh === 'function' && queueDashboardRefresh.timer != null) {
+        clearTimeout(queueDashboardRefresh.timer);
+        queueDashboardRefresh.timer = null;
+      }
       // Share the in-flight load, but always read again after a newer mutation.
       const previous = fetchData.current;
       if (previous?.token === authToken) {
@@ -8090,7 +8132,7 @@
         // fon yangilanishlari uning sudrab turgan stollari yoki yangi qoralamalarini buzmasligi kerak
         if (!isMainLayoutEdit) {
           computersData = compRes;
-          window.workstationsMap = window.workstationsMap || {};
+          window.workstationsMap = Object.create(null);
           (computersData || []).forEach(c => {
             window.workstationsMap[c.id] = c;
           });
@@ -8110,7 +8152,11 @@
             renderComputers(computersData);
           }
         }
-        checkServerUpdates();
+        // Update status has its own timer and socket notifications.
+        if (!loadDashboard.checkedUpdates) {
+          loadDashboard.checkedUpdates = true;
+          checkServerUpdates();
+        }
       } catch (err) {
         console.error(err);
       }
@@ -8590,16 +8636,16 @@
       document.getElementById('clientHoursInput').value = '1';
 
       // VIP Postpaid holatini yangilash
-      updateVipUiState();
+      updateVipUiState(false);
 
-      // Rejimni 'hours' ga o'rnatish
+      // The preset is already complete. Only typing needs a debounce.
       setDurationInputUnit('hours', false);
-      setStartMode('hours');
+      setStartMode('hours', true);
 
       document.getElementById('startSessionModal').classList.remove('hidden');
     }
 
-    function setStartMode(mode) {
+    function setStartMode(mode, preset = false) {
       priceCalculationRevision++;
       quotedTargetEndTime = null;
       clearTimeout(calcDebounceTimer);
@@ -8662,7 +8708,7 @@
         // hours
         guestNameSec.classList.remove('hidden');
         paymentTypeSec.classList.remove('hidden');
-        calcFromHours(document.getElementById('inputHours').value);
+        calcFromHours(document.getElementById('inputHours').value, preset);
         submitBtn.textContent = count > 1 ? `Guruh Seansini Boshlash (${count} PC) ↵` : 'Seansni Boshlash ↵';
       }
     }
@@ -8730,7 +8776,7 @@
     }
 
     // 1. Soat yoki daqiqa bo'yicha hisoblash
-    function calcFromHours(val) {
+    function calcFromHours(val, preset = false) {
       if(globalThis.BookingUI?.active){globalThis.BookingUI.schedule();return;}
       const revision = ++priceCalculationRevision;
       setStartQuotePending(true);
@@ -8750,7 +8796,7 @@
       document.getElementById('startModalTotalLabel').textContent = count > 1 ? `JAMI TO'LOV (${count} PC):` : `JAMI TO'LOV:`;
 
       clearTimeout(calcDebounceTimer);
-      calcDebounceTimer = setTimeout(async () => {
+      const requestQuote = async () => {
         try {
           const res = await fetchStartQuote({
             method: 'POST',
@@ -8775,7 +8821,9 @@
             setStartQuotePending(false);
           }
         } catch (e) { if (revision === priceCalculationRevision) setStartQuotePending(true, e.message); }
-      }, 150);
+      };
+      if (preset) void requestQuote();
+      else calcDebounceTimer = setTimeout(requestQuote, 150);
     }
 
     function calcFromMinutes(val) {
@@ -8787,7 +8835,7 @@
     function setHoursPreset(h) {
       document.getElementById('inputHours').value = h;
       document.getElementById('inputMinutes').value = String(Math.round(h * 60));
-      calcFromHours(h);
+      calcFromHours(h, true);
     }
 
     // 2. Summa bo'yicha hisoblash

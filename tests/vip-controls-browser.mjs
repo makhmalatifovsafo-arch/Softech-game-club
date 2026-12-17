@@ -18,7 +18,7 @@ try{
     const nodes=['startTab-postpaid','vipTabLockedBadge','multiSelectActionsContainer','extendModal'].map(id=>document.getElementById(id));
     document.body.replaceChildren(panel,...nodes);
   });
-  await page.addScriptTag({path:'NetCafeServer/public/vendor/tailwind-3.4.17.js'});
+  await page.addStyleTag({path:'NetCafeServer/public/cashier-utilities.css'});
   await page.addScriptTag({path:'NetCafeServer/public/computer-state.js'});
   await page.addScriptTag({content:`
     let vipSettingsDirty=false,vipSettingsSaving=false,currentCtxPcId=null;

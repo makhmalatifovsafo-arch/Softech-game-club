@@ -1,3 +1,8 @@
+2026-12-17: 1.3.19 Faster cashier session dialog and map
+- Prepare the session dialog and cashier styles before the first PC click. Request preset quotes immediately and keep confirmation locked until the server responds.
+- Reuse unchanged map cards and room shapes, combine duplicate refresh notifications and refresh the dashboard after reconnecting.
+- No changes to tariff, checkout, bar debt or refund calculations.
+
 2026-12-17: 1.3.18 Local network and offline license support
 - Use the local route to the cashier server during client connection, without an external IP or DNS probe.
 - Honor the designated perpetual offline license on the authorized installation. Standard license periods, device checks and administrator blocks remain in effect.
