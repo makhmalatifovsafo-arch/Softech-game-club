@@ -73,7 +73,13 @@ wss.on('connection',(socket,req)=>{
       const client={clientKey,name,mac,ip:req.socket.remoteAddress,socket,lastSeen:Date.now()};clients.set(clientKey,client);sockets.set(socket,clientKey);
       const session=activeFor(clientKey),remaining=session?Math.max(0,Math.ceil((Date.parse(session.endsAt)-Date.now())/1000)):0;
       send(socket,'HANDSHAKE_ACK',{pcNumber:name,zoneName:'FAVQULODDA',pricePerHour:0,rateFormatted:'Narx hisoblanmaydi',activeSession:session?{sessionId:session.sessionId,remainingSeconds:remaining,tariffName:'Favqulodda vaqtli seans',customerName:'Mehmon'}:null,emergencyMode:true});
-    }else if(type.includes('HEARTBEAT')){const key=sockets.get(socket);if(key&&clients.has(key))clients.get(key).lastSeen=Date.now();}
+    }else if(type.includes('HEARTBEAT')){
+      const client=clients.get(sockets.get(socket));
+      if(client?.socket===socket){
+        client.lastSeen=Date.now();
+        if(payload.sessionSyncVersion===1)send(socket,'HEARTBEAT_ACK',{serverNow:client.lastSeen});
+      }
+    }
   }catch{}});
   socket.on('close',()=>{const key=sockets.get(socket);sockets.delete(socket);if(key&&clients.get(key)?.socket===socket)clients.delete(key);});
 });

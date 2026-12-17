@@ -18,6 +18,8 @@ test('blocked/failed dashboard requests preserve the last valid catalog',async()
   await context.fetchData();assert.equal(context.computersData,original);assert.equal(statsRenders,0);
   mode='offline';await context.fetchData();assert.equal(context.computersData,original);
   mode='active';await context.fetchData();assert.equal(context.computersData[0].name,'Saved PC');assert.equal(statsRenders,1);
+  await Promise.all(Array.from({length:24},()=>context.fetchData()));
+  assert.equal(statsRenders,3,'one running refresh plus one trailing refresh for the latest state');
 });
 
 test('license recovery notifies the dashboard once per blocked-to-active transition',async()=>{

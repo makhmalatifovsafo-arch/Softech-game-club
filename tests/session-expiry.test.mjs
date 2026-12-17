@@ -15,7 +15,7 @@ function run(body) {
     import {ClientManager} from './src/services/clientManager.js';
     import {BarLedgerService} from './src/services/barLedgerService.js';
     import {ProtocolDispatcher} from './src/handlers/protocolDispatcher.js';
-    import {startMemberSession} from './src/services/memberBilling.js';
+    import {startMemberSession,freezePrepaidRates} from './src/services/memberBilling.js';
     import {clientSessionState,postpaidGameBill} from './src/services/clientSessionState.js';
     import {LicenseManager} from './src/services/licenseManager.js';
     import {hashPassword} from './src/auth.js';
@@ -263,4 +263,56 @@ test('self-service origin survives reconnect and Postpaid widget amount matches 
   SessionScheduler.lastSyncMinute=-1;SessionScheduler.checkActiveSessions();
   assert.ok(sent.some(m=>m.pc==='post'&&m.type==='SESSION_INFO'&&m.payload.isPostpaid));
   assert.equal(db.prepare("SELECT status FROM sessions WHERE id='post'").get().status,'ACTIVE');
+`));
+
+test('long bills, prepaid plans and balance quotes read a bounded number of schedules and see edits',()=>run(`
+  db.exec("UPDATE tariff_schedules SET start_time='00:00',end_time='00:00',days_of_week='[1,2,3,4,5,6,7]',price_per_hour=6000; INSERT INTO computers(id,club_id,pc_number,name,status) VALUES('bench',1,95,'PC-95','ONLINE')");
+  const prepare=db.prepare.bind(db);let reads=0;
+  db.prepare=sql=>{if(sql.includes('FROM tariff_schedules'))reads++;return prepare(sql);};
+  const start=new Date('2026-12-17T09:00:30'),end=new Date(+start+86400000);
+  assert.equal(calculateIntervalPrice(start,end).totalAmount,144000);
+  assert.equal(freezePrepaidRates('bench',start,end).reduce((a,b)=>a+b,0),144000);
+  assert.equal(calculateTimeFromAmount(start,144000).totalMinutes,1440);
+  assert.equal(reads,3);
+  db.exec('UPDATE tariff_schedules SET price_per_hour=12000');
+  assert.equal(calculateIntervalPrice(start,end).totalAmount,288000);
+  assert.equal(reads,4);
+`));
+
+test('session reconciliation repairs missing START and STOP, respects locks and never bills again',()=>run(`
+  db.exec("INSERT INTO computers(id,club_id,pc_number,name,status) VALUES('pc_1_7',1,7,'PC-07','ONLINE')");
+  const sent=[];
+  const socket={readyState:1,send:raw=>sent.push(JSON.parse(raw)),terminate(){}};
+  LicenseManager.state='ACTIVE';LicenseManager.lastVerifiedCloudTimestamp=Date.now();
+  LicenseManager.licenseData={maxPcs:100,expiresAt:new Date(Date.now()+86400000).toISOString()};
+  const hello={pcNumber:'PC-07',sessionSyncVersion:1,activeSessionId:'stale'};
+  ProtocolDispatcher.handleClientHello(socket,hello);
+  assert.equal(sent.filter(m=>m.type==='STOP_SESSION' && m.sessionId==='stale').length,1);
+  db.prepare("INSERT INTO sessions(id,club_id,computer_id,tariff_id,started_at,ends_at,total_amount,paid_amount,status,notes) VALUES('saved',1,'pc_1_7','trf_standard_1h',?,?,7000,7000,'ACTIVE','duration')").run(new Date().toISOString(),new Date(Date.now()+3600000).toISOString());
+  const ping=(id,allow=true)=>ProtocolDispatcher.handleHeartbeatPing(socket,{pcNumber:'PC-12',agentVersion:'1.3.17',sessionSyncVersion:1,activeSessionId:id},allow);
+  db.exec("UPDATE computers SET last_heartbeat=NULL WHERE id='pc_1_7'");
+  ping('saved');
+  assert.ok(db.prepare("SELECT last_heartbeat FROM computers WHERE id='pc_1_7'").get().last_heartbeat);
+  const starts=()=>sent.filter(m=>m.type==='START_SESSION');
+  ping(null,false);ping(null,false);
+  ProtocolDispatcher.handleHeartbeatPing(socket,{});ProtocolDispatcher.handleHeartbeatPing(socket,{});
+  ping(null);assert.equal(starts().length,0);ping(null);assert.equal(starts().length,1);
+  assert.equal(starts()[0].sessionId,'saved');ping('saved');ping('saved');assert.equal(starts().length,1);
+  ClientManager.send('pc_1_7','POWER_COMMAND',{command:'LOCK'});ping(null);ping(null);assert.equal(starts().length,1);
+  ClientManager.send('pc_1_7','LOCK_SCREEN',{});ping(null);ping(null);assert.equal(starts().length,1);
+  assert.equal(db.prepare("SELECT paid_amount FROM sessions WHERE id='saved' AND status='ACTIVE'").get().paid_amount,7000);
+  db.exec("UPDATE sessions SET status='COMPLETED' WHERE id='saved'");
+  ping('saved');ping('saved');ping(null);ping(null);
+  assert.equal(sent.filter(m=>m.type==='STOP_SESSION' && m.sessionId==='saved').length,1);
+  assert.equal(db.prepare("SELECT count(*) n FROM transactions WHERE session_id='saved'").get().n,0);
+`));
+
+test('an offline internal PC ID cannot send to a different PC with matching digits',()=>run(`
+  const sent=[];const socket={readyState:1,send:raw=>sent.push(raw)};
+  ClientManager.clients.set('pc_1_12',{socket,pcNumber:12,pcId:'pc_1_12',name:'PC-12'});
+  assert.equal(ClientManager.send('pc_1_2','START_SESSION',{}),false);
+  assert.equal(ClientManager.send('pc_1_2','STOP_SESSION',{}),false);
+  assert.equal(sent.length,0);assert.equal(ClientManager.send('PC-12','START_SESSION',{}),true);
+  const stale={};ClientManager.socketToPcId.set(stale,'pc_1_12');ClientManager.unregisterClient(stale);
+  assert.equal(ClientManager.isConnected('pc_1_12'),true);
 `));

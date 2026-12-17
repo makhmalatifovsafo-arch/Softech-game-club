@@ -7982,16 +7982,7 @@
                   computersData[idx] = Object.assign(computersData[idx], updatedPc);
                 }
               }
-              if (typeof updateMultiSelectUi === 'function') {
-                updateMultiSelectUi();
-              }
-              if (dashboardViewMode === 'map') {
-                renderFloorPlan();
-              } else if (dashboardViewMode === 'table') {
-                renderPcTable(computersData);
-              } else {
-                renderComputers(computersData);
-              }
+              if (!queuePcRender.frame) queuePcRender.frame = requestAnimationFrame(queuePcRender);
             }
           }
 
@@ -8008,14 +7999,14 @@
           }
           if(eventType==='CLOUD_ANNOUNCEMENT')window.SoftechMessages?.refresh();
           if (eventType === 'ADMIN_DATA_UPDATED') {
-            fetchData();
+            queueDashboardRefresh();
             if ((msg.payload || msg).customerId) loadClientsManagement();
             if (typeof currentAppView !== 'undefined' && currentAppView === 'history' && typeof loadAuditHistory === 'function') {
               loadAuditHistory(false);
             }
           }
         } catch (_) {
-          fetchData();
+          queueDashboardRefresh();
         }
       };
 
@@ -8035,13 +8026,45 @@
       ]);
     });
 
+    function queuePcRender() {
+      queuePcRender.frame = null;
+      if (!authToken || isMainLayoutEdit) return;
+      if (typeof updateMultiSelectUi === 'function') updateMultiSelectUi();
+      if (dashboardViewMode === 'map') renderFloorPlan();
+      else if (dashboardViewMode === 'table') renderPcTable(computersData);
+      else renderComputers(computersData);
+    }
+
+    function queueDashboardRefresh() {
+      // A reconnect burst should schedule one refresh without delaying it indefinitely.
+      if (!queueDashboardRefresh.timer) queueDashboardRefresh.timer = setTimeout(() => {
+        queueDashboardRefresh.timer = null;
+        fetchData();
+      }, 80);
+    }
+
     async function fetchData() {
       if (!authToken) return;
+      // Share the in-flight load, but always read again after a newer mutation.
+      const previous = fetchData.current;
+      if (previous?.token === authToken) {
+        if (!previous.next) previous.next = previous.done.then(() => fetchData());
+        return previous.next;
+      }
+      const load = { token: authToken };
+      fetchData.current = load;
+      load.done = loadDashboard().finally(() => {
+        if (fetchData.current === load) fetchData.current = null;
+      });
+      return load.done;
+    }
 
+    async function loadDashboard() {
       try {
         const requestToken = authToken;
+        const signal = globalThis.AbortSignal?.timeout?.(10000);
         const read = async url => {
-          const response = await fetch(url, { headers: { 'Authorization': `Bearer ${requestToken}` }, cache: 'no-store' });
+          const response = await fetch(url, { headers: { 'Authorization': `Bearer ${requestToken}` }, signal, cache: 'no-store' });
           if (!response.ok) throw new Error(`Ma'lumotlar yuklanmadi (HTTP ${response.status}).`);
           return response.json();
         };

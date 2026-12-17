@@ -1974,6 +1974,7 @@ function handleRequest(req, res) {
             const p=committed.plans[i],sessionId=committed.body.items[i].sessionId;
             const wake=await autoWakeComputer(p.pc,{isConnected:id=>ClientManager.isConnected(id),sendWake:sendWakeOnLan});
             committed.body.items[i].wake=wake;
+            if (!sessionStillOnPc(sessionId,p.pc.id)) continue;
             ClientManager.send(p.pc.id,'START_SESSION',{sessionId,customerName:p.customerName,tariffName:p.isPostpaid?'VIP Postpaid':p.tariff?.name,
               startedAt:p.startedAt.getTime(),endsAt:p.endsAt.getTime(),endTime:p.endsAt.toISOString(),durationMinutes:p.durationMinutes,
               pricePerHour:p.currentRate,...clientSessionState(sessionId)});
@@ -2023,6 +2024,11 @@ function handleRequest(req, res) {
 
         const wake = await autoWakeComputer(targetPcRow,{isConnected:id=>ClientManager.isConnected(id),sendWake:sendWakeOnLan});
 
+        if (!sessionStillOnPc(sessionId,resolvedCompId)) {
+          broadcastAdminUpdate();
+          sendJson(res,result.status,{...result.body,wake,message:'Seans holati o‘zgardi.'});
+          return;
+        }
         // 4. Client Agent ga START_SESSION yuborish
         const sessionPayload = {
           type: 'START_SESSION',
@@ -2042,13 +2048,6 @@ function handleRequest(req, res) {
         };
 
         ClientManager.send(resolvedCompId, 'START_SESSION', sessionPayload);
-        if (targetPcRow?.name) {
-          ClientManager.send(targetPcRow.name, 'START_SESSION', sessionPayload);
-        }
-        if (targetPcRow?.pc_number) {
-          ClientManager.send(`PC-${String(targetPcRow.pc_number).padStart(2, '0')}`, 'START_SESSION', sessionPayload);
-        }
-
         // Broadcast WORKSTATION_UPDATED with explicit is_online: 1, status: 'OCCUPIED'
         ClientManager.broadcast('WORKSTATION_UPDATED', {
           id: resolvedCompId,
@@ -2628,6 +2627,7 @@ function handleRequest(req, res) {
           notifications.push(async () => {
           const wake=await autoWakeComputer({...targetBatchPc,id:pcId},{isConnected:id=>ClientManager.isConnected(id),sendWake:sendWakeOnLan});
           const result=results.find(r=>r.computerId===pcId);if(result)result.wake=wake;
+          if (!sessionStillOnPc(sessionId,pcId)) return;
 
           // 4. WebSocket signal Client Agent ga
           ClientManager.send(pcId, 'START_SESSION', {
@@ -3954,6 +3954,11 @@ function readBody(req, callback) {
   });
 }
 
+// Wake-on-LAN yields to other requests. Do not unlock an old PC after checkout or transfer.
+function sessionStillOnPc(sessionId, pcId) {
+  return !!db.prepare("SELECT 1 FROM sessions WHERE id=? AND computer_id=? AND status='ACTIVE'").get(sessionId, pcId);
+}
+
 function broadcastAdminUpdate() {
   ClientManager.broadcast('ADMIN_DATA_UPDATED', { timestamp: Date.now() });
 }
@@ -4052,13 +4057,14 @@ wss.on('connection', (socket, req) => {
     let message;
     try { message = JSON.parse(data.toString()); } catch { return; }
     if(!message||typeof message!=='object'||Array.isArray(message))return;
-    if ((CloudLicenseService.isBlocked() || !LicenseManager.isOperational()) &&
+    const blocked = CloudLicenseService.isBlocked() || !LicenseManager.isOperational();
+    if (blocked &&
         !['CLIENT_HELLO', 'CLIENT_HANDSHAKE', 'HEARTBEAT_PING', 'PING', 'HEARTBEAT', 'CLIENT_HEARTBEAT'].includes(message.type || message.event)) {
       socket.send(JSON.stringify({ type: 'EMERGENCY_LOCKDOWN', payload: { message: LicenseManager.lockMessage, reason: LicenseManager.lockReason } }));
       return;
     }
-    try{ProtocolDispatcher.handleMessage(socket, data.toString());}catch(error){console.warn('[Protocol]',error.message);socket.send(JSON.stringify({type:'REQUEST_ERROR',payload:{message:'So‘rov noto‘g‘ri.'}}));}
-    if (!LicenseManager.isOperational()) {
+    try{ProtocolDispatcher.handleMessage(socket, data.toString(), !blocked);}catch(error){console.warn('[Protocol]',error.message);socket.send(JSON.stringify({type:'REQUEST_ERROR',payload:{message:'So‘rov noto‘g‘ri.'}}));}
+    if (blocked) {
       socket.send(JSON.stringify({ type: 'EMERGENCY_LOCKDOWN', payload: { message: LicenseManager.lockMessage, reason: LicenseManager.lockReason } }));
     }
   });
@@ -4066,15 +4072,22 @@ wss.on('connection', (socket, req) => {
   socket.on('close', (code, reason) => {
     console.log(`🔌 [WS Disconnect] Aloqa uzildi: ${remoteIp} (Code: ${code})`);
     ClientManager.unregisterClient(socket);
-    broadcastAdminUpdate();
   });
 
   socket.on('error', (err) => {
     console.warn(`⚠️ [WS Error] Xato: ${remoteIp} - ${err.message}`);
     ClientManager.unregisterClient(socket);
-    broadcastAdminUpdate();
   });
 });
+
+// A delayed timer distinguishes server stalls from transport timeouts without logging customer data.
+let lastLoopCheck = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  const delay = Math.round(now - lastLoopCheck - 2000);
+  lastLoopCheck = now;
+  if (delay >= 1000) console.warn('[ServerLag] delayMs=' + delay + ' connectedPCs=' + ClientManager.clients.size);
+}, 2000).unref();
 
 function getLocalLanIps() {
   const nets = os.networkInterfaces();

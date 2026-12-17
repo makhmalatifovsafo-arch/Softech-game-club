@@ -1,3 +1,8 @@
+2026-12-17: 1.3.17 Cashier responsiveness and session recovery
+- Read tariff schedules once per calculation, including prepaid refunds and room transfers.
+- Combine dashboard refreshes during reconnects and send a single session start to the selected workstation.
+- Detect silent LAN connections and reconcile missed session changes with the server. Update both server and clients for this feature.
+
 2026-12-16: 1.3.16 Faster Windows server update preparation
 - Verify package integrity and compare installed files by SHA-256. Stage and
   back up only changed server files, keeping database recovery intact.

@@ -46,7 +46,7 @@ export class ProtocolDispatcher {
     return config;
   }
 
-  static handleMessage(socket, rawMessage) {
+  static handleMessage(socket, rawMessage, allowSessions = true) {
     let message;
     try {
       message = JSON.parse(rawMessage);
@@ -65,12 +65,12 @@ export class ProtocolDispatcher {
         break;
       case 'CLIENT_HELLO':
       case 'CLIENT_HANDSHAKE':
-        this.handleClientHello(socket, message);
+        this.handleClientHello(socket, message, allowSessions);
         break;
 
       case 'HEARTBEAT_PING':
       case 'PING':
-        this.handleHeartbeatPing(socket, message.payload || message);
+        this.handleHeartbeatPing(socket, message.payload || message, allowSessions);
         break;
 
       case 'SESSION_ALERT':
@@ -115,7 +115,7 @@ export class ProtocolDispatcher {
     }
   }
 
-  static handleClientHello(socket, message) {
+  static handleClientHello(socket, message, allowSessions = true) {
     const payload = message.payload || message;
     const pcNumberRaw = message.pcNumber || payload.pcNumber || '';
     const ipAddress = message.ip || payload.ipAddress || payload.ip || socket._remoteAddress || socket._socket?.remoteAddress?.replace('::ffff:', '') || '127.0.0.1';
@@ -201,7 +201,7 @@ export class ProtocolDispatcher {
     this.saveClientUpdateState(pcId, { ...payload, agentVersion });
 
     // Litsenziya holatini tekshirish — Agar server faollashtirilmagan yoki bloklangan bo'lsa darhol qulflash
-    if (!LicenseManager.isOperational()) {
+    if (!allowSessions || !LicenseManager.isOperational()) {
       try {
         socket.send(JSON.stringify({
           type: 'EMERGENCY_LOCKDOWN',
@@ -219,9 +219,16 @@ export class ProtocolDispatcher {
     // when a time boundary is crossed or a cashier edits the tariff.
     const rateConfig = this.syncClientRate(pcId, clubId || 1, pcName, { force: true })
       || this.getClientRateConfig(pcId, clubId || 1, pcName);
-    const { pricePerHour, zoneName } = rateConfig;
+    this.syncSession(pcId, rateConfig, payload);
+  }
 
-    // Check if active session exists to resume on client
+  static syncSession(pcId, { pricePerHour, zoneName }, payload, heartbeat = false) {
+    const client = ClientManager.clients.get(pcId);
+    const reportsState = payload.sessionSyncVersion === 1 &&
+      (payload.activeSessionId === null || (typeof payload.activeSessionId === 'string' && payload.activeSessionId.length <= 128));
+    if (!client || (heartbeat && !reportsState)) return;
+    // Only the registered socket determines the PC. Never use a reported ID to
+    // look up, open, close or charge a session in the database.
     let activeSession = db.prepare(`
       SELECT s.*, t.name as tariff_name
       FROM sessions s
@@ -229,11 +236,33 @@ export class ProtocolDispatcher {
       WHERE s.computer_id = ? AND s.status = 'ACTIVE'
     `).get(pcId);
 
+    const reported = reportsState ? payload.activeSessionId : null;
+    if (heartbeat) {
+      const expected = activeSession?.id ?? null;
+      if (expected === reported || (expected && client.manualLock)) {
+        client.mismatch = null;
+        return;
+      }
+      // The first ping can cross a START/STOP in flight. Require confirmation
+      // on the next ping before replaying the current state.
+      const previous = client.mismatch;
+      if (!previous || previous.expected !== expected || previous.reported !== reported) {
+        client.mismatch = { expected, reported };
+        return;
+      }
+      client.mismatch = null;
+    }
+    if (!activeSession && reported) {
+      ClientManager.send(pcId, 'STOP_SESSION', { sessionId: reported, reason: 'SESSION_ENDED' });
+      return;
+    }
+
     if (activeSession) {
       const now = Date.now();
       const endsAt = new Date(activeSession.ends_at).getTime();
       const postpaid = isPostpaidSession(activeSession);
       if (!postpaid && Number.isFinite(endsAt) && endsAt <= now) {
+        if (heartbeat) return; // Only the scheduler/HELLO may settle an expiry.
         // The deadline may have passed while the server was offline. Settle it
         // before HELLO can briefly unlock the kiosk with an expired row.
         SessionScheduler.finishSession(activeSession, { reason: 'TIME_EXPIRED', now: new Date(now) });
@@ -246,7 +275,7 @@ export class ProtocolDispatcher {
         });
         activeSession = null;
       }
-      if (activeSession) {
+      if (!activeSession) return;
       const remainingSeconds = postpaid ? -1 : Math.max(0, Math.ceil((endsAt - now) / 1000));
       ClientManager.send(pcId, 'START_SESSION', {
         sessionId: activeSession.id,
@@ -263,22 +292,21 @@ export class ProtocolDispatcher {
         pricePerHour,
         ...clientSessionState(activeSession.id)
       });
-      }
     }
-
-    // Broadcast updated workstation state to Cashier Dashboard via WebSocket
-    ClientManager.broadcast('ADMIN_DATA_UPDATED', { timestamp: Date.now() });
-    console.log(`🔌 [ClientHello] ${pcName} (ID: ${pcId}, IP: ${ipAddress}) ONLINE holatiga o'tkazildi va dashboardga uzatildi.`);
   }
 
-  static handleHeartbeatPing(socket, payload) {
+  static handleHeartbeatPing(socket, payload, allowSessions = true) {
     const pcId = ClientManager.socketToPcId.get(socket);
     if (pcId) {
+      // Merge heartbeat and agent metadata into a single durable SQLite write.
       ClientManager.recordHeartbeat(pcId);
+      if (!this.saveClientUpdateState(pcId, payload))
+        db.prepare('UPDATE computers SET last_heartbeat=CURRENT_TIMESTAMP WHERE id=?').run(pcId);
       sendReservationState(db,ClientManager,pcId);
-      this.saveClientUpdateState(pcId, payload);
       const computer = db.prepare('SELECT club_id, name FROM computers WHERE id = ?').get(pcId);
-      this.syncClientRate(pcId, Number(computer?.club_id || 1), computer?.name || '');
+      const config = this.syncClientRate(pcId, Number(computer?.club_id || 1), computer?.name || '');
+      if (config && allowSessions && LicenseManager.isOperational() && payload.sessionSyncVersion === 1)
+        this.syncSession(pcId, config, payload, true);
     }
   }
 
@@ -293,12 +321,13 @@ export class ProtocolDispatcher {
     const receipt = /^[a-f0-9]{16,64}$/i.test(String(payload.updateReceiptId || '')) ? String(payload.updateReceiptId) : null;
     const observed = Number.isFinite(Date.parse(payload.updateUpdatedAt)) ? new Date(payload.updateUpdatedAt).toISOString() : new Date().toISOString();
     db.prepare(`UPDATE computers SET
-      agent_version=CASE WHEN ?<>'' THEN ? ELSE agent_version END,
+      last_heartbeat=CURRENT_TIMESTAMP, agent_version=CASE WHEN ?<>'' THEN ? ELSE agent_version END,
       update_status=?,update_target_version=?,update_command_id=?,update_error=?,update_receipt_id=?,update_observed_at=?
       WHERE id=?`).run(version, version, allowed.has(status) ? status : 'IDLE', target, commandId, error, receipt, observed, pcId);
     const client = ClientManager.getClientByPcId(pcId);
     if (client) Object.assign(client, { agentVersion: version || client.agentVersion, updateStatus: status, updateTargetVersion: target,
       updateCommandId: commandId, updateError: error, updateReceiptId: receipt, updateObservedAt: observed });
+    return true;
   }
 
   static handleSessionAlert(socket, payload) {

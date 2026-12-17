@@ -18,6 +18,7 @@ server.on('connection',socket=>{const index=++connections;socket.on('message',ra
   if(index===1)setTimeout(()=>socket.close(),150);else send('EMERGENCY_LOCKDOWN',{reason:'audit-ban',message:'Test only'});
   return;
  }
+ if(['CLIENT_HELLO','HEARTBEAT_PING'].includes(m.type) && (m.payload?.sessionSyncVersion!==1 || !Object.hasOwn(m.payload,'activeSessionId')))failure='Session reconciliation capability missing';
  if(m.type!=='CLIENT_HELLO')return;hellos++;if(m.pcNumber!=='PC-07')failure='Wrong PC identity';
  if(m.payload?.bookingScreenVersion!==1)failure='Booking screen capability missing';
  const send=(type,payload)=>socket.send(JSON.stringify({type,payload}));

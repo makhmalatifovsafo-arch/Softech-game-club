@@ -83,7 +83,7 @@ export function resolveZoneIdForComputer(computerId, clubId = 1) {
  * Berilgan sana/vaqt, VIP holat va Zone ID ga mos keladigan tarifni olish (Zone-scoped)
  */
 // Equal endpoints mean a full day. An overnight rule belongs to its starting day.
-function matchesRate(rate, date) {
+function compileRate(rate) {
   let days;
   try { days = typeof rate.days_of_week === 'string' ? JSON.parse(rate.days_of_week) : rate.days_of_week; }
   catch { return false; }
@@ -91,34 +91,49 @@ function matchesRate(rate, date) {
   if (!Array.isArray(days) || !Number.isFinite(Number(rate.price_per_hour)) || Number(rate.price_per_hour) <= 0) return false;
   const start = timeStrToMinutes(rate.start_time || '00:00');
   const end = timeStrToMinutes(rate.end_time || '00:00');
+  return { ...rate, days, start, end };
+}
+
+function matchesRate({days,start,end}, date) {
   const minute = getMinuteOfDay(date), day = getIsoDayOfWeek(date);
   if (start === end) return days.includes(day);
   if (start < end) return days.includes(day) && minute >= start && minute < end;
   return (minute >= start && days.includes(day)) || (minute < end && days.includes(day === 1 ? 7 : day - 1));
 }
 
-export function getActiveRateForMoment(momentDate, isVip = false, clubId = 1, zoneId = null) {
+// One synchronous calculation owns this snapshot. Never reuse it across requests:
+// an edit must apply immediately to the next quote, even within the same minute.
+export function loadRateSchedule(clubId, zoneId) {
+  if (zoneId) {
+    const rows = db.prepare("SELECT * FROM tariffs WHERE zone_id=? AND club_id=? AND is_active=1 AND type='HOURLY' ORDER BY id ASC").all(zoneId,clubId || 1);
+    // Even invalid rules or gaps in explicit room coverage must not fall back.
+    if (rows.length || db.prepare('SELECT tariff_source FROM zones WHERE id=? AND club_id=?').get(zoneId,clubId||1)?.tariff_source==='ROOM')
+      return { room:true, rates:rows.map(compileRate).filter(Boolean) };
+  }
+  const rows = db.prepare('SELECT * FROM tariff_schedules WHERE club_id=? ORDER BY priority DESC,id DESC').all(clubId || 1);
+  return { room:false, rates:rows.map(compileRate).filter(Boolean) };
+}
+
+export function getActiveRateForMoment(momentDate, isVip = false, clubId = 1, zoneId = null, schedule = loadRateSchedule(clubId,zoneId)) {
   const date = parseOrCurrentDate(momentDate);
   const missing = { configured:false, tariffId:null, scheduleId:null, name:'Tarif belgilanmagan',
     pricePerHour:null, isVip:false, isVipPostpaidAllowed:false, zoneId:zoneId ? Number(zoneId) : null };
-  if (zoneId) {
-    const rates = db.prepare("SELECT * FROM tariffs WHERE zone_id=? AND club_id=? AND is_active=1 AND type='HOURLY' ORDER BY id ASC").all(zoneId,clubId || 1);
+  const {room,rates} = schedule;
+  if (room) {
     const rate = rates.find(rate => matchesRate(rate,date));
     if (rate) return { configured:true, tariffId:rate.id, scheduleId:rate.id, name:rate.name,
       pricePerHour:Number(rate.price_per_hour), isVip:Boolean(rate.is_vip_postpaid_allowed),
       isVipPostpaidAllowed:Boolean(rate.is_vip_postpaid_allowed), zoneId:Number(zoneId) };
-    // Explicit room rules define the room's coverage; gaps never inherit another price.
-    if (rates.length || db.prepare('SELECT * FROM zones WHERE id=? AND club_id=?').get(zoneId,clubId||1)?.tariff_source==='ROOM') return missing;
+    return missing;
   }
-  const rates = db.prepare('SELECT * FROM tariff_schedules WHERE club_id=? ORDER BY priority DESC,id DESC').all(clubId || 1);
   const rate = rates.find(rate => (!rate.is_vip || isVip) && matchesRate(rate,date));
   if (!rate) return missing;
   return { configured:true, tariffId:null, scheduleId:rate.id, name:rate.name, pricePerHour:Number(rate.price_per_hour),
     isVip:Boolean(rate.is_vip), isVipPostpaidAllowed:true, zoneId:null };
 }
 
-export function requireRateForMoment(momentDate, isVip = false, clubId = 1, zoneId = null) {
-  const rate = getActiveRateForMoment(momentDate,isVip,clubId,zoneId);
+export function requireRateForMoment(momentDate, isVip = false, clubId = 1, zoneId = null, schedule) {
+  const rate = getActiveRateForMoment(momentDate,isVip,clubId,zoneId,schedule);
   if (!rate.configured) {
     const date = parseOrCurrentDate(momentDate);
     const stamp = date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0')+' '+String(date.getHours()).padStart(2,'0')+':'+String(date.getMinutes()).padStart(2,'0');
@@ -131,18 +146,18 @@ export function requireRateForMoment(momentDate, isVip = false, clubId = 1, zone
 }
 
 // Split at clock-minute boundaries, including sessions that start at :30 seconds.
-function* rateSlices(startEpoch, endEpoch, isVip, clubId, zoneId) {
+function* rateSlices(startEpoch, endEpoch, isVip, clubId, zoneId, schedule = loadRateSchedule(clubId,zoneId)) {
   for (let cursor = startEpoch; cursor < endEpoch;) {
     const end = Math.min(endEpoch, (Math.floor(cursor / 60000) + 1) * 60000);
-    yield { rate:requireRateForMoment(new Date(cursor),isVip,clubId,zoneId), minutes:(end-cursor)/60000 };
+    yield { rate:requireRateForMoment(new Date(cursor),isVip,clubId,zoneId,schedule), minutes:(end-cursor)/60000 };
     cursor = end;
   }
 }
 
-export function calculateMinuteCost(momentDate, isVip = false, clubId = 1, zoneId = null, durationMinutes = 1) {
+export function calculateMinuteCost(momentDate, isVip = false, clubId = 1, zoneId = null, durationMinutes = 1, schedule) {
   const start = new Date(momentDate).getTime();
   let amount = 0;
-  for (const {rate,minutes} of rateSlices(start,start+durationMinutes*60000,isVip,clubId,zoneId)) amount += rate.pricePerHour * minutes / 60;
+  for (const {rate,minutes} of rateSlices(start,start+durationMinutes*60000,isVip,clubId,zoneId,schedule)) amount += rate.pricePerHour * minutes / 60;
   return amount;
 }
 
@@ -218,13 +233,14 @@ export function calculateIntervalPrice(startDateInput, endDateInput, isVip = fal
 export function calculateTimeFromAmount(startDateInput, targetAmount, isVip = false, clubId = 1, zoneId = null, exactAmount = false) {
   const start = parseDateOrTodayTime(startDateInput);
   let startEpoch = start.getTime();
+  const schedule = loadRateSchedule(clubId,zoneId);
   if (exactAmount) {
     const budget=Number(targetAmount);
     if (!Number.isSafeInteger(budget) || budget<=0) throw new Error('Summani musbat butun so‘mda kiriting.');
     let remaining=budget,cursor=startEpoch;
     const limit=startEpoch+72*3600000;
     while (remaining>1e-7 && cursor<limit) {
-      const rate=requireRateForMoment(new Date(cursor),isVip,clubId,zoneId).pricePerHour/3600000;
+      const rate=requireRateForMoment(new Date(cursor),isVip,clubId,zoneId,schedule).pricePerHour/3600000;
       const end=Math.min(limit,(Math.floor(cursor/60000)+1)*60000);
       const cost=(end-cursor)*rate;
       if (remaining<=cost+1e-7) {
@@ -259,8 +275,8 @@ export function calculateTimeFromAmount(startDateInput, targetAmount, isVip = fa
 
   // Maksimal 72 soat (4320 daqiqa) xavfsizlik cheklovi
   while (maxBudget - accumulated > 1e-7 && minutes < 4320) {
-    const rateInfo = requireRateForMoment(currentMoment, isVip, clubId, zoneId);
-    const minuteRate = calculateMinuteCost(currentMoment, isVip, clubId, zoneId);
+    const rateInfo = requireRateForMoment(currentMoment, isVip, clubId, zoneId, schedule);
+    const minuteRate = calculateMinuteCost(currentMoment, isVip, clubId, zoneId, 1, schedule);
 
     if (accumulated + minuteRate > maxBudget + 1e-7) {
       break;

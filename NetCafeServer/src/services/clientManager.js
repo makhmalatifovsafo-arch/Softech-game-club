@@ -10,8 +10,8 @@ export class ClientManager {
     if(previousPc && previousPc!==pcId)this.unregisterClient(socket);
     if (this.clients.has(pcId) && this.clients.get(pcId).socket!==socket) {
       const old = this.clients.get(pcId);
-      try { old.socket.terminate(); } catch {}
       this.socketToPcId.delete(old.socket);
+      try { old.socket.terminate(); } catch {}
     }
 
     const client = {
@@ -54,6 +54,7 @@ export class ClientManager {
 
     const client = this.clients.get(pcId);
     this.socketToPcId.delete(socket);
+    if (client?.socket !== socket) return;
     this.clients.delete(pcId);
 
     if (client) {
@@ -78,7 +79,9 @@ export class ClientManager {
     if (this.clients.has(target)) return this.clients.get(target);
 
     const targetStr = String(target).trim();
-    const digits = targetStr.replace(/\D/g, '');
+    // Internal IDs such as pc_1_2 must never fall through to PC-12.
+    if (/^pc_/i.test(targetStr)) return undefined;
+    const digits = /^(?:PC[- ]?)?(\d+)$/i.exec(targetStr)?.[1];
 
     for (const client of this.clients.values()) {
       if (client.pcId === targetStr || 
@@ -105,12 +108,6 @@ export class ClientManager {
     if (client) {
       client.lastHeartbeat = Date.now();
       client.isAlive = true;
-
-      db.prepare(`
-        UPDATE computers 
-        SET last_heartbeat = CURRENT_TIMESTAMP 
-        WHERE id = ?
-      `).run(client.pcId);
     }
   }
 
@@ -134,7 +131,10 @@ export class ClientManager {
 
     try {
       client.socket.send(JSON.stringify(message));
-      console.log(`📨 [ClientManager] '${event}' buyrug'i ${client.name} (${client.ipAddress}) ga yuborildi.`);
+      if (event === 'POWER_COMMAND' && ['LOCK','UNLOCK'].includes(payloadObj.command)) client.manualLock = payloadObj.command === 'LOCK';
+      if (event === 'LOCK_SCREEN' || event === 'EMERGENCY_LOCKDOWN') client.manualLock = true;
+      if (event === 'START_SESSION') client.manualLock = false;
+      if (event !== 'BOOKING_STATE') console.log(`📨 [ClientManager] '${event}' buyrug'i ${client.name} (${client.ipAddress}) ga yuborildi.`);
       return true;
     } catch (err) {
       console.warn(`[ClientManager] Xabar yuborishda xatolik (${client.name}):`, err.message);

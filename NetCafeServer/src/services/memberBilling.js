@@ -4,7 +4,7 @@ import { assertBookingAvailability } from './bookingAvailability.js';
 import { frozenPriceSegments } from './prepaidTransferPlan.js';
 import { db } from '../db.js';
 import { verifyPassword } from '../auth.js';
-import { requireRateForMoment, calculateMinuteCost, calculateTimeFromAmount, resolveZoneIdForComputer } from './pricingEngine.js';
+import { loadRateSchedule, requireRateForMoment, calculateMinuteCost, calculateTimeFromAmount, resolveZoneIdForComputer } from './pricingEngine.js';
 export const isLiveMember = session => Boolean(session?.notes?.startsWith('CLIENT_BALANCE_LIVE:'));
 export const isPrepaidMember = session => Boolean(session?.notes?.startsWith('CLIENT_BALANCE_PREPAID:'));
 export const isMemberSession = session => isLiveMember(session) || isPrepaidMember(session);
@@ -28,10 +28,11 @@ export function freezePrepaidRates(pcId, start, end) {
   const pc=db.prepare('SELECT * FROM computers WHERE id=?').get(pcId);
   if(!pc)throw new Error('Kompyuter topilmadi.');
   const zone=resolveZoneIdForComputer(pc.id,pc.club_id);
+  const schedule=loadRateSchedule(pc.club_id,zone);
   return Array.from({length:Math.ceil(minutes)},(_,i)=>{
     const fraction=Math.min(1,minutes-i);
     // A fractional last minute must not require a tariff after the selected end.
-    return calculateMinuteCost(new Date(new Date(start).getTime()+i*60000),false,pc.club_id,zone,fraction)/fraction;
+    return calculateMinuteCost(new Date(new Date(start).getTime()+i*60000),false,pc.club_id,zone,fraction,schedule)/fraction;
   });
 }
 
@@ -118,9 +119,10 @@ export function settleMemberUsage(sessionId, now=new Date(), final=false, inTran
   let cursor=Date.parse(session.billing_last_at || session.started_at);
   let cost=Number(session.billing_remainder || 0);
   const zone=resolveZoneIdForComputer(session.computer_id,session.club_id);
+  const schedule=loadRateSchedule(session.club_id,zone);
   while(cursor<end) {
     const next=Math.min(end,(Math.floor(cursor/60000)+1)*60000);
-    cost+=requireRateForMoment(new Date(cursor),false,session.club_id,zone).pricePerHour*(next-cursor)/3600000;
+    cost+=requireRateForMoment(new Date(cursor),false,session.club_id,zone,schedule).pricePerHour*(next-cursor)/3600000;
     cursor=next;
   }
   const due=Math.max(0,final?Math.round(cost):Math.floor(cost+1e-8));

@@ -113,7 +113,7 @@ public class WebSocketClientService
     public bool   IsConnected     => _client?.State == WebSocketState.Open;
     public event Action<MemberSessionSummary>? OnMemberSessionEnded;
     private TaskCompletionSource<bool>? _logoutResponse;
-    private string? _activeSessionId;
+    private volatile string? _activeSessionId;
     private long _lastSessionAuthority;
     private TaskCompletionSource<JsonElement>? _accountResponse;
     private string? _accountRequestId;
@@ -277,7 +277,11 @@ public class WebSocketClientService
                 _client = new ClientWebSocket();
                 _client.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
 
-                await _client.ConnectAsync(new Uri(_config.ServerUrl), _cts.Token);
+                using (var connect = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
+                {
+                    connect.CancelAfter(TimeSpan.FromSeconds(7));
+                    await _client.ConnectAsync(new Uri(_config.ServerUrl), connect.Token);
+                }
                 _bookingStateAt = 0;
 
                 // Dispatch connection state
@@ -301,7 +305,7 @@ public class WebSocketClientService
                     await heartbeatTask;
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (_cts.IsCancellationRequested)
             {
                 break;
             }
@@ -353,6 +357,8 @@ public class WebSocketClientService
             {
                 pcNumber = _config.PcNumber,
                 bookingScreenVersion = 1,
+                sessionSyncVersion = 1,
+                activeSessionId = _activeSessionId,
                 ipAddress = localIp,
                 mac = mac,
                 macAddress = mac,
@@ -391,6 +397,8 @@ public class WebSocketClientService
                     payload = new
                     {
                         pcNumber = _config.PcNumber,
+                        sessionSyncVersion = 1,
+                        activeSessionId = _activeSessionId,
                         uptimeSeconds = Environment.TickCount64 / 1000,
                         agentVersion = update.CurrentVersion,
                         updateStatus = update.Status,
@@ -404,7 +412,7 @@ public class WebSocketClientService
                 };
 
                 await SendRawAsync(hb);
-                await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, _config.HeartbeatIntervalSeconds)), cancellationToken);
+                await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(_config.HeartbeatIntervalSeconds, 1, 5)), cancellationToken);
             }
             catch { break; }
         }
@@ -423,12 +431,16 @@ public class WebSocketClientService
         {
             try
             {
+                // The server responds to each 5s heartbeat with BOOKING_STATE.
+                // Reconnect a silent LAN socket without waiting for TCP to time out.
+                using var receive = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+                receive.CancelAfter(TimeSpan.FromSeconds(18));
                 WebSocketReceiveResult result;
                 msgBuilder.Clear();
 
                 do
                 {
-                    result = await _client.ReceiveAsync(new ArraySegment<byte>(buffer), _cts.Token);
+                    result = await _client.ReceiveAsync(new ArraySegment<byte>(buffer), receive.Token);
                     if (result.MessageType == WebSocketMessageType.Close) return;
                     msgBuilder.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
                 }
@@ -898,7 +910,9 @@ public class WebSocketClientService
             if (!ReferenceEquals(socket, _client) || socket.State != WebSocketState.Open) return false;
             string json = JsonSerializer.Serialize(data);
             byte[] bytes = Encoding.UTF8.GetBytes(json);
-            await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, _cts.Token);
+            using var send = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+            send.CancelAfter(TimeSpan.FromSeconds(5));
+            await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, send.Token);
             return true;
         }
         catch (Exception ex)

@@ -8,7 +8,15 @@ export class HeartbeatMonitor {
   static start() {
     if (this.timer) return;
 
+    let lastTick = performance.now();
+    let deferred = false;
     this.timer = setInterval(() => {
+      const now = performance.now();
+      const stalled = now - lastTick >= this.TIMEOUT_MS - this.CHECK_INTERVAL_MS;
+      lastTick = now;
+      // Give queued heartbeats one turn after a long server pause. Never skip twice.
+      if (stalled && !deferred) { deferred = true; return; }
+      deferred = false;
       this.checkDeadConnections();
     }, this.CHECK_INTERVAL_MS);
 
@@ -33,8 +41,6 @@ export class HeartbeatMonitor {
         console.warn(
           `⚠️ [HeartbeatMonitor] PC #${client.pcNumber} (${client.pcId}) dan ${Math.round(elapsed / 1000)}s signal yo'q! OFFLINE deb belgilandi.`
         );
-
-        ClientManager.updateComputerOnlineStatus(client.pcId, 'OFFLINE');
 
         try {
           client.socket.terminate();

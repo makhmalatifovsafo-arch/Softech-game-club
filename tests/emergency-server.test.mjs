@@ -33,6 +33,8 @@ test('database-free emergency sessions reconnect, stay outside finance and keep 
     socket=new WebSocket(`ws://127.0.0.1:${f.port}/ws`);await once(socket,'open');
     socket.send(JSON.stringify({type:'CLIENT_HELLO',pcNumber:'PC-07',payload:{pcNumber:'PC-07',macAddress:'02:00:00:00:00:07'}}));
     const ack=JSON.parse((await once(socket,'message'))[0]);assert.equal(ack.type,'HANDSHAKE_ACK');assert.equal(ack.emergencyMode,true);
+    socket.send(JSON.stringify({type:'HEARTBEAT_PING',payload:{sessionSyncVersion:1}}));
+    assert.equal(JSON.parse((await once(socket,'message'))[0]).type,'HEARTBEAT_ACK');
     const state=await until(async()=>{const value=await(await fetch(`http://127.0.0.1:${f.port}/api/emergency/state`)).json();return value.clients.length?value:null;});
     assert.equal((await post(f.port,'/api/emergency/start',{clientKey:state.clients[0].clientKey,minutes:60,operator:'',note:'DB repair'})).status,400);
     const startMessage=once(socket,'message');assert.equal((await post(f.port,'/api/emergency/start',{clientKey:state.clients[0].clientKey,minutes:60,operator:'Admin',note:'DB repair'})).status,201);
