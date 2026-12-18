@@ -7,6 +7,40 @@ class KioskWindowTest
 {
     [STAThread] static void Main(string[] args)
     {
+        if (args[0] == "rebind")
+        {
+            using var grant = JsonDocument.Parse(Environment.GetEnvironmentVariable("TEST_GRANT")!);
+            string nonce = Environment.GetEnvironmentVariable("TEST_NONCE")!;
+            static void Reject(Action run)
+            {
+                try { run(); } catch (Exception e) when (e is InvalidDataException or InvalidOperationException) { return; }
+                throw new Exception("Accepted wrong workstation grant");
+            }
+            var envelope = grant.RootElement;
+            var target = DeskBinding.Verify(envelope, nonce, _ => ("192.168.10.15", "02:00:00:00:00:05"));
+            Reject(() => DeskBinding.Verify(envelope, nonce, _ => ("192.168.10.15", "02:00:00:00:00:01")));
+            Reject(() => DeskBinding.Verify(envelope, "other", _ => ("192.168.10.15", "02:00:00:00:00:05")));
+            target.CheckServer(JsonSerializer.SerializeToElement(new {isOperational=true, clubId=7, hwid="test-hardware"}));
+            Reject(() => target.CheckServer(JsonSerializer.SerializeToElement(new {isOperational=true, clubId=1, hwid="test-hardware"})));
+            var file = Path.Combine(AppContext.BaseDirectory, "config.json");
+            var original = Softech.Security.EmergencyPassword.Configure("""{"pcNumber":"PC-01","workstationName":"PC-01","keep":42}""", "", "fixture-pass", "fixture-pass");
+            File.WriteAllText(file, original);
+            target.Save(file);
+            var restarted = new WebSocketClientService();
+            if (restarted.PcNumber != 5 || restarted.ServerUrl != "ws://192.168.10.10:5000/ws" ||
+                new EmergencyAccessGuard().Authenticate(file, "fixture-pass") != null ||
+                JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("keep").GetInt32() != 42 ||
+                File.ReadAllText(Directory.GetFiles(AppContext.BaseDirectory,"config.json.repair-*.bak").Single()) != original)
+                throw new Exception("Relink changed credentials, settings or identity");
+            Reject(() => (target with { Club=8 }).Save(file));
+            File.WriteAllText(file, "{");
+            target.Save(file);
+            if (new WebSocketClientService().PcNumber != 5 || new EmergencyAccessGuard().Authenticate(file, "fixture-pass") == null)
+                throw new Exception("Damaged file repair must keep kiosk locked");
+            File.Delete(file);
+            Console.WriteLine("PASS signed rebind");
+            return;
+        }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(app.Dispatcher));
         var path = Path.Combine(AppContext.BaseDirectory, "config.json");

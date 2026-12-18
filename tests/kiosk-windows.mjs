@@ -12,6 +12,8 @@ import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import {kioskPublicKey} from '../src/services/kioskSigning.js';
+import {issueRebind,redeemRebind} from '../src/services/kioskRebind.js';
+import {MobileDashboard} from '../src/services/mobileDashboard.js';
 import {kioskAdmin,deliverKiosk} from '../src/services/kioskAccess.js';
 import {deliverStaffAccounts} from '../src/services/staffAccountSync.js';
 
@@ -29,6 +31,7 @@ for(const f of ['NetCafeClient/KioskPolicy.cs','NetCafeServer/src/services/kiosk
   assert.ok(source.includes(pin));
   fs.writeFileSync(target,source.replace(pin,kioskPublicKey()));
 }
+fs.writeFileSync(path.join(dir,'NetCafeClient','TestAssembly.cs'),'[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Test")]');
 const project=path.join(dir,'Test');fs.mkdirSync(project);
 fs.writeFileSync(path.join(project,'Test.csproj'),fs.readFileSync('tests/ClientProtocol/ClientProtocol.csproj','utf8').replace('../../NetCafeClient','../NetCafeClient'));
 fs.copyFileSync('tests/KioskWindow.cs',path.join(project,'Program.cs'));
@@ -66,6 +69,29 @@ async function client(n,next,old){
   await wait(150);
 }
 try{
+  const storage={db:cloud};
+  new MobileDashboard(storage);
+  const desk={id:'pc_1_5',pcNumber:5,macAddress:'02:00:00:00:00:05',ipAddress:'192.168.10.15',isOnline:false};
+  const setSnapshot=pcs=>cloud.prepare("INSERT OR REPLACE INTO mobile_dashboard_data VALUES(7,'computers',?,?)").run(JSON.stringify(pcs),new Date().toISOString());
+  const issue=()=>issueRebind(storage,7,{clubId:7,pc:5,server:'192.168.10.10'});
+  setSnapshot([desk,{...desk,pcNumber:1}]);await assert.rejects(issue);
+  setSnapshot([{...desk,isOnline:true}]);await assert.rejects(issue);
+  setSnapshot([desk]);
+  const nonce=crypto.randomBytes(32).toString('hex'),devices=[crypto.createHash('sha256').update(nonce+'|192.168.10.15|020000000005').digest('hex')];
+  const redeem=code=>redeemRebind(storage,{code,nonce,devices},'test');
+  const expired=await issue();
+  cloud.exec("UPDATE remote_commands SET payload=json_set(payload,'$.expires',1)");
+  await assert.rejects(()=>redeem(expired.code));
+  const stale=await issue(), ticket=await issue();
+  await assert.rejects(()=>redeem(stale.code));
+  setSnapshot([{...desk,ipAddress:'192.168.10.16'}]);await assert.rejects(()=>redeem(ticket.code));setSnapshot([desk]);
+  const attempts=await Promise.allSettled([redeem(ticket.code),redeem(ticket.code)]);
+  assert.equal(attempts.filter(t=>t.status==='fulfilled').length,1);
+  const signed=attempts.find(t=>t.status==='fulfilled').value;
+  const where=path.join(project,'bin/Release/net8.0-windows');
+  const check=await promisify(execFile)(dotnet,['Test.dll','rebind'],{cwd:where,env:{...process.env,TEST_GRANT:JSON.stringify(signed),TEST_NONCE:nonce},timeout:20000,windowsHide:true});
+  assert.match(check.stdout,/PASS signed rebind/);
+  console.log('PASS Windows signed PC-05 relink, password and backup retained, malformed setup, replay, wrong host and device rejected');
   const first=crypto.randomUUID(),second=crypto.randomUUID();
   await admin(first);
   const initial=await deliverKiosk({db:cloud},{id:7,hardware_fingerprint:'test-hardware'},{v:1,revision:0});

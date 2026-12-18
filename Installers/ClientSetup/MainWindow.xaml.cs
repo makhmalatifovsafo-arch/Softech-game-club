@@ -28,7 +28,7 @@ namespace ClientSetup
 
             if (dialog.ShowDialog() == true)
             {
-                TxtInstallPath.Text = Path.Combine(dialog.FolderName, "SoftechClient");
+                TxtInstallPath.Text = ClientSetupConfiguration.FromSelectedFolder(dialog.FolderName);
             }
         }
 
@@ -45,11 +45,12 @@ namespace ClientSetup
             }
 
             string mergedConfiguration;
+            string? original;
+            string configPath = Path.Combine(targetDir, "config.json");
             try
             {
-                string configPath = Path.Combine(targetDir, "config.json");
-                mergedConfiguration = ClientSetupConfiguration.Merge(
-                    File.Exists(configPath) ? File.ReadAllText(configPath) : null, serverUrl, wsName);
+                original = ClientSetupConfiguration.ReadExisting(configPath);
+                mergedConfiguration = ClientSetupConfiguration.Merge(original, serverUrl, wsName);
                 mergedConfiguration = Softech.Security.EmergencyPassword.Configure(mergedConfiguration,
                     TxtCurrentEmergencyPassword.Password, TxtEmergencyPassword.Password, TxtEmergencyPasswordConfirm.Password);
             }
@@ -92,10 +93,7 @@ namespace ClientSetup
                         catch { }
                     }
 
-                    string? previousConfiguration = File.Exists(Path.Combine(targetDir, "config.json"))
-                        ? File.ReadAllText(Path.Combine(targetDir, "config.json")) : null;
-
-                    // Extract embedded payload.zip
+                    // The release payload must not contain per-machine settings.
                     var assembly = Assembly.GetExecutingAssembly();
                     using (Stream? resourceStream = assembly.GetManifestResourceStream("payload.zip"))
                     {
@@ -112,9 +110,11 @@ namespace ClientSetup
                                 resourceStream.CopyTo(fileStream);
                             }
 
-                            ZipFile.ExtractToDirectory(tempZipPath, targetDir, overwriteFiles: true);
-                            if (previousConfiguration != null)
-                                File.WriteAllText(Path.Combine(targetDir, "config.json"), previousConfiguration);
+                            using var archive = ZipFile.OpenRead(tempZipPath);
+                            foreach (var entry in archive.Entries)
+                                if (entry.Name.Equals("config.json", StringComparison.OrdinalIgnoreCase))
+                                    throw new InvalidDataException("Paketda lokal config.json bor.");
+                            archive.ExtractToDirectory(targetDir, overwriteFiles: true);
                         }
                         finally
                         {
@@ -125,9 +125,7 @@ namespace ClientSetup
                         }
                     }
 
-                    // Write config.json
-                    string configPath = Path.Combine(targetDir, "config.json");
-                    File.WriteAllText(configPath, mergedConfiguration);
+                    ClientSetupConfiguration.SaveVerified(configPath, original, mergedConfiguration);
 
                     // Shortcuts
                     string exePath = Path.Combine(targetDir, "NetCafeClient.exe");

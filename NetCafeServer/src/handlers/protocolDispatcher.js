@@ -156,6 +156,15 @@ export class ProtocolDispatcher {
       `).get(clubId || 1, pcName, numericPcNum);
     }
 
+    // Never replace another desk's routing or send its session when both
+    // recorded LAN identifiers agree on a different desk. Require a corrected HELLO.
+    if (computer && macAddress && ipAddress && ipAddress !== '127.0.0.1' &&
+        db.prepare("SELECT 1 FROM computers WHERE (club_id=? OR club_id IS NULL) AND id<>? AND mac_address=? AND ip_address=? LIMIT 1")
+          .get(clubId, computer.id, macAddress, ipAddress)) {
+      try { socket.close(1008, 'Desk identity conflict'); } catch { socket.terminate?.(); }
+      return;
+    }
+
     if (!computer && macAddress) {
       computer = db.prepare(`
         SELECT * FROM computers 

@@ -18,20 +18,25 @@ public static class EmergencyPassword
             ["salt"] = Convert.ToBase64String(salt), ["hash"] = Convert.ToBase64String(hash) };
     }
 
-    public static bool Verify(JsonNode? verifier, string password)
+    public static bool Verify(JsonNode? verifier, string password) => Verify(verifier, password, out _);
+
+    public static bool Verify(JsonNode? verifier, string password, out bool validRecord)
     {
+        validRecord = false;
         try
         {
-            if (password.Length == 0 || password.Length > 256 || verifier?["algorithm"]?.GetValue<string>() != "pbkdf2-sha256") return false;
+            if (verifier?["algorithm"]?.GetValue<string>() != "pbkdf2-sha256") return false;
             int iterations = verifier["iterations"]!.GetValue<int>();
             if (iterations < Iterations || iterations > 1_000_000) return false;
             byte[] salt = Convert.FromBase64String(verifier["salt"]!.GetValue<string>());
             byte[] expected = Convert.FromBase64String(verifier["hash"]!.GetValue<string>());
             if (salt.Length != 32 || expected.Length != 32) return false;
+            validRecord = true;
+            if (password.Length == 0 || password.Length > 256) return false;
             byte[] actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, 32);
             return CryptographicOperations.FixedTimeEquals(actual, expected);
         }
-        catch { return false; } // Missing or damaged configuration never grants access.
+        catch { validRecord = false; return false; }
     }
 
     public static string Configure(string configuration, string currentPassword, string newPassword, string confirmation)

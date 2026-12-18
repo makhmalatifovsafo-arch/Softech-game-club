@@ -148,19 +148,28 @@ public class WebSocketClientService
 
     public void UpdateConfig(string pcNumber, string serverUrl)
     {
-        serverUrl = Softech.Networking.ServerAddress.Normalize(serverUrl);
-        _config.RawPcNumber = pcNumber;
-        _config.ServerUrl = serverUrl;
-        SaveConfigFile(_config);
+        var next = new ConfigModel
+        {
+            RawPcNumber = pcNumber,
+            ServerUrl = Softech.Networking.ServerAddress.Normalize(serverUrl),
+            HeartbeatIntervalSeconds = _config.HeartbeatIntervalSeconds
+        };
+        if (!SaveConfigFile(next))
+            throw new ArgumentException("Sozlamalar saqlanmadi. config.json fayli va yozish ruxsatini tekshiring.");
+        _config.RawPcNumber = next.PcNumber;
+        _config.ServerUrl = next.ServerUrl;
         ReconnectNow();
     }
 
     public void UpdateConfig(int pcNumber, string serverUrl, string? workstationName = null)
+        => UpdateConfig(workstationName ?? $"PC-{pcNumber:D2}", serverUrl);
+
+    internal void Rebind(DeskBinding binding)
     {
-        serverUrl = Softech.Networking.ServerAddress.Normalize(serverUrl);
-        _config.RawPcNumber = workstationName ?? $"PC-{pcNumber:D2}";
-        _config.ServerUrl = serverUrl;
-        SaveConfigFile(_config);
+        binding.Save(GetConfigFilePath());
+        _config.RawPcNumber = $"PC-{binding.Pc:D2}";
+        _config.ServerUrl = $"ws://{binding.Server}:5000/ws";
+        _config.HeartbeatIntervalSeconds = 5;
         ReconnectNow();
     }
 
@@ -183,7 +192,7 @@ public class WebSocketClientService
     private readonly KioskPolicy _kiosk = new();
     public event Action? OnKioskPasswordChanged;
 
-    private static void SaveConfigFile(ConfigModel config)
+    private static bool SaveConfigFile(ConfigModel config)
     {
         lock (KioskPolicy.ConfigLock)
         try
@@ -194,13 +203,17 @@ public class WebSocketClientService
                 : null;
             payload ??= new System.Text.Json.Nodes.JsonObject();
             payload["serverUrl"] = config.ServerUrl;
+            // Client Setup stores both aliases. The last one read wins on restart.
             payload["pcNumber"] = config.PcNumber;
+            payload["workstationName"] = config.PcNumber;
             payload["heartbeatIntervalSeconds"] = config.HeartbeatIntervalSeconds;
             KioskPolicy.WriteAtomic(path, payload);
+            return true;
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[Config] Saqlashda xato: {ex.Message}");
+            return false;
         }
     }
 
@@ -253,7 +266,7 @@ public class WebSocketClientService
         }
         catch { /* fallback to defaults */ }
 
-        // If config file does not exist, auto-create it with defaults on first launch
+        // Defaults are for this process only when stored settings cannot be parsed.
         var def = new ConfigModel
         {
             ServerUrl = "ws://localhost:5000/ws",
@@ -261,7 +274,7 @@ public class WebSocketClientService
             HeartbeatIntervalSeconds = 5
         };
 
-        SaveConfigFile(def);
+        if (!File.Exists(path)) SaveConfigFile(def);
         return def;
     }
 
@@ -938,7 +951,7 @@ public class WebSocketClientService
 
     // Derive the interface from the cashier's LAN route. A UDP connect only
     // selects the local endpoint and sends no packet. No WAN or DNS probe.
-    private static (string ip, string mac) GetLanIdentity(Uri server)
+    internal static (string ip, string mac) GetLanIdentity(Uri server)
     {
         IPAddress? route = null;
         if (IPAddress.TryParse(server.Host, out var host) && host.AddressFamily == AddressFamily.InterNetwork)

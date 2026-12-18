@@ -39,7 +39,41 @@ function renderPasswordDialog() {
       <p role="status" class="whitespace-pre-line text-xs leading-5 text-zinc-300"></p>
       <button type="button" class="text-xs text-sky-300 py-2">Yetkazilishini tekshirish</button>
     </form>
+    <form id="rebindForm" class="space-y-3 border-t border-zinc-700 pt-4">
+      <h4 class="font-bold text-white">Stolni kassaga qayta ulash</h4>
+      <p class="text-xs leading-5 text-zinc-300">Aloqasi uzilgan bitta klient uchun. PC v1.3.21 yoki yangiroq bo‘lsin. Kassa IP manzilini serverdan tekshiring.</p>
+      <div class="flex gap-2">
+        <label class="w-24 text-xs">Stol raqami<input name="pc" required type="number" min="1" max="9999" class="w-full rounded-xl bg-zinc-900 p-3 text-white"></label>
+        <label class="flex-1 text-xs">Kassa IP manzili<input name="server" required autocomplete="off" maxlength="15" class="w-full rounded-xl bg-zinc-900 p-3 text-white"></label>
+      </div>
+      <button type="submit" class="w-full rounded-xl bg-sky-400 py-3 text-sm font-bold text-black">Bir martalik kod olish</button>
+      <p role="status" class="whitespace-pre-line text-sm leading-6 text-sky-200"></p>
+    </form>
   </div>`;
+}
+
+function bindRebindForm(form,id){
+  const status=form.querySelector('[role=status]'), button=form.querySelector('button');
+  let timer;
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(button.disabled||id!==Number(remoteControlState.activeClubId))return;
+    const pc=Number(form.elements.pc.value),server=form.elements.server.value.trim();
+    if(!confirm('№'+id+' klub, PC-'+pc+' uchun '+server+' kassasiga ulanish kodi berilsinmi? Avvalgi kod bekor bo‘ladi.'))return;
+    clearTimeout(timer);
+    button.disabled=true;status.textContent='Stol tekshirilmoqda…';
+    try{
+      const r=await fetch('/api/clubs/'+id+'/kiosk-rebind',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(15000),
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('softech_access_token')},
+        body:JSON.stringify({clubId:id,pc,server})});
+      const result=await r.json();
+      if(!r.ok||!result.code)throw Error(result.error||'Kod olinmadi.');
+      if(!form.isConnected||id!==Number(remoteControlState.activeClubId))return;
+      status.textContent='PC-'+pc+' ('+result.ip+') → '+server+'\n'+result.code.match(/.{4}/g).join(' ')+'\n10 daqiqa amal qiladi. Faqat shu stolda logotipni 5 marta bosing. Kodni «Kassaga qayta ulash» maydoniga kiriting. Ulanishni kassada tekshiring.';
+      timer=setTimeout(()=>{status.textContent='Kod muddati tugadi.';},600000);
+    }catch(err){status.textContent=err.message;}
+    finally{button.disabled=false;}
+  };
 }
 
 function bindKioskForm(form,id){
@@ -400,6 +434,8 @@ export function renderRemoteControlModalContent() {
   `;
   const form=modal.querySelector('#kioskPasswordForm');
   if(form)bindKioskForm(form,Number(remoteControlState.activeClubId));
+  const rebind=modal.querySelector('#rebindForm');
+  if(rebind)bindRebindForm(rebind,Number(remoteControlState.activeClubId));
 }
 
 // ============================================================================

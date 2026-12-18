@@ -367,6 +367,15 @@ public partial class App : WpfApplication
     /// <summary>
     /// Kiosk konfiguratsiyasini saqlash va yangilash
     /// </summary>
+    internal void Rebind(DeskBinding binding)
+    {
+        if (_isSessionActive || _isMaintenance || _wsService == null)
+            throw new InvalidOperationException("Seans yoki texnik xizmat vaqtida qayta ulab bo‘lmaydi.");
+        _wsService.Rebind(binding);
+        _lockWindow?.SetPcNumber(binding.Pc);
+        _maintenanceToolbar?.SetPcInfo(binding.Pc);
+    }
+
     public void SaveConfiguration(int pcNumber, string serverUrl)
     {
         _wsService?.UpdateConfig(pcNumber, serverUrl);

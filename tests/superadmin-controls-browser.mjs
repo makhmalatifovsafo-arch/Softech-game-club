@@ -16,6 +16,10 @@ try {
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url());
       if(url.origin!=='http://controls.test')return route.abort();
+      if(url.pathname==='/api/clubs/7/kiosk-rebind'){
+        assert.deepEqual(route.request().postDataJSON(),{clubId:7,pc:5,server:'192.168.10.10'});
+        return route.fulfill({json:{code:'0000111122223333',ip:'192.168.10.15'}});
+      }
       if(url.pathname==='/api/clubs/7/kiosk-access'){
         const write=route.request().method()==='PUT';
         if(write){
@@ -53,6 +57,13 @@ try {
     await kiosk.getByText(/1 \/ 2 ta PC/).waitFor();
     assert.match(await kiosk.innerText(),/PC-02/);
     console.log('PASS Super Admin kiosk form at '+width+'px, confirmation and partial progress');
+    const rebind=modal.locator('#rebindForm');
+    await rebind.locator('[name=pc]').fill('5');
+    await rebind.locator('[name=server]').fill('192.168.10.10');
+    page.once('dialog',dialog=>dialog.accept());
+    await rebind.getByText('Bir martalik kod olish').click();
+    await rebind.getByText(/0000 1111 2222 3333/).waitFor();
+    console.log('PASS single desk relink form at '+width+'px');
     await modal.getByRole('button',{name:/Xabar$/}).click();
     assert.equal(await modal.locator('#inputBroadcastTarget').inputValue(),'SINGLE');
     await modal.locator('#inputBroadcastMessage').fill('Club 7 uchun sinov xabari');

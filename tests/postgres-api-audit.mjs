@@ -1,11 +1,11 @@
-﻿import fs from 'node:fs';import assert from 'node:assert/strict';import crypto from 'node:crypto';
+import fs from 'node:fs';import assert from 'node:assert/strict';import crypto from 'node:crypto';
 import {PGlite} from '../.tools/postgres-test/node_modules/@electric-sql/pglite/dist/index.js';
 process.env.VERCEL='1';process.env.SUPERADMIN_JWT_SECRET='audit-secret-with-at-least-thirty-two-bytes';process.env.SUPABASE_URL='';process.env.SUPABASE_SERVICE_ROLE_KEY='';
 const db=await PGlite.create();
 const ident=v=>{if(!/^[a-z_][a-z0-9_]*$/.test(v))throw Error('Invalid SQL identifier');return '"'+v+'"';};
 const json=v=>JSON.parse(JSON.stringify(v));
 // Supabase-shaped test adapter executes real PostgreSQL SQL, including RPC and constraints.
-const client={from(table){let operation='SELECT',values,filters=[],sort=table==='mobile_agents'?'club_id':'id',ascending=true,start=0,end=999,one=false,conflict,wantCount=false;
+const client={from(table){let operation='SELECT',values,filters=[],sort=['mobile_agents','mobile_dashboard_data'].includes(table)?'club_id':'id',ascending=true,start=0,end=999,one=false,conflict,wantCount=false;
  const q={select(columns,options){wantCount=options?.count==='exact';return q;},eq(k,v){filters.push([k,'=',v]);return q;},is(k,v){filters.push([k,'IS',v]);return q;},gt(k,v){filters.push([k,'>',v]);return q;},lt(k,v){filters.push([k,'<',v]);return q;},neq(k,v){filters.push([k,'<>',v]);return q;},gte(k,v){filters.push([k,'>=',v]);return q;},lte(k,v){filters.push([k,'<=',v]);return q;},in(k,v){filters.push([k,'IN',v]);return q;},contains(k,v){filters.push([k,'@>',JSON.stringify(v)]);return q;},order(k,o={}){sort=k;ascending=o.ascending!==false;return q;},range(a,b){start=a;end=b;return q;},limit(n){start=0;end=n-1;return q;},maybeSingle(){one=true;return q;},single(){one=true;return q;},insert(v){operation='INSERT';values=v;return q;},upsert(v,o){operation='INSERT';values=v;conflict=o.onConflict;return q;},update(v){operation='UPDATE';values=v;return q;},delete(){operation='DELETE';return q;},then(resolve,reject){return (async()=>{try{
   const args=[],param=v=>{args.push(typeof v==='object'&&v!==null?JSON.stringify(v):v);return '$'+args.length;};
   let statement;
@@ -72,6 +72,26 @@ try{
  assert.equal((await db.query('SELECT status FROM remote_commands WHERE id=$1',[revision])).rows[0].status,'EXECUTED');
  assert.ok(!JSON.stringify((await api('/api/telemetry/commands/history/1')).body).includes(saved.credential));
  console.log('PASS PostgreSQL kiosk reset: authorized club, private verifier, pending and confirmed workstations');
+ }
+ {
+ const issue='/api/clubs/1/kiosk-rebind', redeem='/api/kiosk/rebind', target={clubId:1,pc:5,server:'192.168.10.10'};
+ const pc={id:'test-five',pcNumber:5,isOnline:false,ipAddress:'192.168.10.15',macAddress:'02:00:00:00:00:05'};
+ await db.query("INSERT INTO mobile_dashboard_data(club_id,data_key,payload,captured_at) VALUES(1,'computers',$1,now())",[JSON.stringify([pc])]);
+ assert.equal((await api(issue,'POST',target,false)).status,401);
+ assert.equal((await api(issue,'POST',{...target,clubId:2})).status,400);
+ assert.equal((await api(issue,'POST',{...target,server:pc.ipAddress})).status,400);
+ const issued=await api(issue,'POST',target);
+ assert.equal(issued.status,200,JSON.stringify(issued));
+ const nonce=crypto.randomBytes(32).toString('hex'),devices=[crypto.createHash('sha256').update(nonce+'|'+pc.ipAddress+'|020000000005').digest('hex')];
+ const data={nonce,devices,code:issued.body.code};
+ assert.equal((await api(redeem,'POST',{...data,devices:['0'.repeat(64)]},false)).status,409);
+ const response=await api(redeem,'POST',data,false);
+ assert.equal(response.status,200,JSON.stringify(response));
+ const grant=JSON.parse(Buffer.from(response.body.body,'base64'));
+ assert.equal(grant.pc,5);assert.equal(grant.clubId,1);assert.equal(grant.device,devices[0]);assert.equal(grant.server,target.server);
+ assert.equal((await api(redeem,'POST',data,false)).status,403);
+ assert.ok(!JSON.stringify((await api('/api/telemetry/commands/history/1')).body).includes('KIOSK_REBIND_V1'));
+ console.log('PASS signed one-time PostgreSQL desk relink, superadmin only, wrong device and replay denied');
  }
  const cashierSaved=await api('/api/clubs/1/administrator','PUT',{username:'cashier_sync',password:'cashier-sync-password'});
  assert.equal(cashierSaved.status,200,JSON.stringify(cashierSaved));

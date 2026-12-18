@@ -6,6 +6,7 @@ import { handleMobileDashboard } from '../src/services/mobileDashboard.js';
 import { appVersion } from '../src/services/appVersion.js';
 import { requireRemoteMaintenance } from '../src/services/maintenanceVersion.js';
 import { handleKioskAdmin } from '../src/services/kioskAccess.js';
+import { handleRebind } from '../src/services/kioskRebind.js';
 import { handleStaffSyncRoute } from '../src/services/staffAccountSync.js';
 import { CloudDashboardService } from '../src/services/cloudDashboardService.js';
 import {announcementPayload} from '../src/services/announcementPayload.js';
@@ -99,6 +100,10 @@ export default async function handler(req, res) {
       res.setHeader('Cache-Control', 'no-store');
       return sendJson(res, 200, { app: 'Softech Cloud', version: appVersion });
     }
+    if(await handleRebind(req,res,{client:SupabaseCloudService.getClient()},(request,response)=>{
+      if(getAuthUser(request))return true;
+      sendJson(response,401,{success:false,error:'Ruxsat berilmagan'});return false;
+    }))return;
     if(await handleKioskAdmin(req,res,{client:SupabaseCloudService.getClient()},(request,response)=>{
       if(getAuthUser(request))return true;
       sendJson(response,401,{success:false,error:'Ruxsat berilmagan'});return false;

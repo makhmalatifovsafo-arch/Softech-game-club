@@ -1,3 +1,7 @@
+2026-12-18: 1.3.21 Reconnect an offline workstation
+- Super Admin can approve a single offline desk with a ten-minute, single-use code. Enter it in the updated client's maintenance dialog to reconnect to the verified cashier. The code does not unlock the kiosk.
+- Keep workstation names consistent across restarts, check installation writes and distinguish password errors from unreadable settings. No changes to pricing, sessions or refunds.
+
 2026-12-17: 1.3.20 Club-wide emergency password and lighter visuals
 - Super Admin can rotate the emergency exit password for one club and check individual client confirmations. Update both server and clients. Disconnected PCs receive the current policy on reconnect.
 - Reduce background effects in the cashier and client lock screen. Billing and session calculations are unchanged.

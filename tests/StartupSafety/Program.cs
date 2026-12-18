@@ -61,6 +61,23 @@ Check(EmergencyPassword.Configure(reinstalled, ownerPassword, "", "") == reinsta
 var rotated = JsonNode.Parse(EmergencyPassword.Configure(configured, ownerPassword, "new-owner-password", "new-owner-password"))!["emergencyAccess"];
 Check(EmergencyPassword.Verify(rotated, "new-owner-password") && !EmergencyPassword.Verify(rotated, ownerPassword), "Password rotation failed");
 Console.WriteLine("PASS: emergency password hashing, fail-closed validation, provisioning, rotation and reinstall preservation");
+var installTest = Directory.CreateTempSubdirectory("SoftechInstallTest-");
+try {
+    string chosen = ClientSetupConfiguration.FromSelectedFolder(installTest.FullName);
+    Check(chosen == Path.Combine(installTest.FullName, "SoftechClient") &&
+        ClientSetupConfiguration.FromSelectedFolder(chosen + Path.DirectorySeparatorChar) == chosen,
+        "Selecting the existing installation created a nested client");
+    string path = Path.Combine(installTest.FullName, "config.json");
+    ClientSetupConfiguration.SaveVerified(path, null, configured);
+    ClientSetupConfiguration.SaveVerified(path, configured, reinstalled);
+    Check(EmergencyPassword.Verify(JsonNode.Parse(File.ReadAllText(path))!["emergencyAccess"], ownerPassword), "Saved password unreadable");
+    try {
+        ClientSetupConfiguration.SaveVerified(path, configured, EmergencyPassword.Configure(configured, ownerPassword, "new-owner-password", "new-owner-password"));
+        throw new Exception("Reinstall overwrote concurrent password change");
+    } catch (IOException) { }
+    Check(File.ReadAllText(path) == reinstalled && installTest.GetFiles().Length == 1, "Interrupted install lost original configuration");
+    Console.WriteLine("PASS: client setup readback, password retention and concurrent update protection");
+} finally { installTest.Delete(true); }
 
 var cases = new (HttpStatusCode Status, string Body, bool Expected)[]
 {

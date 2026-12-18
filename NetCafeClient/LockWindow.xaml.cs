@@ -907,6 +907,8 @@ public partial class LockWindow : Window, INotifyPropertyChanged
             TxtAdminPassword.Password = "";
             TxtAdminAuthError.Visibility = Visibility.Collapsed;
             TxtConfigSaveMsg.Visibility = Visibility.Collapsed;
+            TxtRebind.Clear();
+            TxtRebindStatus.Text = "";
             TxtAdminPassword.Focus();
         });
     }
@@ -918,8 +920,43 @@ public partial class LockWindow : Window, INotifyPropertyChanged
         _adminAccessGranted = false;
         _adminAuthGeneration++;
         AdminModalOverlay.Visibility = Visibility.Collapsed;
+        TxtRebind.Clear();
         TxtAdminPassword.Password = "";
         TxtAdminAuthError.Visibility = Visibility.Collapsed;
+    }
+
+    private async void BtnRebind_Click(object sender, RoutedEventArgs e)
+    {
+        if (_adminAuthInProgress || !BtnRebind.IsEnabled || _adminAccessGranted) return;
+        int generation = _adminAuthGeneration;
+        bool Current() => generation == _adminAuthGeneration && AdminModalOverlay.Visibility == Visibility.Visible
+            && AdminAuthStepPanel.Visibility == Visibility.Visible && !_adminAccessGranted;
+        string code = TxtRebind.Password;
+        TxtRebind.Clear();
+        BtnRebind.IsEnabled = false;
+        BtnAdminAuthSubmit.IsEnabled = false;
+        TxtRebindStatus.Text = "Stol va kassa tekshirilmoqda…";
+        try
+        {
+            var binding = await DeskBinding.Request(code);
+            if (!Current()) return;
+            var app = App.Instance ?? throw new InvalidDataException();
+            app.Rebind(binding);
+            TxtRebindStatus.Text = $"PC-{binding.Pc:D2} saqlandi. Ulanishni kassada tekshiring.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            if (Current()) TxtRebindStatus.Text = ex.Message;
+        }
+        catch (IOException)
+        {
+            if (Current()) TxtRebindStatus.Text = "Sozlamani tekshirib bo‘lmadi. Administratorga murojaat qiling.";
+        }
+        catch
+        {
+            if (Current()) TxtRebindStatus.Text = "Ulanish tasdiqlanmadi. Internet va kompyuter soatini tekshiring.";
+        }
+        finally { BtnRebind.IsEnabled = true; BtnAdminAuthSubmit.IsEnabled = true; }
     }
 
     private void TxtAdminPassword_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -937,7 +974,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
 
     private async void BtnAdminAuthSubmit_Click(object sender, RoutedEventArgs e)
     {
-        if (_adminAuthInProgress) return;
+        if (_adminAuthInProgress || !BtnRebind.IsEnabled) return;
         _adminAuthInProgress = true;
         _adminAccessGranted = false;
         BtnAdminAuthSubmit.IsEnabled = false;

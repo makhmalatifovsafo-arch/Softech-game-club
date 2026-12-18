@@ -8,12 +8,12 @@ namespace NetCafeClient;
 
 internal sealed class KioskPolicy
 {
-    private const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEz8TX7zib8PMOIQCCp6NWgTTm1WYy6qCFRwohpw0GJmh1nkviGRlsPQwI9MGqnVRJWcmJxwMhHs0O7bfb6kO2Iw==";
+    internal const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEz8TX7zib8PMOIQCCp6NWgTTm1WYy6qCFRwohpw0GJmh1nkviGRlsPQwI9MGqnVRJWcmJxwMhHs0O7bfb6kO2Iw==";
     internal static readonly object ConfigLock = new();
     private readonly ECDiffieHellman _channel = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
     internal string ChannelKey => Convert.ToBase64String(_channel.ExportSubjectPublicKeyInfo());
 
-    internal static void WriteAtomic(string path, JsonObject config)
+    internal static void WriteAtomic(string path, JsonObject config, string? backup = null)
     {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -23,7 +23,8 @@ internal sealed class KioskPolicy
                 JsonSerializer.Serialize(file, config, new JsonSerializerOptions { WriteIndented = true });
                 file.Flush(true);
             }
-            File.Move(temp, path, true);
+            if (backup == null) File.Move(temp, path, true);
+            else File.Replace(temp, path, backup);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

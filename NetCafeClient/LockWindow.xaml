@@ -520,6 +520,14 @@
                                 <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="8"/></Style></Button.Resources>
                             </Button>
                         </StackPanel>
+                        <Separator Margin="0,16,0,12" Background="#334155"/>
+                        <TextBlock Text="Kassaga qayta ulash" FontSize="13" Foreground="#BAE6FD" FontWeight="SemiBold"/>
+                        <TextBlock Text="Super Admin bergan 16 raqamli bir martalik kod" FontSize="11" Foreground="#CBD5E1" Margin="0,4,0,8"/>
+                        <DockPanel>
+                            <Button x:Name="BtnRebind" DockPanel.Dock="Right" Content="Ulash" Width="100" Margin="10,0,0,0" Click="BtnRebind_Click" Background="#7DD3FC" BorderThickness="0" FontWeight="Bold" Foreground="#0B0C12"/>
+                            <PasswordBox x:Name="TxtRebind" Height="40" FontSize="14" MaxLength="16" Background="#0B0C12" Foreground="White" Template="{StaticResource ModernPasswordBoxTemplate}"/>
+                        </DockPanel>
+                        <TextBlock x:Name="TxtRebindStatus" TextWrapping="Wrap" Foreground="#BAE6FD" FontSize="12" Margin="0,6,0,0"/>
                     </StackPanel>
 
                     <!-- STEP 2: DASHBOARD & CONFIGURATION PANEL -->

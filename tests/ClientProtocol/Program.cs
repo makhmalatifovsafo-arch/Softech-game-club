@@ -7,6 +7,16 @@ class ClientProtocolAudit
  [STAThread] static void Main(string[] args)
  {
   if(args.Length!=2)throw new Exception("Test websocket and update URLs required");
+  // Client Setup writes both names. A later authorized change must survive a restart.
+  string configFile=Path.Combine(AppContext.BaseDirectory,"config.json");
+  File.WriteAllText(configFile,JsonSerializer.Serialize(new {serverUrl=args[0],pcNumber="PC-01",workstationName="PC-01",heartbeatIntervalSeconds=1,keep=17}));
+  var before=new WebSocketClientService();
+  before.UpdateConfig(5,"127.0.0.1");
+  var after=new WebSocketClientService();
+  Console.WriteLine($"Identity before restart {before.PcNumberString}, after {after.PcNumberString}");
+  if(after.PcNumber != 5 || after.WorkstationName!="PC-05" || JsonDocument.Parse(File.ReadAllText(configFile)).RootElement.GetProperty("keep").GetInt32()!=17)
+    throw new Exception("Changed PC identity lost after restart");
+
   File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"config.json"),JsonSerializer.Serialize(new {serverUrl=args[0],pcNumber="PC-07",heartbeatIntervalSeconds=1}));
   var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
   System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(app.Dispatcher));
@@ -48,6 +58,29 @@ class ClientProtocolAudit
   string fixtureConfig=File.ReadAllText(configPath);
   const string emergencyPassword="fixture-only emergency password";
   File.WriteAllText(configPath,Softech.Security.EmergencyPassword.Configure(fixtureConfig,"",emergencyPassword,emergencyPassword));
+  var savedSetup=File.ReadAllText(configPath);
+  var diagnostic=new EmergencyAccessGuard();
+  var incorrect=diagnostic.Authenticate(configPath,"wrong");
+  File.WriteAllText(configPath,fixtureConfig);
+  var absent=diagnostic.Authenticate(configPath,emergencyPassword);
+  const string damagedField="{\"pcNumber\":\"PC-05\",\"serverUrl\":\"ws://example.invalid:5000/ws\",\"heartbeatIntervalSeconds\":\"bad\"}";
+  File.WriteAllText(configPath,damagedField);
+  _=new WebSocketClientService();
+  if(File.ReadAllText(configPath)!=damagedField)throw new Exception("Startup overwrote unreadable setup");
+  File.WriteAllText(configPath,"{");
+  var broken=diagnostic.Authenticate(configPath,emergencyPassword);
+  if(new WebSocketClientService().PcNumber!=1 || File.ReadAllText(configPath)!="{")
+   throw new Exception("Broken setup should remain untouched during startup");
+  File.WriteAllText(configPath,"{\"emergencyAccess\":{}}");
+  var invalid=diagnostic.Authenticate(configPath,emergencyPassword);
+  var unreadable=diagnostic.Authenticate(configPath+".missing",emergencyPassword);
+  File.WriteAllText(configPath,savedSetup);
+  var diagnostics=new[]{incorrect,absent,broken,invalid,unreadable};
+  if(diagnostics.Any(string.IsNullOrWhiteSpace)||diagnostics.Distinct().Count()!=5)
+   throw new Exception("Emergency password diagnostics conflated or accepted invalid configuration");
+  if(diagnostic.Authenticate(configPath,emergencyPassword)==null)
+   throw new Exception("Diagnostic errors bypassed cooldown");
+  Console.WriteLine("PASS emergency password diagnostics and damaged configuration preservation");
   var guard=new EmergencyAccessGuard();
   if(guard.Authenticate(configPath,emergencyPassword)!=null)throw new Exception("Offline owner password rejected");
   for(int i=0;i<5;i++)if(guard.Authenticate(configPath,"wrong")==null)throw new Exception("Wrong password granted access");

@@ -18,16 +18,32 @@ public sealed class EmergencyAccessGuard
             long now = Environment.TickCount64;
             if (now < _retryAfter)
                 return $"Ko‘p noto‘g‘ri urinish. {(_retryAfter - now + 999) / 1000} soniyadan keyin urinib ko‘ring.";
-            bool accepted = false;
+            string error;
             try
             {
                 var config = JsonNode.Parse(File.ReadAllText(configPath));
-                accepted = EmergencyPassword.Verify(config?["emergencyAccess"], password);
+                if (config is not JsonObject) error = "Klient sozlamalari yaroqsiz. Administratorga murojaat qiling.";
+                else if (config["emergencyAccess"] is not { } verifier)
+                    error = "Bu kompyuterda favqulodda chiqish paroli sozlanmagan. Kassa bilan aloqani tekshiring.";
+                else if (EmergencyPassword.Verify(verifier, password, out bool validRecord))
+                {
+                    _failures = 0;
+                    return null;
+                }
+                else error = validRecord
+                    ? "Parol mos kelmadi. Klaviatura tilini va Caps Lock holatini tekshiring."
+                    : "Saqlangan parol ma’lumoti yaroqsiz. Administratorga murojaat qiling.";
             }
-            catch { /* Fail closed, including missing/unreadable config. */ }
-            if (accepted) { _failures = 0; return null; }
-            if (++_failures >= 5) { _retryAfter = now + 30_000; _failures = 0; }
-            return "Favqulodda chiqish paroli noto‘g‘ri yoki hali sozlanmagan.";
+            catch (System.Text.Json.JsonException)
+            {
+                error = "Klient sozlamalari yaroqsiz. Administratorga murojaat qiling.";
+            }
+            catch
+            {
+                error = "Klient sozlamalarini o‘qib bo‘lmadi. Administratorga murojaat qiling.";
+            }
+            if (++_failures >= 5) { _retryAfter = Environment.TickCount64 + 30_000; _failures = 0; }
+            return error;
         }
     }
 }

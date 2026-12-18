@@ -312,6 +312,27 @@ test('session reconciliation repairs missing START and STOP, respects locks and 
   assert.equal(db.prepare("SELECT count(*) n FROM transactions WHERE session_id='saved'").get().n,0);
 `));
 
+test('wrong PC-01 label cannot take its session when IP and MAC belong to PC-05; repaired HELLO restores only PC-05',()=>run(`
+  LicenseManager.state='ACTIVE';LicenseManager.lastVerifiedCloudTimestamp=Date.now();
+  LicenseManager.licenseData={maxPcs:100,expiresAt:new Date(Date.now()+86400000).toISOString()};
+  for(const n of [1,5]){
+    db.prepare("INSERT INTO computers(id,club_id,pc_number,name,ip_address,mac_address,status,current_session_id) VALUES(?,1,?,?,?,?,'OCCUPIED',?)")
+      .run('pc_1_'+n,n,'PC-0'+n,'192.168.10.1'+n,'02:00:00:00:00:0'+n,'paid'+n);
+    db.prepare("INSERT INTO sessions(id,club_id,computer_id,tariff_id,started_at,ends_at,total_amount,paid_amount,status,notes) VALUES(?,1,?,'trf_standard_1h',?,?,7000,7000,'ACTIVE','duration')")
+      .run('paid'+n,'pc_1_'+n,new Date().toISOString(),new Date(Date.now()+3600000).toISOString());
+  }
+  const sent=[];let closed=false;
+  const socket=()=>({readyState:1,send:raw=>sent.push(JSON.parse(raw)),close(){closed=true;},terminate(){closed=true;}});
+  const hello={pcNumber:'PC-01',ipAddress:'192.168.10.15',macAddress:'02:00:00:00:00:05',sessionSyncVersion:1,activeSessionId:null};
+  ProtocolDispatcher.handleClientHello(socket(),hello);
+  assert.ok(closed);assert.equal(sent.some(m=>m.type==='START_SESSION'),false);
+  assert.equal(db.prepare("SELECT ip_address FROM computers WHERE pc_number=1").get().ip_address,'192.168.10.11');
+  ProtocolDispatcher.handleClientHello(socket(),{...hello,pcNumber:'PC-05'});
+  assert.deepEqual(sent.filter(m=>m.type==='START_SESSION').map(m=>m.sessionId),['paid5']);
+  assert.equal(db.prepare("SELECT sum(paid_amount) amount FROM sessions WHERE status='ACTIVE'").get().amount,14000);
+  assert.equal(db.prepare("SELECT count(*) n FROM transactions WHERE session_id IN ('paid1','paid5')").get().n,0);
+`));
+
 test('an offline internal PC ID cannot send to a different PC with matching digits',()=>run(`
   const sent=[];const socket={readyState:1,send:raw=>sent.push(raw)};
   ClientManager.clients.set('pc_1_12',{socket,pcNumber:12,pcId:'pc_1_12',name:'PC-12'});
