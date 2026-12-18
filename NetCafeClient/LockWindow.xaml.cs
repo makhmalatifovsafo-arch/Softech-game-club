@@ -935,11 +935,13 @@ public partial class LockWindow : Window, INotifyPropertyChanged
         TxtRebind.Clear();
         BtnRebind.IsEnabled = false;
         BtnAdminAuthSubmit.IsEnabled = false;
+        bool saving = false;
         TxtRebindStatus.Text = "Stol va kassa tekshirilmoqda…";
         try
         {
             var binding = await DeskBinding.Request(code);
             if (!Current()) return;
+            saving = true;
             var app = App.Instance ?? throw new InvalidDataException();
             app.Rebind(binding);
             TxtRebindStatus.Text = $"PC-{binding.Pc:D2} saqlandi. Ulanishni kassada tekshiring.";
@@ -948,13 +950,25 @@ public partial class LockWindow : Window, INotifyPropertyChanged
         {
             if (Current()) TxtRebindStatus.Text = ex.Message;
         }
-        catch (IOException)
+        catch (System.Net.Http.HttpRequestException ex)
         {
-            if (Current()) TxtRebindStatus.Text = "Sozlamani tekshirib bo‘lmadi. Administratorga murojaat qiling.";
+            if (Current()) TxtRebindStatus.Text = ex.HttpRequestError == System.Net.Http.HttpRequestError.SecureConnectionError
+                ? "R01 • Bulut bilan xavfsiz aloqa o‘rnatilmadi. Sana va sertifikatni tekshiring."
+                : "R01 • Bulutga ulanib bo‘lmadi. Internetni tekshiring.";
+        }
+        catch (OperationCanceledException)
+        {
+            if (Current()) TxtRebindStatus.Text = "R01 • Bulutdan javob kelmadi. Internetni tekshirib, yangi kod oling.";
+        }
+        catch (UnauthorizedAccessException)
+        {
+            if (Current()) TxtRebindStatus.Text = "R09 • Windows klient sozlamalariga ruxsat bermadi.";
         }
         catch
         {
-            if (Current()) TxtRebindStatus.Text = "Ulanish tasdiqlanmadi. Internet va kompyuter soatini tekshiring.";
+            if (Current()) TxtRebindStatus.Text = saving
+                ? "R10 • Sozlamani saqlash tasdiqlanmadi. Administratorga murojaat qiling."
+                : "R02 • Qayta ulash javobini tekshirib bo‘lmadi. Administratorga murojaat qiling.";
         }
         finally { BtnRebind.IsEnabled = true; BtnAdminAuthSubmit.IsEnabled = true; }
     }

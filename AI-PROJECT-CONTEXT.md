@@ -1,6 +1,6 @@
 # Softech Game Club — AI uchun loyiha qo‘llanmasi
 
-Yangilangan sana: **2026-12-18**. Joriy manba versiyasi: **1.3.21**.
+Yangilangan sana: **2026-12-18**. Joriy manba versiyasi: **1.3.22**.
 Asos bo‘lgan Git commit: `31d103d82453a68f0a0e0e2f72fac0fdd19f408a`.
 Ushbu commitdan keyingi mahalliy login himoyasi o‘zgarishlari ham quyida bayon qilingan.
 

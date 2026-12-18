@@ -17,9 +17,24 @@ class KioskWindowTest
                 throw new Exception("Accepted wrong workstation grant");
             }
             var envelope = grant.RootElement;
-            var target = DeskBinding.Verify(envelope, nonce, _ => ("192.168.10.15", "02:00:00:00:00:05"));
-            Reject(() => DeskBinding.Verify(envelope, nonce, _ => ("192.168.10.15", "02:00:00:00:00:01")));
-            Reject(() => DeskBinding.Verify(envelope, "other", _ => ("192.168.10.15", "02:00:00:00:00:05")));
+            long started = Environment.TickCount64;
+            using var samples = JsonDocument.Parse(Environment.GetEnvironmentVariable("TEST_GRANT_TIMES")!);
+            int index = 0;
+            foreach (var sample in samples.RootElement.EnumerateArray())
+            {
+                DeskBinding Parse() => DeskBinding.Verify(sample, nonce, _ => ("192.168.10.15", "02:00:00:00:00:05"), started);
+                if (index++ < 4) { if (Parse().Pc != 5) throw new Exception("Clock drift changed desk"); }
+                else
+                {
+                    if (index == 7) System.Threading.Thread.Sleep(40);
+                    Reject(() => Parse());
+                }
+            }
+            if (index != 8) throw new Exception("Clock fixtures missing");
+            Console.WriteLine("PASS signed server time, client clock drift, expiry, transit time and signature");
+            var target = DeskBinding.Verify(envelope, nonce, _ => ("192.168.10.15", "02:00:00:00:00:05"), started);
+            Reject(() => DeskBinding.Verify(envelope, nonce, _ => ("192.168.10.15", "02:00:00:00:00:01"), started));
+            Reject(() => DeskBinding.Verify(envelope, "other", _ => ("192.168.10.15", "02:00:00:00:00:05"), started));
             target.CheckServer(JsonSerializer.SerializeToElement(new {isOperational=true, clubId=7, hwid="test-hardware"}));
             Reject(() => target.CheckServer(JsonSerializer.SerializeToElement(new {isOperational=true, clubId=1, hwid="test-hardware"})));
             var file = Path.Combine(AppContext.BaseDirectory, "config.json");

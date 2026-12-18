@@ -11,7 +11,7 @@ import {promisify} from 'node:util';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import {kioskPublicKey} from '../src/services/kioskSigning.js';
+import {kioskPublicKey,signKioskPolicy} from '../src/services/kioskSigning.js';
 import {issueRebind,redeemRebind} from '../src/services/kioskRebind.js';
 import {MobileDashboard} from '../src/services/mobileDashboard.js';
 import {kioskAdmin,deliverKiosk} from '../src/services/kioskAccess.js';
@@ -88,9 +88,16 @@ try{
   const attempts=await Promise.allSettled([redeem(ticket.code),redeem(ticket.code)]);
   assert.equal(attempts.filter(t=>t.status==='fulfilled').length,1);
   const signed=attempts.find(t=>t.status==='fulfilled').value;
+  const fields=JSON.parse(Buffer.from(signed.body,'base64'));
+  assert.ok(fields.issuedAt>0 && fields.expires-fields.issuedAt>0 && fields.expires-fields.issuedAt<=600000);
+  const times=[-7200000,-60000,60000,7200000].map(delta=>signKioskPolicy({...fields,issuedAt:fields.issuedAt+delta,expires:fields.expires+delta}));
+  times.push(signKioskPolicy({...fields,expires:fields.issuedAt}),signKioskPolicy({...fields,expires:fields.issuedAt+600001}),
+    signKioskPolicy({...fields,expires:fields.issuedAt+1}),{...signed,signature:Buffer.alloc(64).toString('base64')});
   const where=path.join(project,'bin/Release/net8.0-windows');
-  const check=await promisify(execFile)(dotnet,['Test.dll','rebind'],{cwd:where,env:{...process.env,TEST_GRANT:JSON.stringify(signed),TEST_NONCE:nonce},timeout:20000,windowsHide:true});
+  const check=await promisify(execFile)(dotnet,['Test.dll','rebind'],{cwd:where,env:{...process.env,TEST_GRANT:JSON.stringify(signed),TEST_NONCE:nonce,TEST_GRANT_TIMES:JSON.stringify(times)},timeout:20000,windowsHide:true});
   assert.match(check.stdout,/PASS signed rebind/);
+  assert.match(check.stdout,/PASS signed server time/);
+  console.log('PASS signed server time, +/- 1 minute and 2 hours, expired, delayed, overlong and forged grants');
   console.log('PASS Windows signed PC-05 relink, password and backup retained, malformed setup, replay, wrong host and device rejected');
   const first=crypto.randomUUID(),second=crypto.randomUUID();
   await admin(first);

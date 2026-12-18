@@ -58,10 +58,14 @@ export async function redeemRebind(storage,{code,nonce,devices},source){
   const {mac,ip,hwid,binding}=await target(service,clubId,p.pc,p.server);
   const device=hash(nonce+'|'+ip+'|'+mac);
   if(p.binding!==binding||!devices.includes(device))throw fail('Stol IP yoki MAC manzili mos emas.',409);
-  const grant=signKioskPolicy({kind:action,nonce,device,clubId,hwid,pc:p.pc,server:p.server,expires:p.expires});
+  // Bind authoritative UTC to the client's random challenge. A workstation's
+  // time zone or wall clock must not determine the validity of this code.
+  const issuedAt=Date.now();
+  if(!Number.isSafeInteger(p.expires)||p.expires<=issuedAt||p.expires-issuedAt>600000)throw invalid();
+  const grant=signKioskPolicy({kind:action,nonce,device,clubId,hwid,pc:p.pc,server:p.server,issuedAt,expires:p.expires});
   const used=db?db.prepare("UPDATE remote_commands SET status='EXECUTED',executed_at=CURRENT_TIMESTAMP WHERE id=? AND club_id=? AND command_type=? AND status='PENDING'").run(row.id,clubId,type).changes:
     (await service.query(client.from('remote_commands').update({status:'EXECUTED',executed_at:new Date().toISOString()}).eq('id',row.id).eq('club_id',clubId).eq('command_type',type).eq('status','PENDING').contains('payload',{action,tag}).select('id')))?.length;
-  if(used!==1)throw invalid();
+  if(used!==1||Date.now()>=p.expires)throw invalid();
   return grant;
 }
 

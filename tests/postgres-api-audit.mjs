@@ -88,6 +88,7 @@ try{
  const response=await api(redeem,'POST',data,false);
  assert.equal(response.status,200,JSON.stringify(response));
  const grant=JSON.parse(Buffer.from(response.body.body,'base64'));
+ assert.ok(grant.issuedAt>0 && grant.expires===issued.body.expires && grant.expires-grant.issuedAt>0 && grant.expires-grant.issuedAt<=600000);
  assert.equal(grant.pc,5);assert.equal(grant.clubId,1);assert.equal(grant.device,devices[0]);assert.equal(grant.server,target.server);
  assert.equal((await api(redeem,'POST',data,false)).status,403);
  assert.ok(!JSON.stringify((await api('/api/telemetry/commands/history/1')).body).includes('KIOSK_REBIND_V1'));
