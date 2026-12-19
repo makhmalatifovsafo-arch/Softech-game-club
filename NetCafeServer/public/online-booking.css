@@ -1,0 +1,12 @@
+#onlineBooking:not(:empty){background:#111d2b;border:1px solid #29496b;color:#e2ecfc;border-radius:15px;padding:16px;margin:0 0 18px;font-size:14px}
+#onlineBooking .web-bar,#onlineBooking .web-request{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px}
+#onlineBooking details,#onlineBooking .web-request{margin-top:12px;padding-top:12px;border-top:1px solid #324964}
+#onlineBooking .web-request{justify-content:space-between}
+#onlineBooking label{display:block;color:#cfd9e9}
+#onlineBooking button,#onlineBooking input{border:1px solid #415c82;border-radius:9px;padding:9px;background:#192b43;color:white}
+#onlineBooking label input:not([type=checkbox]){display:block}
+#onlineBooking button,#onlineBooking summary{cursor:pointer;color:#94d6ff;font-weight:650}
+#onlineBooking button.ok{background:#036958;color:white}
+#onlineBooking p{color:#c2cee0;margin:5px 0}
+#onlineBooking [role=status]{color:#ffc761;font-weight:650}
+#onlineCount:not([hidden]){display:inline-grid;place-items:center;padding:3px 7px;border-radius:20px;color:#fff;background:#285bf5}

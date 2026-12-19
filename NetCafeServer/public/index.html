@@ -495,7 +495,7 @@
                   class="sidebar-nav-btn relative z-10 w-full flex items-center justify-between px-3.5 py-3.5 rounded-xl text-sm font-semibold text-zinc-300 hover:text-white transition-colors cursor-pointer group">
             <div class="flex items-center gap-3">
               <span class="nav-icon text-lg">📅</span>
-              <span class="nav-label">Band qilingan</span>
+              <span class="nav-label">Band qilingan</span><span id="onlineCount" hidden></span>
             </div>
           </button>
 
@@ -877,7 +877,7 @@
   <!-- ===================================================================== -->
   <!-- VIEW 2: BOOKINGS (BAND QILINGANLAR VA REZERVATSIYA MATRITSASI)          -->
   <!-- ===================================================================== -->
-  <section id="view-bookings" aria-labelledby="headerPageTitle" class="spa-view hidden"><div id="bookingWorkspace"></div></section>
+  <section id="view-bookings" aria-labelledby="headerPageTitle" class="spa-view hidden"><div id="onlineBooking"></div><div id="bookingWorkspace"></div></section>
 
   <!-- ===================================================================== -->
   <!-- VIEW 3: REPORTS (OTCHYOTLAR VA MOLIYAVIY HISOBOTLAR)                    -->
@@ -4263,6 +4263,7 @@
         const data = await res.json();
         if (res.ok && data.token) {
           authToken = data.token;
+          setTimeout(()=>window.refreshOnlineBookings?.(),0);
           currentUser = data.user;
           localStorage.setItem('softech_token', authToken);
           if(!await window.SoftechSetupGate.check(authToken,currentUser))return;
@@ -4292,6 +4293,7 @@
     function handleLogout() {
       localStorage.removeItem('softech_token');
       authToken = null;
+      window.refreshOnlineBookings?.();
       window.SoftechMessages?.refresh();
       currentUser = null;
       showLoginModal();
@@ -8532,7 +8534,7 @@
                     <span class="truncate">Bron qilingan: <b>${escapeHtml(new Date(pc.upcomingBooking.startTime).toLocaleString('uz-UZ',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}))}</b> da ${escapeHtml(pc.upcomingBooking.customerName)}</span>
                   </span>
                   ${!isOccupied ? `
-                    <button type="button" data-pc-id="${escapeHtml(pc.id)}" onclick="startSessionFromBookingDirect(this.dataset.pcId)" ${pc.upcomingBooking.isCurrent?'':'disabled'}
+                    <button type="button" data-pc-id="${escapeHtml(pc.id)}" onclick="startSessionFromBookingDirect(this.dataset.pcId)"
                             class="px-2 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-[10px] font-bold shrink-0 cursor-pointer transition">
                       Ochish
                     </button>
@@ -8564,7 +8566,7 @@
 
     function openStartModal(pcId, pcName, batchIds = null, bookingEntry = false) {
       const reservedPc=computersData.find(p=>p.id===pcId);
-      if(!bookingEntry&&!batchIds&&!reservedPc?.activeSession&&reservedPc?.upcomingBooking?.isCurrent&&globalThis.BookingUI){
+      if(!bookingEntry&&!batchIds&&!reservedPc?.activeSession&&reservedPc?.upcomingBooking?.canCheckIn&&globalThis.BookingUI){
         window.startSessionFromBooking(reservedPc.upcomingBooking.id).catch(e=>showToast(e.message,'error'));return;
       }
       globalThis.BookingUI?.clear();
@@ -8634,6 +8636,7 @@
     }
 
     function setStartMode(mode, preset = false) {
+      if(globalThis.BookingUI?.vipOnly && mode!=='postpaid')return;
       priceCalculationRevision++;
       quotedTargetEndTime = null;
       clearTimeout(calcDebounceTimer);
@@ -9658,6 +9661,10 @@
   <!-- SPA View Routing and Module Controller -->
   <script src="app.js"></script>
   <link rel="stylesheet" href="/booking-ui.css">
+  <link rel="stylesheet" href="/online-booking.css">
+  <script src="/booking-reminders.js"></script>
+  <script src="/online-booking.js"></script>
+  <script src="/booking-moves.js"></script>
   <script src="/booking-ui.js"></script>
   <script src="session-end-notices.js"></script>
   <script src="cloud-announcements.js"></script>

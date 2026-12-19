@@ -25,9 +25,16 @@ export function createOperatorTools({state,remote,modal,esc,money,notice,can,ref
    const form=$('#actionForm'),fields=form.elements,panel=$('#sessionQuote');
    if(booking){
     if(booking.groupRows)panel.insertAdjacentHTML('beforebegin','<p class="hint">Guruh: '+booking.groupRows.length+' ta PC. Vaqt yoki summa har bir PC uchun kiritiladi.</p>');if(pc.bookingScreenSupported!==true)panel.insertAdjacentHTML('beforebegin','<p class="hint">Clientning bron ekrani tasdiqlanmagan. Clientni yangilang va aloqasini tekshiring.</p>');
-    const end=clubFields(booking.endTime,booking.timeZone);fields.mode.insertAdjacentHTML('beforeend','<option value="endtime">Tugash vaqti bo‘yicha</option>');
+    const end=clubFields(booking.endTime||booking.startTime,booking.timeZone);fields.mode.insertAdjacentHTML('beforeend','<option value="endtime">Tugash vaqti bo‘yicha</option>');
     panel.insertAdjacentHTML('beforebegin',`<label id="sessionEnd">Tugash (klub vaqti)<input name="endDate" type="date" value="${end.date}"><input name="endTime" type="text" value="${end.time}" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="HH:mm"></label>`);
-    fields.mode.value='endtime';fields.endDate.oninput=fields.endTime.oninput=invalidate;
+    fields.mode.value=booking.vip?'postpaid':'endtime';
+    if(booking.vip)fields.mode.disabled=true;
+    else if(booking.endTime&&booking.startTime){
+      const minutes=Math.round((Date.parse(booking.endTime)-Date.parse(booking.startTime))/60000);
+      fields.minutes.value=minutes;
+      fields.mode.querySelector('[value=hours]').textContent='Davomiylik · '+minutes+' daqiqa';
+    }
+    fields.endDate.oninput=fields.endTime.oninput=invalidate;
    }
    function request(){const mode=fields.mode.value;return {computerId:pc.id,mode,...(booking?.groupRows?{expectedRevisions:Object.fromEntries(booking.groupRows.map(b=>[b.id,b.revision]))}:booking?{expectedRevision:booking.revision}:{}),...(mode==='hours'?{durationMinutes:Number(fields.minutes.value)}:mode==='price'?{amount:Number(fields.amount.value)}:mode==='endtime'?{targetEndTime:clubInstant(fields.endDate.value,fields.endTime.value,booking.timeZone)}:{}),customerId:booking?.paymentKind==='BALANCE'?booking.userId:mode!=='postpaid'&&fields.paymentType.value==='BALANCE'?Number(fields.customerId.value):null,paymentType:mode==='postpaid'?'POSTPAID':fields.paymentType.value};}
    function key(){return JSON.stringify(request());}

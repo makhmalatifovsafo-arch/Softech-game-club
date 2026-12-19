@@ -16,7 +16,7 @@ try {
  await page.setViewportSize({width:1440,height:1000});
  assert.equal(await page.locator('[data-demo],#experience,#pc-dialog,#pc-grid').count(),0);
  async function seek(p){await page.evaluate(p=>{const el=document.querySelector('.cinema-scroll'),stage=document.querySelector('.cinema-stage');scrollTo({top:scrollY+el.getBoundingClientRect().top+(el.offsetHeight-stage.offsetHeight)*p,behavior:'instant'});},p);await page.waitForTimeout(130);}
- for(const index of [0,1,2,3,2,1,0]){await seek([.005,.2,.52,.84][index]);assert.equal(await page.locator('#cinema').getAttribute('data-scene'),String(index));assert.equal(await page.locator('.cinema-scene:not([inert])').count(),1);}
+ for(const index of [0,1,2,3,2,1,0]){await seek([.005,.2,.52,.84][index]);await page.waitForFunction(i=>document.querySelector('#cinema').dataset.scene===String(i),index,{timeout:3000});assert.equal(await page.locator('#cinema').getAttribute('data-scene'),String(index));assert.equal(await page.locator('.cinema-scene:not([inert])').count(),1);}
  await seek(.10);const opacity=await page.locator('.cinema-scene').first().evaluate(e=>Number(getComputedStyle(e).opacity));assert.ok(opacity>0&&opacity<1,'Continuous crossfade between chapters');
  await seek(.24);await page.screenshot({path:'.test-output/softech-cinema-desktop.png'});
  await seek(.005);await page.locator('.cinema-next').click();assert.equal(await page.locator('#cinema').getAttribute('data-scene'),'1');

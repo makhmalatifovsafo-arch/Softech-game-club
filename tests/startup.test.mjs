@@ -234,6 +234,10 @@ test(cloudSource + ': isolated cloud and club server start and accept a client h
     const large=await fetch(localUrl+'/api/auth/login',{method:'POST',headers:jsonHeaders,body:JSON.stringify({username:'x'.repeat(1024*1024),password:'x'})});assert.equal(large.status,413);
     assert.equal((await fetch(localUrl+'/api/missing-route')).status,404);
     assert.equal((await fetch(localUrl+'/vendor/')).status,404);
+    assert.equal((await fetch(localUrl+'/api/bookings/online')).status,401);
+    assert.equal((await cashierApi('/api/bookings/online','POST',{action:'publish',requestId:'online-denied',enabled:true})).status,403);
+    assert.match(await (await fetch(env.SOFTECH_CLOUD_URL+'/play/')).text(),/play\/app\.js/);
+    assert.equal((await fetch(env.SOFTECH_CLOUD_URL+'/api/mobile/clubs')).status,200);
     assert.equal((await fetch(localUrl+'/api/booking-settings')).status,401);
     const bookingSettings=await cashierApi('/api/booking-settings');
     assert.equal(bookingSettings.status,200);

@@ -1,6 +1,7 @@
 {
   "version": 2,
   "framework": null,
+  "buildCommand": "node src/services/bookingSetup.js",
   "outputDirectory": "public",
   "redirects": [
     { "source": "/site", "destination": "/site/", "permanent": true },
@@ -15,6 +16,14 @@
     {
       "source": "/",
       "destination": "/index.html"
+    },
+    {
+      "source": "/play",
+      "destination": "/play/index.html"
+    },
+    {
+      "source": "/play/",
+      "destination": "/play/index.html"
     },
     {
       "source": "/mobile",

@@ -1,3 +1,4 @@
+import { handleBookingStats } from './services/bookingAudience.js';
 import { handleMobileRoute } from './services/mobileRelay.js';
 import { handleServerDiagnostics } from './services/serverDiagnostics.js';
 import { handleMobileDashboard } from './services/mobileDashboard.js';
@@ -77,6 +78,7 @@ const server = http.createServer(async (req, res) => {
   if(await handleRebind(req,res,{db:managerDb},requireSuperAdminAuth))return;
   if(await handleStaffSyncRoute(req,res,{db:managerDb}))return;
   if(await handleMobileDashboard(req,res,{db:managerDb}))return;
+  if(await handleBookingStats(req,res,{db:managerDb},requireSuperAdminAuth))return;
   if(await handleMobileRoute(req,res,{db:managerDb}))return;
   const managerPath=new URL(req.url || '/', 'http://localhost').pathname.match(/^\/api\/clubs\/(\d+)\/(manager|administrator)$/);
   if(managerPath && ['GET','PUT'].includes(req.method)){
@@ -468,6 +470,7 @@ const server = http.createServer(async (req, res) => {
   // ==========================================================================
   // 3. STATIC FILES & PWA ROUTING
   // ==========================================================================
+  if (pathname === '/play' || pathname === '/play/') return serveStaticFile(res,path.resolve(PUBLIC_DIR,'play/index.html'),'text/html; charset=utf-8');
   if (pathname === '/mobile' || pathname === '/mobile/') return serveStaticFile(res,path.resolve(PUBLIC_DIR,'mobile/index.html'),'text/html; charset=utf-8');
   if (pathname === '/' || pathname === '/index.html') {
     return serveStaticFile(res, path.resolve(PUBLIC_DIR, 'index.html'), 'text/html; charset=utf-8');

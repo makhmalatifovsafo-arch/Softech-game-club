@@ -17,7 +17,6 @@ function bookingForStart(db, actor, bookingId, data, now) {
   if(row.needs_review || !row.computer_ref)throw bookingError('Bronning PC va vaqt ma’lumotlarini tekshiring.',409);
   if(!['PENDING','CONFIRMED'].includes(row.status)||row.session_id)throw bookingError('Bu bron allaqachon ishga tushirilgan yoki bekor qilingan.',409,'BOOKING_STATE_CONFLICT');
   if(data.expectedRevision!==row.revision)throw bookingError('Bron o‘zgargan. Oynani qayta oching.',409,'REVISION_CONFLICT');
-  if(now<Date.parse(row.start_time))throw bookingError('Bron boshlanish vaqti hali kelmagan.',409);
   if(now>=Math.min(Date.parse(row.no_show_at)||Date.parse(row.end_time),Date.parse(row.end_time)))
     throw bookingError('Bronning kutish muddati tugagan.',409,'BOOKING_EXPIRED');
   if(data.computerId!=null && data.computerId!==row.computer_ref)throw bookingError('Seans aynan bron qilingan PCda ochilishi kerak.',409);
@@ -34,6 +33,11 @@ export function prepareCashierSession(db,actor,raw,{bookingId=null,now=Date.now(
     if(booking.payment_kind==='BALANCE'){
       if(data.customerId!=null&&data.customerId!==booking.user_id)throw bookingError('Depozit boshqa mijoz hisobiga tegishli.',409);
       data.customerId=booking.user_id;
+    }
+    if(booking.is_vip){
+      if((data.mode&&!['POSTPAID','VIP'].includes(String(data.mode).toUpperCase())) ||
+        (data.paymentType&&data.paymentType!=='POSTPAID'))throw bookingError('Bu bron VIP Postpaid rejimida ochiladi.',409);
+      data.mode='postpaid';data.paymentType='POSTPAID';
     }
     data.mode ||= 'endtime';if(['ENDTIME','END_TIME'].includes(String(data.mode).toUpperCase())&&!data.targetEndTime&&!data.value)data.targetEndTime=booking.end_time;}
   const mode=data.mode || 'hours',customerId=data.customerId??null,customerName=data.customerName || 'Mijoz';
@@ -79,7 +83,7 @@ export function cashierSessionQuote(plan) {
     endTime:plan.isPostpaid?null:plan.endsAt.toISOString(),currentRate:plan.currentRate,pricingMode:plan.pricingMode,
     asOf:plan.startedAt.toISOString(),quoteRevision:plan.quoteRevision,
     depositApplied:plan.funding?.depositApplied||0,additionalPayment:plan.funding?.additionalPayment??plan.amount,
-    cashRefundPending:plan.funding?.cashRefundPending||0,balanceRelease:plan.funding?.balanceRelease||0};
+    ...(plan.funding?.cardRefundPending?{cardRefundPending:plan.funding.cardRefundPending}:{}),cashRefundPending:plan.funding?.cashRefundPending||0,balanceRelease:plan.funding?.balanceRelease||0};
 }
 
 function insertSession(db,p,actor,sessionId) {
@@ -131,5 +135,5 @@ export function writeCashierSession(db,plan,actor,now) {
     }
     return {success:true,sessionId,bookingId,computerId:plan.pc.id,mode:plan.mode,durationMinutes:plan.durationMinutes,amount:plan.amount,isPostpaid:plan.isPostpaid,
       depositApplied:plan.funding?.depositApplied||0,additionalPayment:plan.funding?.additionalPayment??plan.amount,
-      cashRefundPending:plan.funding?.cashRefundPending||0,balanceRelease:plan.funding?.balanceRelease||0};
+      ...(plan.funding?.cardRefundPending?{cardRefundPending:plan.funding.cardRefundPending}:{}),cashRefundPending:plan.funding?.cashRefundPending||0,balanceRelease:plan.funding?.balanceRelease||0};
 }

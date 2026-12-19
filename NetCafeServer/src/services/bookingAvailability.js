@@ -19,6 +19,22 @@ export function bookingInterval(start, end) {
   return { start: new Date(a).toISOString(), end: new Date(b).toISOString(), startMs: a, endMs: b };
 }
 
+// Keep the main PC action on ordinary sessions until the arrival reminder.
+export const ARRIVAL_HINT_MS = 5 * 60000;
+
+function conflict(row, interval) {
+  const start = Date.parse(row.start_time);
+  let message = 'Ushbu kompyuter tanlangan vaqtda bron qilingan.';
+  if (start > interval.startMs) {
+    const at = new Date(start).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    const minutes = Math.floor((start - interval.startMs) / 60000);
+    message += ' Keyingi bron ' + at + (row.is_vip ? ' · VIP Postpaid' : '') +
+      '. Shu paytdan boshlab ko‘pi bilan ' + minutes + ' daqiqa ochish mumkin.';
+  } else if (row.is_vip) message += ' VIP Postpaid uchun tugash vaqti belgilanmagan.';
+  return Object.assign(bookingError(message, 409, 'BOOKING_CONFLICT'),
+    { conflict: { bookingId:row.id, startTime:row.start_time, endTime:row.is_vip?null:row.end_time } });
+}
+
 // Call inside the same writer transaction as a start/extend/transfer/create.
 // Preview may also call this, but is never authority to skip the final check.
 export function assertBookingAvailability(db, { clubId, computerId, start, end, excludeBookingId = 0, excludeSessionId = null, openEnded = false }) {
@@ -27,14 +43,13 @@ export function assertBookingAvailability(db, { clubId, computerId, start, end, 
   if (!pc) throw bookingError('Kompyuter topilmadi.', 404);
   const bookings = db.prepare(`SELECT * FROM bookings WHERE club_id=? AND id<>?
     AND (status IN ('PENDING','CONFIRMED') OR (status='ACTIVE' AND session_id IS NULL))
-    AND (computer_ref=? OR (computer_ref IS NULL AND computer_id=?))`).all(clubId, excludeBookingId, pc.id, pc.pc_number);
+    AND (computer_ref=? OR (computer_ref IS NULL AND computer_id=?)) ORDER BY julianday(start_time),id`).all(clubId, excludeBookingId, pc.id, pc.pc_number);
   for (const row of bookings) {
     const a = Date.parse(row.start_time), b = Date.parse(row.end_time);
     if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a)
       throw bookingError('Ushbu PCning eski bron vaqtini tekshirish kerak.', 409, 'BOOKING_REVIEW_REQUIRED');
-    if (b > interval.startMs && (openEnded || a < interval.endMs))
-      throw Object.assign(bookingError('Ushbu kompyuter tanlangan vaqtda bron qilingan.', 409, 'BOOKING_CONFLICT'),
-        { conflict: { bookingId: row.id, startTime: row.start_time, endTime: row.end_time } });
+    if ((row.is_vip || b > interval.startMs) && (openEnded || a < interval.endMs))
+      throw conflict(row,interval);
   }
   const sessions = db.prepare("SELECT * FROM sessions WHERE club_id=? AND computer_id=? AND status='ACTIVE'").all(clubId, pc.id);
   if (pc.current_session_id && pc.current_session_id !== excludeSessionId && !sessions.some(s => s.id === pc.current_session_id)) {

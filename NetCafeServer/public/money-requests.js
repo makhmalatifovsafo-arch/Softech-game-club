@@ -1,6 +1,6 @@
 (function (root) {
   'use strict';
-  const supported = new Set(['/api/clients/topup', '/api/bar/orders', '/api/sessions/start', '/api/sessions/batch-start', '/api/sessions/stop-early']);
+  const supported = new Set(['/api/bookings/move', '/api/clients/topup', '/api/bar/orders', '/api/sessions/start', '/api/sessions/batch-start', '/api/sessions/stop-early']);
   const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
   const newId = () => Array.from(root.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -39,7 +39,7 @@
           const data = response.body;
           if (response.status < 200 || response.status >= 300) {
             if (data?.operationNotApplied === true && data.requestId === pending.requestId) storage.removeItem(key);
-            throw Error(data?.error || 'Amal tasdiqlanmadi. Shu amalni qayta tekshiring.');
+            throw Object.assign(Error(data?.error || 'Amal tasdiqlanmadi. Shu amalni qayta tekshiring.'),{data,status:response.status});
           }
           if (data?.requestId !== pending.requestId) {
             // Never replay against an older server that ignored the ID.

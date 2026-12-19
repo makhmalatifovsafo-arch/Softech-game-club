@@ -1,3 +1,4 @@
+import { initializeOnlineBooking } from './onlineBooking.js';
 import {initializeBookingFunds} from './bookingFunds.js';
 // Called by db.js inside the backed-up startup migration transaction (FKs off).
 // No database is opened here, so migration fixtures can use an isolated DB.
@@ -12,10 +13,30 @@ const additions = {
   cancelled_at: 'TEXT',
   cancellation_reason: 'TEXT',
   booking_version: 'INTEGER NOT NULL DEFAULT 1',
-  payment_kind: "TEXT NOT NULL DEFAULT 'NONE' CHECK(payment_kind IN ('NONE','CASH','BALANCE'))"
+  payment_kind: "TEXT NOT NULL DEFAULT 'NONE' CHECK(payment_kind IN ('NONE','CASH','BALANCE','CARD'))"
 };
 const states = "CHECK(status IN ('PENDING','CONFIRMED','ACTIVE','CANCELLED','COMPLETED','NO_SHOW'))";
 const quoteIdentifier = name => '"' + name.replaceAll('"', '""') + '"';
+
+// SQLite cannot widen a CHECK constraint in place. Run only on the two
+// known v1.3.23 constraints, within the backed-up startup transaction.
+function allowCard(db,table,before,after) {
+  const ddl=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(table)?.sql;
+  if(!ddl?.includes(before))return;
+  if(db.prepare('PRAGMA foreign_keys').get().foreign_keys)throw Error('Booking upgrade requires startup transaction');
+  const dependencies=db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name=? AND type IN ('index','trigger') AND sql IS NOT NULL").all(table);
+  const cols=db.prepare('PRAGMA table_info('+table+')').all().map(c=>quoteIdentifier(c.name)).join(',');
+  const seq=db.prepare('SELECT seq FROM sqlite_sequence WHERE name=?').get(table)?.seq;
+  const snapshot='copy_'+table+'_for_card';
+  db.exec(`CREATE TEMP TABLE ${snapshot} AS SELECT ${cols} FROM ${table}`);
+  db.exec('DROP TABLE '+table);
+  db.exec(ddl.replace(before,after));
+  db.exec(`INSERT INTO ${table}(${cols}) SELECT ${cols} FROM temp.${snapshot}`);
+  if(db.prepare(`SELECT * FROM temp.${snapshot} EXCEPT SELECT ${cols} FROM ${table} LIMIT 1`).get())throw Error('Bron tarixini ko‘chirish tekshiruvi o‘tmadi.');
+  db.exec('DROP TABLE temp.'+snapshot);
+  if(seq!==undefined)db.prepare('UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name=?').run(seq,table);
+  for(const dep of dependencies)db.exec(dep.sql);
+}
 
 export function initializeBookings(db) {
   db.exec('SAVEPOINT booking_schema');
@@ -97,7 +118,10 @@ export function initializeBookings(db) {
     if (!db.prepare('PRAGMA table_info(bookings)').all().some(c => c.name === 'group_id'))
       db.exec('ALTER TABLE bookings ADD COLUMN group_id TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS idx_bookings_group ON bookings(club_id,group_id,id)');
+    allowCard(db,'bookings',"payment_kind IN ('NONE','CASH','BALANCE')","payment_kind IN ('NONE','CASH','BALANCE','CARD')");
+    allowCard(db,'booking_funds',"channel IN ('CASH','BALANCE')","channel IN ('CASH','BALANCE','CARD')");
     initializeBookingFunds(db);
+    initializeOnlineBooking(db);
     db.exec('RELEASE booking_schema');
   } catch (error) {
     db.exec('ROLLBACK TO booking_schema; RELEASE booking_schema');

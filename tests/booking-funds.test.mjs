@@ -218,5 +218,71 @@ test('booking deposits use ordinary pricing/checkout: holds, sources, refund con
       assert.throws(()=>ledger.executeSessionCheckout({target:opened.id,clubId:1,cashierUserId:actor.id,paymentMethod:'CARD'}));
       assert.equal(db.prepare('SELECT count(*) n FROM bar_order_payments WHERE order_id=?').get(sale.lastInsertRowid).n,2);
     }
+    // An online deposit is applied once even on retry. Only the remainder is cash.
+    const {reviewOnlineBooking}=await load('services/bookingFoundation.js');
+    const {playerBooking}=await load('services/onlineBooking.js');
+    now=Math.ceil(now/900000)*900000;
+    for(const deposit of [4000,16000]){
+      const when=now-900000,player='a'.repeat(64);
+      reviewOnlineBooking(db,{...actor,role:'club_owner'},{action:'publish',enabled:true,deposit,
+        requestId:'online-settings-'+deposit,card:'0000000000000000',recipient:'Test'},when);
+      const r=playerBooking(db,player,{action:'submit',pc:pc(),start:iso(now),end:iso(now+3600000),deposit,
+        requestId:crypto.randomUUID(),name:'Guest',phone:'+998900000000'},{now:when});
+      playerBooking(db,player,{action:'paid',id:r.id,sender:'1234',deposit},{now:when});
+      const {bookingId}=reviewOnlineBooking(db,actor,{action:'approve',id:r.id,requestId:'online-approve-'+deposit,
+        checked:true,reference:'BANK-'+deposit,amount:deposit},when).body;
+      const b=row({id:bookingId}),opened=checkin(b);
+      assert.equal(opened.result.body.additionalPayment,Math.max(0,10000-deposit));
+      assert.equal(bookingFunds(db,row(b)).cardRefundPending,Math.max(0,deposit-10000));
+      const tx=db.prepare('SELECT amount,payment_type FROM transactions WHERE session_id=? ORDER BY payment_type').all(opened.id);
+      assert.deepEqual(tx.map(t=>[t.payment_type,t.amount]),deposit===4000?[['CARD',4000],['CASH',6000]]:[['CARD',10000]]);
+    }
+    const onlineReport=bookingFundsReport(db,'2000-01-01','2099-12-31',1);
+    assert.equal(onlineReport.cardCaptured,20000);assert.equal(onlineReport.cardRefundPending,6000);
+    // 15:55 arrival for a 16:00–18:00 booking. Verify both choices against the same tariff.
+    const bookedAt=now+3600000;
+    for(const keepEnd of [true,false]){
+      const early=reserve('CASH',3000,{startTime:iso(bookedAt),endTime:iso(bookedAt+7200000)});
+      const beforeBooking={computerId:early.computer_ref,mode:'hours',durationMinutes:120};
+      const hourBefore={now:bookedAt-3600000};
+      assert.throws(()=>quote(db,actor,beforeBooking,hourBefore),e=>e.code==='BOOKING_CONFLICT'&&e.message.includes('60 daqiqa'));
+      assert.equal(quote(db,actor,{...beforeBooking,durationMinutes:60},hourBefore).amount,10000);
+      now=bookedAt-300000;
+      const opened=checkin(early,keepEnd?{mode:'endtime',targetEndTime:early.end_time}:{mode:'hours',durationMinutes:120});
+      const actual=db.prepare('SELECT * FROM sessions WHERE id=?').get(opened.id);
+      assert.equal(Date.parse(actual.started_at),now);
+      assert.equal(Date.parse(actual.ends_at),bookedAt+7200000-(keepEnd?0:300000));
+      assert.equal(opened.result.body.additionalPayment,(keepEnd?20833:20000)-3000);
+    }
+    const {upcomingReminders}=await load('services/bookingPresentation.js');
+    const vipRate=()=>10000;
+    const when=bookedAt-1800000,player='b'.repeat(64),desk=pc();
+    const requested=playerBooking(db,player,{action:'submit',pc:desk,start:iso(bookedAt),vip:true,deposit:16000,
+      requestId:crypto.randomUUID(),name:'Guest',phone:'+998900000000'},{now:when,vipRate});
+    assert.equal(requested.end,null);
+    playerBooking(db,player,{action:'paid',id:requested.id,sender:'4567',deposit:16000},{now:when});
+    const approval={action:'approve',id:requested.id,requestId:'online-vip-approve',checked:true,reference:'VIP-TEST',amount:16000};
+    assert.throws(()=>reviewOnlineBooking(db,actor,approval,when,()=>null),/VIP/);
+    const {bookingId}=reviewOnlineBooking(db,actor,approval,when,vipRate).body;
+    const vip=row({id:bookingId});
+    const reminders=at=>upcomingReminders(db,1,at).rows.filter(x=>x.id===vip.id);
+    assert.equal(reminders(when).length,0);
+    assert.equal(reminders(bookedAt-900000)[0].deposit,16000);
+    assert.equal(reminders(bookedAt)[0].end,null);
+    const later=()=>reserve('CASH',1000,{computerId:desk,startTime:iso(bookedAt+86400000),endTime:iso(bookedAt+90000000)});
+    now=bookedAt-300000;
+    assert.throws(later,/bron qilingan/);
+    assert.throws(()=>checkin(vip),/VIP/);
+    const activeVip=checkin(vip,{mode:'postpaid',paymentType:'POSTPAID'});
+    assert.equal(activeVip.result.body.additionalPayment,0);
+    assert.equal(activeVip.result.body.depositApplied,16000);
+    assert.equal(reminders(now).length,0);
+    assert.throws(later,/faol seans/);
+    now+=1800000;
+    const closedVip=ledger.executeSessionCheckout({target:activeVip.id,clubId:1,cashierUserId:actor.id,paymentMethod:'CARD'});
+    assert.equal(closedVip.gameBill,5000);
+    assert.equal(closedVip.refundAmount,11000);
+    assert.equal(closedVip.amountCollected,0);
+    assert.equal(later().status,'CONFIRMED');
   }finally{Date.now=realNow;db.close();}
 });

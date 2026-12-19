@@ -5,6 +5,21 @@ import {DatabaseSync} from 'node:sqlite';
 export async function checkBookingSessionFlow({api,databasePath}) {
   const db=new DatabaseSync(databasePath);db.exec('PRAGMA busy_timeout=5000');
   try {
+    const online='/api/bookings/online';
+    const config=await api(online);
+    assert.equal(config.status,200);
+    assert.equal(config.body.accepting,false);
+    assert.ok(config.body.cloudId>0);
+    const published=await api(online,'POST',{requestId:'online-setup-test',action:'publish',enabled:true,
+      card:'0000000000000000',recipient:'Test',deposit:15000});
+    assert.equal(published.status,200,JSON.stringify(published.body));
+    assert.equal(published.body.accepting,true);
+    assert.equal(published.body.last4,'0000');
+    assert.ok(!JSON.stringify((await api(online)).body).includes('0000000000000000'));
+    const pair=await api(online,'POST',{action:'pair'});
+    assert.match(pair.body.code,/^[A-F0-9]{16}$/);
+    assert.equal((await api(online,'POST',{action:'unlink'})).status,200);
+    assert.equal((await api(online,'POST',{action:'publish',enabled:false,requestId:'online-pause-test'})).body.accepting,false);
     const room=await api('/api/zones','POST',{name:'Booking regression',tariffs:[{name:'Hourly',price_per_hour:10000,
       start_time:'00:00',end_time:'00:00',days_of_week:[1,2,3,4,5,6,7],is_vip_postpaid_allowed:true}]});
     assert.equal(room.status,201,JSON.stringify(room.body));
@@ -22,6 +37,10 @@ export async function checkBookingSessionFlow({api,databasePath}) {
       assert.equal(response.status,201,JSON.stringify(response.body));return response.body.booking;
     }
     const b=await create();
+    const movePreview=await api('/api/bookings/move-preview','POST',{entries:[{id:b.id,revision:b.revision,to:pcs[1]}],action:'move'});
+    assert.equal(movePreview.status,200,JSON.stringify(movePreview.body));
+    assert.equal(movePreview.body.items[0].to,962);
+    assert.equal(db.prepare('SELECT computer_ref FROM bookings WHERE id=?').get(b.id).computer_ref,pcs[0]);
     assert.equal((await api('/api/bookings/'+b.id+'/status','PUT',{status:'ACTIVE'})).status,409);
     assert.equal((await api('/api/bookings/'+b.id,'DELETE',{})).status,400,'No untracked destructive delete');
     // Set the copied fixture's reservation to a current interval, without waiting an hour.

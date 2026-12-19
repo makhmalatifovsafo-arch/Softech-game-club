@@ -90,6 +90,9 @@ jobs:
           if-no-files-found: warn
       - name: Install isolated PostgreSQL test runtime
         run: npm install --prefix .tools/postgres-test --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.5.13
+      - name: Verify Softech Play, staff pairing, grouped deposits and analytics
+        run: node tests/online-miniapp-browser.mjs
+      - run: node tests/booking-audience-schema.mjs
       - run: node tests/postgres-audit.mjs
       - run: node tests/activation-schema.mjs
       - run: node tests/mobile-dashboard-schema.mjs

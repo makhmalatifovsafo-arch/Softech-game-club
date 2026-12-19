@@ -17,7 +17,7 @@ const server=createServer(async(req,res)=>{
   if(pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<h1 id="cashier">Kassa tayyor</h1>');return;}
   if(pathname==='/gate-fixture.html'){
     const role=new URL(req.url,'http://test').searchParams.get('role');
-    res.setHeader('Content-Type','text/html');res.end(`<script src="/setup-gate.js"></script><body><h1 id="cashier" hidden>Kassa</h1><script>window.addEventListener('load',async()=>{document.getElementById('cashier').hidden=!await SoftechSetupGate.check(localStorage.getItem('softech_token'),{role:${JSON.stringify(role)}});});</script></body>`);return;
+    res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<script src="/setup-gate.js"></script><body><h1 id="cashier" hidden>Kassa</h1><script>window.addEventListener('load',async()=>{document.getElementById('cashier').hidden=!await SoftechSetupGate.check(localStorage.getItem('softech_token'),{role:${JSON.stringify(role)}});});</script></body>`);return;
   }
   if(pathname.startsWith('/api/')){
     if(req.headers.authorization!=='Bearer setup-fixture')return json(403,{error:'Menejer kerak'});
@@ -45,7 +45,7 @@ const server=createServer(async(req,res)=>{
   }
   const file=resolve(root,'.'+pathname);
   if(!file.startsWith(root+sep)||!existsSync(file)){res.writeHead(404);res.end();return;}
-  res.setHeader('Content-Type',({'.js':'text/javascript','.css':'text/css','.html':'text/html; charset=utf-8','.svg':'image/svg+xml'})[extname(file)]||'text/plain');res.end(readFileSync(file));
+  res.setHeader('Content-Type',({'.js':'text/javascript; charset=utf-8','.css':'text/css','.html':'text/html; charset=utf-8','.svg':'image/svg+xml'})[extname(file)]||'text/plain');res.end(readFileSync(file));
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const origin='http://127.0.0.1:'+server.address().port;
@@ -195,8 +195,12 @@ try{
   gateRequired=true;await page.goto(origin+'/gate-fixture.html?role=administrator');await page.getByText('Menejer klubni sozlamoqda.',{exact:false}).waitFor();
   assert.equal(await page.locator('#cashier').isVisible(),false);
   gateRequired=false;await page.getByRole('button',{name:'Qayta tekshirish'}).click();await page.locator('#cashier').waitFor({state:'visible'});
-  gateError=true;await page.goto(origin+'/gate-fixture.html?role=club_owner');await page.getByText('Server bilan aloqa tiklanishi kutilmoqda.').waitFor();
+  gateError=true;await page.goto(origin+'/gate-fixture.html?role=club_owner');await page.getByText(/Server yoki lokal bazani tekshirib bo‘lmadi.*avtomatik qayta tekshiriladi/).waitFor();
   assert.equal(await page.locator('#cashier').isVisible(),false);
+  gateError=false;
+  await page.locator('#cashier').waitFor({state:'visible',timeout:11000});
+  gateError=true;await page.goto(origin+'/gate-fixture.html?role=club_owner');
+  await page.getByText(/Server yoki lokal bazani tekshirib bo‘lmadi/).waitFor();
   gateError=false;gateRequired=true;await page.getByRole('button',{name:'Qayta tekshirish'}).click();await page.waitForURL(origin+'/club-setup.html');
   assert.deepEqual(errors,[]);
   console.log('PASS setup UI: editor, layouts, 24/7 coverage, completion retry/reload, new manager redirect, administrator wait and existing club access');

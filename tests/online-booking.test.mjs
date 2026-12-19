@@ -1,0 +1,161 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import {fixture,owner,publish,migrate,initData} from './online-fixture.mjs';
+import {telegramPlayer} from '../src/services/playerDirectory.js';
+import {sendBookingNotice} from '../src/services/bookingNotice.js';
+import {onlineQueue,playerBooking} from '../NetCafeServer/src/services/onlineBooking.js';
+import {pairCashier,handleBookingBot,nextBookingAlert,acknowledgeBookingAlert} from '../NetCafeServer/src/services/bookingBot.js';
+import {expireFreeReservations,reviewOnlineBooking,cancelFreeReservation,confirmBookingCashRefund,createFreeReservation} from '../NetCafeServer/src/services/bookingFoundation.js';
+
+const now=Date.parse('2030-01-01T05:00:00Z');
+const player='a'.repeat(64), other='b'.repeat(64),staff={player:other,chat:'1234'};
+const order=()=>({action:'submit',requestId:crypto.randomUUID(),pc:'pc-a',start:'2030-01-01T10:00:00Z',end:'2030-01-01T11:00:00Z',deposit:10000,name:'Aziz',phone:'+998900000000'});
+const decision=id=>({action:'approve',requestId:crypto.randomUUID(),id,checked:true,amount:10000,reference:'BANK-111'});
+const send=(db,input,user=player,time=now)=>playerBooking(db,user,input,{now:time,price:()=>15000});
+function claim(db,input=order(),user=player){
+  const ticket=send(db,input,user);
+  const paid={action:'paid',id:ticket.id,sender:'4567',deposit:10000};
+  assert.equal(send(db,paid,user).state,'WAITING');
+  assert.equal(send(db,paid,user).state,'WAITING');
+  return ticket.id;
+}
+function setup(t){
+  const db=fixture();t.after(()=>db.close());publish(db,now);return db;
+}
+test('idle locked kiosks use the map rate, hidden PCs and unresolved outages are excluded',t=>{
+  const db=setup(t);
+  db.exec(`UPDATE computers SET status='LOCKED';
+    INSERT INTO grid_layout(club_id,computer_id,zone_id,is_visible) VALUES(1,1,123,1),(1,2,NULL,0);
+    CREATE TABLE outage_checks(computer_id TEXT,outcome TEXT);`);
+  const slots=()=>playerBooking(db,player,{...order(),action:'slots'},{now,price:(a,b,zone)=>zone===123?18000:0}).pcs;
+  assert.equal(slots().length,1);
+  assert.equal(slots()[0].estimate,18000);
+  assert.equal(slots()[0].free,true);
+  db.exec("INSERT INTO outage_checks VALUES('pc-a','WAITING')");
+  assert.equal(slots().length,0);assert.throws(()=>send(db,order()));
+});
+test('customer isolation, one payment window and no money before manual verification',t=>{
+  const db=setup(t),input=order();
+  assert.throws(()=>playerBooking(db,player,input,{now,price(){throw Error('missing tariff');}}),/tarif/);
+  assert.throws(()=>send(db,{...input,deposit:1}));
+  assert.throws(()=>send(db,{...input,phone:'1'}));
+  const r=send(db,input);
+  assert.equal(r.card.length,16);assert.equal(r.estimate,15000);
+  assert.deepEqual(send(db,input),r);
+  assert.throws(()=>send(db,{...input,pc:'pc-b'}));
+  assert.throws(()=>send(db,order(),other));
+  assert.equal(send(db,{...input,action:'slots'},other).pcs[0].free,false);
+  assert.equal(send(db,{action:'mine'},other).requests.length,0);
+  assert.throws(()=>send(db,{action:'paid',id:r.id,sender:'1234',deposit:10000},other));
+  assert.throws(()=>publish(db,now,{card:'1111111111111111'}));
+  claim(db,input);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM booking_funds').get().n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM bookings').get().n,0);
+  assert.equal(onlineQueue(db,1,now,owner).requests.length,1);
+  assert.throws(()=>reviewOnlineBooking(db,{...owner,role:'administrator',permissions:[]},decision(r.id),now));
+  assert.throws(()=>reviewOnlineBooking(db,owner,{...decision(r.id),amount:1},now));
+  assert.equal(send(db,{action:'mine'}).requests[0].card,undefined);
+});
+test('only linked staff can review, bot and cashier race produces one CARD receipt, manual refund never hits cash',async t=>{
+  const db=setup(t);
+  const pair={action:'pair',...pairCashier(db,owner,'pair',now)};
+  const bot=(input)=>handleBookingBot(db,staff,input,{now});
+  assert.throws(()=>bot({action:'queue'}));
+  assert.ok(bot(pair).paired);assert.throws(()=>bot(pair));
+  const id=claim(db),a=nextBookingAlert(db,now);
+  assert.equal(nextBookingAlert(db,now),undefined);
+  assert.equal(nextBookingAlert(db,now+16000).id,a.id);
+  process.env.SOFTECH_BOOKING_BOT_TOKEN='fake';
+  process.env.SOFTECH_BOOKING_APP_URL='https://test.invalid/play/';
+  let message;
+  assert.equal(await sendBookingNotice({id:22,name:'Test'},a,async(url,o)=>{
+    message=JSON.parse(o.body);return Response.json({ok:true});
+  }),a.id);
+  assert.match(message.text,/15:00.*16:00/);assert.match(message.text,/4567/);
+  assert.doesNotMatch(message.text,/998900000000|Aziz/);
+  assert.match(message.reply_markup.inline_keyboard[0][0].web_app.url,/review=22/);
+  acknowledgeBookingAlert(db,a.id);assert.equal(nextBookingAlert(db,now+600000),undefined);
+  assert.equal(bot({action:'queue'}).requests[0].notified,true);
+  const approval={...decision(id),action:'review',decision:'approve'};
+  const result=bot(approval);
+  assert.ok(result.bookingId);assert.deepEqual(bot(approval),result);
+  assert.throws(()=>reviewOnlineBooking(db,owner,decision(id),now));
+  assert.equal(send(db,{action:'mine'}).requests[0].state,'CONFIRMED');
+  assert.equal(db.prepare("SELECT sum(amount) n FROM booking_funds WHERE channel='CARD'").get().n,10000);
+  const second=claim(db,{...order(),pc:'pc-b'},other);
+  assert.throws(()=>reviewOnlineBooking(db,owner,decision(second),now),/ishlatilgan/);
+  db.exec("UPDATE users SET role='administrator',permissions='[]' WHERE id=7");
+  assert.throws(()=>bot({action:'queue'}));
+  assert.equal(nextBookingAlert(db,now+700000),undefined);
+  pairCashier(db,owner,'unlink',now);assert.throws(()=>bot({action:'queue'}));
+  const b=db.prepare('SELECT * FROM bookings').get();
+  cancelFreeReservation(db,owner,{requestId:crypto.randomUUID(),bookingId:b.id,expectedRevision:b.revision,reason:'Cancelled'},now);
+  const refund={bookingId:b.id,expectedRevision:b.revision+1,confirmed:true,amount:10000,requestId:crypto.randomUUID()};
+  assert.throws(()=>confirmBookingCashRefund(db,owner,refund,now));
+  confirmBookingCashRefund(db,owner,{...refund,channel:'CARD',requestId:crypto.randomUUID()},now);
+  assert.equal(send(db,{action:'mine'}).requests[0].refund,10000);
+  assert.equal(db.prepare("SELECT count(*) n FROM booking_funds WHERE channel='CASH'").get().n,0);
+});
+test('cashier conflict keeps claim recoverable, expiry releases unpaid seats, closed club does not accept new orders',t=>{
+  const db=setup(t),o=order(),r=send(db,o);
+  assert.equal(send(db,{action:'mine'},player,now+600001).requests[0].state,'EXPIRED');
+  assert.equal(send(db,{...o,action:'slots'},other,now+600001).pcs[0].free,true);
+  send(db,{action:'paid',id:r.id,sender:'1234',deposit:10000},player,now+610000);
+  createFreeReservation(db,owner,{requestId:crypto.randomUUID(),computerId:o.pc,customerName:'Other',startTime:o.start,endTime:o.end},now);
+  assert.throws(()=>reviewOnlineBooking(db,owner,decision(r.id),now+630000));
+  assert.equal(onlineQueue(db,1,now,owner).requests.length,1);
+  reviewOnlineBooking(db,owner,{...decision(r.id),action:'returned'},now+640000);
+  publish(db,now,{enabled:false});
+  assert.throws(()=>send(db,{...order(),pc:'pc-b'}));
+  assert.equal(send(db,{action:'mine'}).requests[0].state,'RETURNED');
+});
+test('upgrade keeps existing booking, receipt, sequence, foreign keys and immutable history',t=>{
+  const db=fixture(true);t.after(()=>db.close());
+  db.exec(`INSERT INTO bookings(id,club_id,computer_id,computer_ref,customer_name,start_time,end_time,payment_kind)
+    VALUES(13,1,1,'pc-a','Old','2030-02-01T05:00:00.000Z','2030-02-01T06:00:00.000Z','CASH');
+    INSERT INTO booking_funds(id,club_id,booking_id,kind,channel,amount,actor_id,created_at)
+    VALUES(9,1,13,'CAPTURE','CASH',15000,'7','2030-01-01');
+    UPDATE sqlite_sequence SET seq=50 WHERE name='bookings'`);
+  const old=db.prepare('SELECT * FROM booking_funds').get();
+  migrate(db);migrate(db);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+  assert.deepEqual(db.prepare('SELECT * FROM booking_funds').get(),old);
+  assert.equal(db.prepare("SELECT seq FROM sqlite_sequence WHERE name='bookings'").get().seq,50);
+  assert.throws(()=>db.exec('DELETE FROM booking_funds'));
+  publish(db,now);
+  assert.ok(reviewOnlineBooking(db,owner,decision(claim(db)),now).body.bookingId>50);
+});
+test('open-ended bookings conflict in both directions and expire without starting a kiosk',t=>{
+  const db=setup(t);
+  const vip={...order(),end:null,vip:true};
+  const options={now,vipRate:()=>20000};
+  const request=()=>playerBooking(db,player,vip,options);
+  assert.throws(()=>playerBooking(db,player,vip,{now}),/VIP/);
+  const later={...order(),start:'2030-01-02T05:00:00Z',end:'2030-01-02T06:00:00Z'};
+  const regular=send(db,later,other);
+  assert.throws(request);
+  send(db,{action:'withdraw',id:regular.id},other);
+  const reserved=request();
+  assert.equal(reserved.estimate,20000);
+  assert.throws(()=>send(db,{...later,requestId:crypto.randomUUID()},other));
+  send(db,{action:'paid',id:reserved.id,deposit:10000,sender:'0001'});
+  const created=reviewOnlineBooking(db,owner,decision(reserved.id),now,options.vipRate).body;
+  const check=()=>send(db,{...later,action:'slots'},other).pcs[0].free;
+  assert.equal(check(),false);
+  const deadline=Date.parse(vip.start)+600000;
+  assert.equal(expireFreeReservations(db,1,deadline),1);
+  assert.equal(check(),true);
+  assert.equal(db.prepare('SELECT status FROM bookings WHERE id=?').get(created.bookingId).status,'NO_SHOW');
+  assert.equal(db.prepare('SELECT count(*) n FROM sessions').get().n,0);
+  assert.equal(db.prepare("SELECT count(*) n FROM booking_funds WHERE kind='CAPTURE'").get().n,1);
+  assert.equal(db.prepare("SELECT count(*) n FROM booking_funds WHERE kind='REFUND'").get().n,0);
+});
+test('signed Telegram launch is scoped to club, rejects stale, altered or duplicate fields',()=>{
+  const raw=initData(123,'fake',now);
+  const verify=(s,id=1)=>telegramPlayer(s,id,'fake',now);
+  assert.equal(verify(raw).chat,'123');assert.notEqual(verify(raw).player,verify(raw,2).player);
+  assert.throws(()=>verify(raw+'&user=123'));
+  assert.throws(()=>verify(raw.replace('Aziz','Test')));
+  assert.throws(()=>verify(initData(123,'fake',now-4000000)));
+});

@@ -121,6 +121,11 @@ export function renderAnalyticsView() {
         </div>
       </div>
 
+      <section id="bookingAudience" class="glass-card p-4 rounded-3xl" aria-live="polite">
+        <h3 class="text-sm font-bold text-white">Telegram · Softech Play</h3>
+        <p class="text-xs text-zinc-400 mt-2">Foydalanuvchilar hisoblanmoqda…</p>
+      </section>
+
       <!-- 2. KPI Xulosa Mini-Kartochkalar -->
       <div class="grid grid-cols-2 gap-2.5">
         <div class="glass-card p-3 rounded-2xl flex flex-col justify-between">
@@ -278,6 +283,7 @@ export function renderAnalyticsView() {
     </div>
   `;
 
+  if(!analyticsState.loading)showBookingAudience(container.querySelector('#bookingAudience'),analyticsState.timeframe);
   // Render Charts once DOM is populated
   initCharts();
 }
@@ -285,6 +291,43 @@ export function renderAnalyticsView() {
 /**
  * 2. Chart.js Grafiklarini Chizish va Touch Tooltiplarni Sozlash
  */
+async function showBookingAudience(panel,days){
+  const note=panel.querySelector('p');
+  try{
+    const res=await fetch('/api/analytics/booking-bot?days='+days,{
+      headers:{Authorization:'Bearer '+localStorage.getItem('softech_access_token')},
+      cache:'no-store',signal:AbortSignal.timeout(8000)
+    });
+    const data=await res.json();
+    if(!res.ok||!data.success)throw Error();
+    const count=n=>Number(n).toLocaleString('ru-RU');
+    const metric=(label,n)=>`<div style="padding:10px;background:#111822;border-radius:12px">
+      <span style="color:#a9b8cc;font-size:12px">${label}</span>
+      <div style="font-weight:700;font-size:20px;color:#e5f4ff">${count(n)}</div></div>`;
+    const row=(label,n)=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:5px 0">
+      <span>${label}</span><b>${count(n)}</b></div>`;
+    note.remove();
+    panel.insertAdjacentHTML('beforeend',`
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0">
+        ${metric('Jami hisoblar',data.total)}${metric('Bugun faol',data.today)}
+        ${metric(days+' kunda faol',data.active)}${metric(days+' kunda yangi',data.fresh)}
+      </div>
+      <div style="font-size:13px;color:#cfdaeb">
+        ${row('Mijozlar',data.customers)}${row('Administratorlar',data.admins)}${row('Klub egalari',data.owners)}
+        ${row('Faqat /start bosganlar',data.start_only)}
+      </div>
+      <div style="border-top:1px solid #334155;margin-top:8px;padding-top:8px;color:#a9b8cc;font-size:12px;line-height:1.6">
+        Mini App’ni ochganlar · ${count(data.mini)} &nbsp; /start bosganlar · ${count(data.starts)}
+        <p>Bir Telegram hisobi bir marta sanaladi. Faollik /start va ilovaga kirish bo‘yicha, Toshkent vaqtida hisoblanadi.</p>
+        <details><summary>Rollar qanday hisoblanadi?</summary>
+          <p>Klub egasi, keyin administrator ustunlikka ega. Xodim sifatida bog‘lanmagan Mini App foydalanuvchilari mijoz hisoblanadi. Bron qilish shart emas. Rollar kassadan oxirgi olingan ma’lumotga asoslanadi.</p>
+        </details>
+        ${!data.configured?'<p style="color:#ffce85">Bot tokeni sozlanmagan.</p>':''}
+        ${!data.webhookSecret?'<p style="color:#ffce85">/start hisobi uchun Telegram webhook sozlang.</p>':''}
+      </div>`);
+  }catch{note.textContent='Bot statistikasi yuklanmadi. Bulut ulanishi va migratsiyani tekshiring.';}
+}
+
 function initCharts() {
   if (!analyticsState.data) return;
 

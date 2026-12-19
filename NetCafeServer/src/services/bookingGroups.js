@@ -35,7 +35,7 @@ export function previewGroupStart(db,actor,id,input,now=Date.now()){
   const quoteRevision=hash(items.map(p=>[p.bookingId,p.expectedRevision,p.quoteRevision]));
   return {plans,body:{success:true,groupId:id,items,count:items.length,quoteRevision,isPostpaid:items.every(p=>p.isPostpaid),
     price:sum(items,'price'),depositApplied:sum(items,'depositApplied'),additionalPayment:sum(items,'additionalPayment'),
-    cashRefundPending:sum(items,'cashRefundPending'),balanceRelease:sum(items,'balanceRelease')}};
+    cashRefundPending:sum(items,'cashRefundPending'),cardRefundPending:sum(items,'cardRefundPending'),balanceRelease:sum(items,'balanceRelease')}};
 }
 
 export function startBookingGroup(db,actor,id,input,now=Date.now()){

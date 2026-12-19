@@ -1,4 +1,5 @@
 import { runMoneyOperation } from './moneyOperations.js';
+import { onlineSettings, checkOnlineDesk, requestSeats } from './onlineBooking.js';
 import crypto from 'node:crypto';
 import {captureBookingFunds,bookingFunds,releaseBookingFunds} from './bookingFunds.js';
 import { assertBookingAvailability, bookingError, bookingInterval } from './bookingAvailability.js';
@@ -82,7 +83,7 @@ export function createFreeReservation(db, actor, input, now = Date.now()) {
   });
 }
 
-function writeReservation(db,actor,input,now,groupId) {
+function writeReservation(db,actor,input,now,groupId,vip=false) {
     // Check only new writes: a committed request must remain replayable while paused.
     if (!readBookingSettings(db, actor).creationEnabled)
       throw bookingError('Yangi bron qabul qilish vaqtincha to‘xtatilgan. Mavjud bronlar ishlashda davom etadi.', 409, 'BOOKING_CREATION_PAUSED');
@@ -95,23 +96,78 @@ function writeReservation(db,actor,input,now,groupId) {
     const interval = bookingInterval(input.startTime, input.endTime);
     if (interval.startMs < now) throw bookingError('O‘tgan vaqtga yangi bron yaratib bo‘lmaydi.');
     const { pc } = assertBookingAvailability(db, { clubId: actor.clubId, computerId: input.computerId,
-      start: interval.start, end: interval.end });
+      start: interval.start, end: interval.end, openEnded:vip });
     const { graceMinutes } = readBookingSettings(db, actor);
     if(graceMinutes<1)throw bookingError('Avval bron kutish vaqtini kamida 1 daqiqa qilib saqlang.');
-    const noShow = new Date(Math.min(interval.endMs, interval.startMs + graceMinutes * 60000)).toISOString();
+    const noShow = new Date(Math.min(vip?Infinity:interval.endMs, interval.startMs + graceMinutes * 60000)).toISOString();
     const result = db.prepare(`INSERT INTO bookings(club_id,computer_id,computer_ref,customer_name,customer_phone,
-      start_time,end_time,note,status,created_by,created_at,grace_minutes,no_show_at,booking_version)
-      VALUES(?,?,?,?,?,?,?,?,'CONFIRMED',?,?,?,?,2)`).run(actor.clubId, pc.pc_number, pc.id, name,
-        String(input.customerPhone ?? '').slice(0,60), interval.start, interval.end, String(input.note ?? '').slice(0,2000),
-        String(actor.id), new Date(now).toISOString(), graceMinutes, noShow);
+      start_time,end_time,note,status,created_by,created_at,grace_minutes,no_show_at,booking_version,is_vip)
+      VALUES(?,?,?,?,?,?,?,?,'CONFIRMED',?,?,?,?,2,?)`).run(actor.clubId, pc.pc_number, pc.id, name,
+        String(input.customerPhone ?? '').slice(0,60), interval.start, vip?noShow:interval.end, String(input.note ?? '').slice(0,2000),
+        String(actor.id), new Date(now).toISOString(), graceMinutes, noShow,Number(vip));
     const id=Number(result.lastInsertRowid);
     if(groupId)db.prepare('UPDATE bookings SET group_id=? WHERE id=? AND club_id=?').run(groupId,id,actor.clubId);
     let booking = bookingRow(db, actor.clubId, id);
     captureBookingFunds(db,booking,input.payment,actor,now);
     booking=bookingRow(db,actor.clubId,booking.id);
     audit(db, actor, 'BOOKING_CREATED', { bookingId: booking.id, computerId: pc.id,
-      startTime: booking.start_time, endTime: booking.end_time, graceMinutes, amount: 0,groupId,depositAmount:input.payment.amount }, now);
+      startTime: booking.start_time, endTime: vip?null:booking.end_time, vip, graceMinutes, amount: 0,groupId,depositAmount:input.payment.amount }, now);
     return {booking, funds:bookingFunds(db,booking)};
+}
+
+// Only the cashier can turn a request into a reservation. Both the decision
+// and the regular booking share the same immediate transaction and receipt.
+export function reviewOnlineBooking(db,actor,input,now=Date.now(),vipRate){
+  return request(db,actor,'BOOKING_ONLINE_REVIEW',input,()=>{
+    const {clubId}=actor;
+    if(input.action==='publish' && typeof input.enabled==='boolean'){
+      if(!['club_owner','superadmin'].includes(actor.role))throw bookingError('Faqat klub egasi to‘lov rekvizitini o‘zgartiradi.',403);
+      const old=db.prepare('SELECT * FROM online_booking_settings WHERE club_id=?').get(clubId);
+      const card=String(input.card||old?.card||'').replace(/ /g,'');
+      const recipient=String(input.recipient??old?.recipient??'').trim();
+      const deposit=input.deposit??old?.deposit;
+      if(!/^\d{16}$/.test(card)||recipient.length<2||recipient.length>70||!Number.isSafeInteger(deposit)||deposit<1||deposit>100000000)
+        throw bookingError('16 raqamli karta, egasi va musbat depozit summasini kiriting.');
+      if(old&&card!==old.card&&db.prepare("SELECT 1 FROM online_booking_requests WHERE club_id=? AND ((state='PAYMENT' AND deadline>?) OR state='WAITING')").get(clubId,now))
+        throw bookingError('Avval kutayotgan o‘tkazmalarni yakunlang.',409);
+      db.prepare(`INSERT INTO online_booking_settings(club_id,enabled,card,recipient,deposit) VALUES(?,?,?,?,?)
+        ON CONFLICT(club_id) DO UPDATE SET enabled=excluded.enabled,card=excluded.card,recipient=excluded.recipient,deposit=excluded.deposit`)
+        .run(clubId,Number(input.enabled),card,recipient,deposit);
+      audit(db,actor,'ONLINE_BOOKING_SETTINGS',{enabled:input.enabled},now);
+      return {status:200,body:{success:true,...onlineSettings(db,clubId)}};
+    }
+    if(!['approve','reject','returned'].includes(input.action)||!Number.isSafeInteger(input.id))throw bookingError('Amal noto‘g‘ri.');
+    const row=db.prepare('SELECT * FROM online_booking_requests WHERE club_id=? AND id=?').get(clubId,input.id);
+    if(!row||row.state!=='WAITING')throw bookingError('So‘rov holati o‘zgargan.',409);
+    if(input.amount!==row.deposit||input.checked!==true)throw bookingError('O‘tkazma va summani bankdan tekshiring.');
+    const ref=input.action==='reject'?null:String(input.reference??'').trim().toUpperCase();
+    if(ref!==null){
+      if(!/^[A-Z0-9_-]{5,64}$/.test(ref))throw bookingError('Bank operatsiyasi ID raqamini kiriting.');
+      if(db.prepare('SELECT 1 FROM online_booking_requests WHERE club_id=? AND bank_ref=?').get(clubId,ref))
+        throw bookingError('Ushbu o‘tkazma ishlatilgan.',409);
+    }
+    let reservation=null;
+    if(input.action==='approve'){
+      if(Date.parse(row.starts)<=now)throw bookingError('Vaqt o‘tgan. Pul tushgan bo‘lsa, avval qaytaring.',409);
+      const seats=requestSeats(db,row.id);
+      if(!seats.length||seats.reduce((n,s)=>n+s.deposit,0)!==row.deposit)throw bookingError('Depozit taqsimotini tekshiring.',409);
+      const groupId=seats.length>1?crypto.randomUUID():null;
+      for(const seat of seats){
+        const desk=checkOnlineDesk(db,clubId,seat.pc);
+        if(desk.pc_number!==seat.pc_number||desk.room!==seat.room)throw bookingError('Stol yoki xona o‘zgargan. Mijoz bilan bog‘laning.',409);
+        if(row.is_vip && !(vipRate?.(row.starts,desk.zone_id)>0))
+          throw bookingError('VIP Postpaid bu vaqtda mavjud emas. Pul tushgan bo‘lsa mijoz bilan bog‘laning.',409);
+        const b=writeReservation(db,actor,{computerId:seat.pc,customerName:row.name,customerPhone:row.phone,
+          startTime:row.starts,endTime:row.ends,payment:{kind:'CARD',amount:seat.deposit},note:'Telegram №'+row.id},now,groupId,!!row.is_vip).booking;
+        db.prepare('UPDATE online_booking_seats SET booking_id=? WHERE request_id=? AND pc=?').run(b.id,row.id,seat.pc);
+        reservation??=b;
+      }
+    }
+    const state=reservation?'APPROVED':input.action==='returned'?'RETURNED':'REJECTED',bookingId=reservation?.id??null;
+    db.prepare('UPDATE online_booking_requests SET state=?,booking_id=?,bank_ref=? WHERE id=? AND club_id=?').run(state,bookingId,ref,row.id,clubId);
+    audit(db,actor,'ONLINE_BOOKING_'+state,{request:row.id,bookingId,amount:row.deposit},now);
+    return {status:200,body:{success:true,state,bookingId}};
+  });
 }
 
 export function cancelFreeReservation(db, actor, input, now = Date.now()) {
@@ -163,9 +219,11 @@ export function confirmBookingCashRefund(db,actor,input,now=Date.now()) {
   return request(db,actor,'BOOKING_CASH_REFUND',input,()=>{
     const b=bookingRow(db,actor.clubId,input.bookingId),funds=bookingFunds(db,b);
     if(input.expectedRevision!==b.revision)throw bookingError('Bron o‘zgargan. Qayta yuklang.',409);
-    if(!funds.cashRefundPending || input.amount!==funds.cashRefundPending || input.confirmed!==true)
-      throw bookingError('Qaytariladigan naqd summa va pul berilganini tasdiqlang.',409);
-    const result=releaseBookingFunds(db,b,actor,now,{confirmCash:true});
+    const byCard=funds.source?.channel==='CARD';
+    const due=byCard?funds.cardRefundPending:funds.cashRefundPending;
+    if(!due || input.amount!==due || input.confirmed!==true || (byCard&&input.channel!=='CARD'))
+      throw bookingError('Qaytim summasini, usulini va pul qaytarilganini tasdiqlang.',409);
+    const result=releaseBookingFunds(db,b,actor,now,{confirmCash:!byCard,confirmCard:byCard});
     db.prepare('UPDATE bookings SET revision=revision+1 WHERE id=? AND club_id=?').run(b.id,b.club_id);
     return {status:200,body:{success:true,booking:bookingRow(db,b.club_id,b.id),funds:result}};
   });

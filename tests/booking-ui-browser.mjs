@@ -24,7 +24,7 @@ try{
    return {ok:true,status:200,json:async()=>data};};
  });
  for(const name of ['openStartModal','setStartMode','calcFromHours','calcFromPrice','calcFromEndTime','calcClientHours','closeModal','handleStartSession'])await page.addScriptTag({content:fn(name)});
- await page.addScriptTag({path:'NetCafeServer/public/money-requests.js'});await page.addScriptTag({path:'NetCafeServer/public/booking-ui.js'});
+ await page.addScriptTag({path:'NetCafeServer/public/booking-moves.js'});await page.addScriptTag({path:'NetCafeServer/public/money-requests.js'});await page.addScriptTag({path:'NetCafeServer/public/booking-ui.js'});
  await page.evaluate(()=>BookingUI.load());
  // Main PC action must not depend on a historical day/filter/page in Booking UI.
  await page.evaluate(async()=>{computersData[0].upcomingBooking={id:1,isCurrent:true};const d=document.getElementById('bookingDate');d.value='2020-01-01';d.dispatchEvent(new Event('change'));await startSessionFromBookingDirect('a');});
@@ -35,6 +35,57 @@ try{
  await page.waitForFunction(()=>!document.getElementById('btnSubmitStart').disabled);await page.evaluate(()=>handleStartSession({preventDefault(){}}));
  assert.equal(await page.evaluate(()=>BookingUI.active),false);assert.equal(await page.evaluate(()=>calls.filter(c=>c.path?.endsWith('/check-in')).length),1);
  const started=await page.evaluate(()=>calls.find(c=>c.path?.endsWith('/check-in')).body);assert.equal(started.expectedRevision,1);assert.equal(started.quoteRevision,'quote-endtime');assert.ok(started.requestId);
+ // Advance the server clock across reminders without changing the computer clock.
+ await page.addScriptTag({path:'NetCafeServer/public/booking-reminders.js'});
+ await page.addScriptTag({content:fn('setDurationInputUnit')});
+ await page.evaluate(()=>{
+   window.originalRow={...row};
+   const anchor=new Date();anchor.setHours(16,0,0,0);
+   window.remindAt=(offset,extra=[])=>{
+     const r={id:1,revision:1,computerName:'PC-05',name:'Azizbek',phone:'+998 90 000 00 00',deposit:15000,
+        start:anchor.toISOString(),end:new Date(+anchor+7200000).toISOString(),deadline:new Date(+anchor+600000).toISOString()};
+     BookingReminders.sync({now:+anchor+offset*60000,rows:[r,...extra.map(id=>({...r,id,computerName:'PC-0'+id}))]});
+   };
+   remindAt(-15);
+ });
+ const reminder=page.locator('#bookingReminders');
+ assert.match(await reminder.innerText(),/15 daqiqa/);
+ assert.equal(await reminder.locator('[data-action=start]').count(),1);
+ await reminder.locator('[data-action=dismiss]').click();
+ await page.evaluate(()=>remindAt(-14));assert.ok(await reminder.isHidden());
+ await page.evaluate(()=>remindAt(-5));assert.match(await reminder.innerText(),/Erta ochish/);
+ await reminder.locator('[data-action=later]').click();assert.ok(await reminder.isHidden());
+ await page.evaluate(()=>remindAt(0,[6]));assert.match(await reminder.innerText(),/Bron vaqti keldi/);
+ await reminder.locator('[data-action=next]').click();assert.match(await reminder.innerText(),/PC-06/);
+ await page.evaluate(()=>remindAt(0));
+ await reminder.screenshot({path:'.test-output/cashier-reminder.png'});
+ await reminder.locator('[data-action=later]').click();
+ await page.evaluate(()=>remindAt(4));assert.ok(await reminder.isHidden());
+ await page.evaluate(()=>remindAt(5.1));assert.ok(await reminder.isVisible());
+ await reminder.locator('[data-action=cancel]').click();
+ await page.locator('#bookingDialog [data-close]').click();
+ await page.evaluate(()=>remindAt(10));assert.ok(await reminder.isHidden());
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path?.endsWith('/check-in')).length),1);
+ await page.evaluate(()=>{
+   const at=Date.now()+23*60000;
+   Object.assign(row,{status:'CONFIRMED',startTime:new Date(at).toISOString(),endTime:new Date(at+7200000).toISOString(),
+     noShowAt:new Date(at+600000).toISOString(),canCheckInFrom:new Date(at-300000).toISOString()});
+   remindAt(-4);
+ });
+ await reminder.locator('[data-action=start]').click();
+ await page.locator('[data-length]').click();
+ await page.waitForFunction(()=>currentStartMode==='hours'&&document.getElementById('inputMinutes').value==='120');
+ await page.locator('[data-until]').click();
+ assert.equal(await page.evaluate(()=>currentStartMode),'endtime');
+ await page.evaluate(async()=>{
+   closeModal('startSessionModal');BookingReminders.clear();
+   Object.assign(row,{vip:true,endTime:null});await startSessionFromBooking(row.id);
+ });
+ await page.waitForFunction(()=>currentStartMode==='postpaid'&&!document.getElementById('btnSubmitStart').disabled);
+ assert.ok(await page.locator('#startTab-hours').isDisabled());
+ await page.evaluate(()=>{closeModal('startSessionModal');row=originalRow;});
+ assert.ok(await page.locator('#startTab-hours').isEnabled());
+ console.log('PASS reminders at 15/5/due, snooze, multiple PCs, cancellation prompt, early choices and VIP mode');
  // Reopening the ordinary modal must not inherit the booking ID or deposit.
  await page.evaluate(()=>{window.calcFromHours=()=>{};openStartModal('b','PC-02');});assert.equal(await page.evaluate(()=>BookingUI.active),false);await page.evaluate(()=>closeModal('startSessionModal'));
  await page.locator('#bookingCreate').click();await page.locator('#bookingDialog [name=customerName]').fill('Test');await page.locator('#bookingDialog [name=kind]').selectOption('CASH');await page.locator('#bookingDialog [name=amount]').fill('4000');
@@ -49,7 +100,9 @@ try{
 
  // Group creation from desktop selection and server-valued allocation.
  await page.evaluate(async()=>{window.groupId='00000000-0000-4000-8000-000000000001';window.groupRows=[{...row,id:11,groupId,status:'CONFIRMED',computerRef:'a',computerName:'PC-01'},{...row,id:12,groupId,status:'CONFIRMED',computerRef:'b',computerName:'PC-02'}];const original=fetch;window.fetch=async(path,options={})=>{const body=options.body?JSON.parse(options.body):null;let data;
-  if(path==='/api/bookings/allocation-preview')data={count:2,totalDeposit:6000,allocations:[{computerId:'a',computerName:'PC-01',deposit:3000},{computerId:'b',computerName:'PC-02',deposit:3000}]};
+  if(path==='/api/bookings/move-preview')data={quoteRevision:'verified-price',deposit:6000,additionalPayment:14000,items:body.entries.map((x,i)=>({from:i+1,to:i+3,oldPrice:8000,price:10000,deposit:3000,room:'VIP',additionalPayment:7000}))};
+  else if(path==='/api/bookings/move'){window.approvedMove=body;data={success:true,requestId:body.requestId};}
+  else if(path==='/api/bookings/allocation-preview')data={count:2,totalDeposit:6000,allocations:[{computerId:'a',computerName:'PC-01',deposit:3000},{computerId:'b',computerName:'PC-02',deposit:3000}]};
   else if(path.startsWith('/api/bookings?'))data={bookings:groupRows,serverNow:Date.now(),page:{date:row.startTime.slice(0,10),offset:0,limit:100,total:2},timeZone:'Asia/Tashkent'};
   else if(path.includes('/booking-groups/')&&path.endsWith('check-in-preview'))data={count:2,price:20000,depositApplied:6000,additionalPayment:14000,quoteRevision:'group-q',items:groupRows.map(b=>({bookingId:b.id,computerName:b.computerName,price:10000,depositApplied:3000,additionalPayment:7000}))};
   else if(path.includes('/booking-groups/')&&path.endsWith('/check-in')){groupRows.forEach(b=>b.status='ACTIVE');data={success:true,requestId:body.requestId};}
@@ -59,6 +112,24 @@ try{
  await page.locator('#bookingDialog [name=kind]').selectOption('CASH');await page.locator('#bookingDialog [name=amount]').fill('6000');await page.locator('#bookingDialog [name=customerName]').fill('Group guest');
  await page.waitForFunction(()=>document.getElementById('bookingAllocation').textContent.includes('3'));await page.locator('#bookingDialog').screenshot({path:'.test-output/booking-group-desktop-create.png'});await page.locator('#bookingDialog [type=submit]').click();await page.waitForFunction(()=>!document.getElementById('bookingDialog').open);
  assert.deepEqual(await page.evaluate(()=>calls.filter(c=>c.path==='/api/bookings'&&c.body).at(-1).body.computerIds),['a','b']);
+ await page.evaluate(()=>computersData.push({id:'c',pcNumber:3,name:'PC-03',roomName:'VIP'},{id:'d',pcNumber:4,name:'PC-04',roomName:'VIP'}));
+ await page.locator('[data-move-group]').click();
+ const move=page.locator('#seatChange');
+ await move.locator('[data-target="0"]').selectOption('c');
+ await move.locator('[data-target="1"]').selectOption('c');
+ await move.locator('[data-next]').click();assert.match(await move.locator('[role=alert]').innerText(),/alohida/);
+ await move.locator('[data-target="1"]').selectOption('d');
+ await move.locator('[name=action]').selectOption('start');await move.locator('[name=timing]').selectOption('duration');
+ await move.locator('[data-next]').click();await move.locator('.bill').waitFor();
+ assert.match(await move.locator('.bill').innerText(),/14.000/);
+ await move.screenshot({path:'.test-output/booking-move.png'});
+ await move.locator('[data-pick="1"]').uncheck();assert.equal(await move.locator('.bill').count(),0);
+ await move.locator('[data-pick="1"]').check();
+ await move.locator('[data-next]').click();await move.locator('.bill').waitFor();await move.locator('[data-next]').click();
+ await move.waitFor({state:'hidden'});
+ const moved=await page.evaluate(()=>window.approvedMove);
+ assert.equal(moved.quoteRevision,'verified-price');assert.ok(moved.requestId);
+ assert.deepEqual(moved.entries.map(x=>x.to),['c','d']);
  await page.locator('[data-group-start]').click();await page.waitForFunction(()=>document.getElementById('bookingQuote').textContent.includes('PC-02')&&!document.getElementById('btnSubmitStart').disabled);await page.locator('#bookingCheckinInfo').screenshot({path:'.test-output/booking-group-desktop-quote.png'});
  await page.evaluate(()=>handleStartSession({preventDefault(){}}));assert.deepEqual(await page.evaluate(()=>calls.find(c=>c.path?.includes('/booking-groups/')&&c.path.endsWith('/check-in')).body.expectedRevisions),{'11':1,'12':1});
  await page.locator('[data-group-checkout]').click();await page.locator('#bookingDialog [name=paymentMethod]').selectOption('CARD');assert.equal(await page.locator('#groupBillPreview .booking-total').count(),2);assert.match(await page.locator('#groupBillPreview .booking-total').first().innerText(),/16.*000/);await page.locator('#bookingDialog [name=paymentMethod]').selectOption('CASH');await page.locator('#bookingDialog [type=submit]').click();await page.waitForFunction(()=>document.querySelector('#bookingDialog h2')?.textContent==='Yakuniy hisob');assert.match(await page.locator('#bookingDialog .booking-total').innerText(),/14.*000/);await page.locator('#bookingDialog').screenshot({path:'.test-output/booking-group-desktop-checkout.png'});
@@ -87,6 +158,14 @@ try{
  await mobile.evaluate(async()=>{const {createOperatorTools}=await import('/operator-tools.js');tools=createOperatorTools({state,remote,modal,esc:s=>String(s??'').replace(/</g,'&lt;'),money:n=>n+' UZS',notice:e=>{throw Error(e);},can:()=>true,refresh:()=>{}});tools.renderMenu();});
  await mobile.locator('[data-operation=bookings]').click();await mobile.locator('#newBooking').click();await mobile.locator('[name=computerIds][value=a]').check();await mobile.locator('[name=computerIds][value=b]').check();await mobile.locator('[name=kind]').selectOption('CASH');await mobile.locator('[name=amount]').fill('6000');await mobile.locator('[name=customerName]').fill('Group guest');await mobile.waitForFunction(()=>document.getElementById('bookingAllocation').textContent.includes('3000'));await mobile.locator('#dialog').screenshot({path:'.test-output/booking-group-mobile-create.png'});await mobile.locator('#actionSubmit').click();
  assert.deepEqual(await mobile.evaluate(()=>calls.filter(c=>c.path==='/api/bookings').at(-1).body.computerIds),['a','b']);
+ await mobile.locator('[data-move-group]').click();
+ const moveDialog=mobile.locator('#seatChange[open]');
+ await moveDialog.waitFor({timeout:5000});
+ assert.equal(await moveDialog.locator('[data-pick]:checked').count(),2);
+ await moveDialog.locator('[data-pick="0"]').uncheck();
+ assert.equal(await moveDialog.locator('[data-target="0"]').isDisabled(),true);
+ assert.equal(await moveDialog.locator('[data-target="1"]').isEnabled(),true);
+ await moveDialog.locator('[data-close]').click();
  await mobile.locator('[data-group-start]').click();await mobile.waitForFunction(()=>document.getElementById('sessionQuote').textContent.includes('PC-02')&&!document.getElementById('actionSubmit').disabled);await mobile.locator('#dialog').screenshot({path:'.test-output/booking-group-mobile-quote.png'});await mobile.locator('#actionSubmit').click();
  assert.deepEqual(await mobile.evaluate(()=>calls.find(c=>c.path.includes('/booking-groups/')&&c.path.endsWith('/check-in')).body.expectedRevisions),{'11':2,'12':2});
  await mobile.locator('[data-group-close]').click();await mobile.locator('[name=paymentMethod]').selectOption('CARD');assert.equal(await mobile.locator('#groupBillPreview .booking-total').count(),2);assert.equal(await mobile.locator('#groupBillPreview .booking-total').first().innerText(),'16000 UZS');await mobile.locator('[name=paymentMethod]').selectOption('CASH');await mobile.locator('#actionSubmit').click();await mobile.waitForFunction(()=>document.querySelector('#dialog .booking-total')?.textContent==='14000 UZS'&&document.getElementById('dialog').open);await mobile.locator('#dialog').screenshot({path:'.test-output/booking-group-mobile-checkout.png'});assert.deepEqual(errors,[]);

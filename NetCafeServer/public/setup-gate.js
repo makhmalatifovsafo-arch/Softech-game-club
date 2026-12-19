@@ -62,15 +62,22 @@
     try{
       const response=await fetch('/api/setup/status',{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(8000)});
       const state=await response.json().catch(()=>({}));
-      if(!response.ok)throw Error(reasons[state.code] || (response.status===401?'Kirish muddati tugagan. Qayta kiring.':
+      if(!response.ok)throw Object.assign(Error(reasons[state.code] || (response.status===401?'Kirish muddati tugagan. Qayta kiring.':
         response.status>=500?'Server yoki lokal bazani tekshirib bo‘lmadi. Diagnostikani oching.':
-        state.error||'Foydalanuvchi vakolati yetarli emas.'));
+        state.error||'Foydalanuvchi vakolati yetarli emas.')),{temporary:response.status>=500&&!reasons[state.code]});
       if(id!==epoch||localStorage.getItem('softech_token')!==token)return false;
-      if(state.required===false){hide();window.softechSetupStatus=state;window.softechSetupReady=true;return true;}
+      if(state.required===false){attempts=0;hide();window.softechSetupStatus=state;window.softechSetupReady=true;return true;}
       if(state.required!==true)throw Error('Klub tayyorligini aniqlab bo‘lmadi.');
       if(user.role==='club_owner'){location.replace('/club-setup.html');return false;}
       show('Menejer klubni sozlamoqda. Xonalar, tariflar va clientlar tayyor bo‘lgach kassa avtomatik ochiladi.',retry);
-    }catch(error){if(id!==epoch)return false;show(navigator.onLine===false?'Internet aloqasi yo‘q.':error.name==='TimeoutError'||error.name==='TypeError'?'Lokal server javob bermayapti.':error.message,retry);return false;}
+    }catch(error){
+      if(id!==epoch||localStorage.getItem('softech_token')!==token)return false;
+      const transport=error.name==='TimeoutError'||error.name==='TypeError'||error.name==='AbortError';
+      const message=transport?'Lokal server javob bermayapti.':error.message;
+      const again=(transport||error.temporary)&&attempts<6;
+      show(message+(again?' 5 soniyadan keyin avtomatik qayta tekshiriladi.':''),retry);
+      if(!again)return false;
+    }
     if(++attempts<=6)timer=setTimeout(retry,5000);return false;
   }
   window.SoftechSetupGate={check};

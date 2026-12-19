@@ -111,9 +111,11 @@ public partial class LockWindow : Window, INotifyPropertyChanged
 
     private Border? _bookingPanel;
     private bool _bookingReserved;
+    private bool _licenseLocked;
     public void SetBookingReserved(bool reserved)
     {
         _bookingReserved = reserved;
+        if (_licenseLocked) reserved = false;
         if (_bookingPanel == null && CardBorder.Parent is Grid parent)
         {
             var text = new StackPanel { Margin = new Thickness(30) };
@@ -320,9 +322,11 @@ public partial class LockWindow : Window, INotifyPropertyChanged
     {
         Dispatcher.Invoke(() =>
         {
-            TxtServerStatus.ToolTip = warning;
-            TxtDeskNotice.Text = warning==null ? "GAME CLUB" : "Logotipni 5 marta bosing";
-            TxtDeskNotice.ToolTip = warning;
+            string hint = warning ?? (isConnected ? "Kassa bilan aloqa bor." : "Kassaga qayta ulanish avtomatik davom etadi. Mahalliy tarmoqni tekshiring.");
+            TxtServerStatus.ToolTip = hint;
+            TxtDeskNotice.Text = warning != null ? "Logotipni 5 marta bosing" :
+                isConnected ? "GAME CLUB" : "Kassaga ulanmoqda…";
+            TxtDeskNotice.ToolTip = hint;
             if (isConnected)
             {
                 PillServerStatus.Background = (SolidColorBrush)new BrushConverter().ConvertFrom("#122B1E")!;
@@ -613,8 +617,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
 
     private void SubmitLogin()
     {
-        if (_bookingReserved) return;
-        if (!BtnLogin.IsEnabled) return;
+        if (_bookingReserved || _licenseLocked || !BtnLogin.IsEnabled) return;
         string login = NormalizeLogin(TxtPhone.Text);
         string password = _isPasswordRevealed ? TxtPasswordPlain.Text : TxtPassword.Password;
 
@@ -663,6 +666,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
         Dispatcher.Invoke(() =>
         {
             _loginTimeout?.Stop();
+            if (_licenseLocked) return;
             TxtError.Text = message;
             BorderError.Visibility = Visibility.Visible;
             BtnLogin.IsEnabled = true;
@@ -700,7 +704,10 @@ public partial class LockWindow : Window, INotifyPropertyChanged
     {
         Dispatcher.Invoke(() =>
         {
-            TxtError.Text = string.IsNullOrWhiteSpace(message) 
+            _licenseLocked = true;
+            _loginTimeout?.Stop();
+            if (_bookingReserved) SetBookingReserved(true);
+            TxtError.Text = string.IsNullOrWhiteSpace(message)
                 ? "DIQQAT: Dastur litsenziyasi to'xtatildi. Qayta faollashtirish uchun ta'minotchi bilan bog'laning: +998 95 222 06 44, +998 99 563 45 16" 
                 : message;
             BorderError.Visibility = Visibility.Visible;
@@ -759,6 +766,11 @@ public partial class LockWindow : Window, INotifyPropertyChanged
         Dispatcher.Invoke(() =>
         {
             HideSessionBarNotice();
+            if (_licenseLocked)
+            {
+                _licenseLocked = false;
+                if (_bookingReserved) SetBookingReserved(true);
+            }
             _loginTimeout?.Stop();
             TxtPhone.Clear();
             TxtPassword.Clear();

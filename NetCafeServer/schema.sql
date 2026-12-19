@@ -176,7 +176,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     cancelled_at TEXT,
     cancellation_reason TEXT,
     booking_version INTEGER NOT NULL DEFAULT 1,
-    payment_kind TEXT NOT NULL DEFAULT 'NONE' CHECK(payment_kind IN ('NONE','CASH','BALANCE')),
+    payment_kind TEXT NOT NULL DEFAULT 'NONE' CHECK(payment_kind IN ('NONE','CASH','BALANCE','CARD')),
     FOREIGN KEY (club_id) REFERENCES clubs(id) ON DELETE CASCADE
 );
 
@@ -372,7 +372,7 @@ CREATE TABLE IF NOT EXISTS booking_funds(
     id INTEGER PRIMARY KEY AUTOINCREMENT, club_id INTEGER NOT NULL,
     booking_id INTEGER NOT NULL REFERENCES bookings(id),
     kind TEXT NOT NULL CHECK(kind IN ('CAPTURE','APPLY','REFUND')),
-    channel TEXT NOT NULL CHECK(channel IN ('CASH','BALANCE')),
+    channel TEXT NOT NULL CHECK(channel IN ('CASH','BALANCE','CARD')),
     user_id INTEGER REFERENCES users(id), amount INTEGER NOT NULL CHECK(amount>0),
     session_id TEXT, actor_id TEXT NOT NULL, created_at TEXT NOT NULL,
     UNIQUE(booking_id,kind), CHECK(channel<>'BALANCE' OR user_id IS NOT NULL));

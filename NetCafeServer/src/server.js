@@ -1,6 +1,6 @@
 import { listBookingRows } from './services/bookingList.js';
 import { deliverScreenMessage } from './services/screenMessages.js';
-import { sendReservationState } from './services/bookingPresentation.js';
+import { sendReservationState, upcomingReminders } from './services/bookingPresentation.js';
 import { localLoginThrottle } from './services/loginThrottle.js';
 import { ClubSetupDrafts, evaluateSetupDraft, setupLiveClients } from './services/clubSetup.js';
 import { roomTariffState, saveRoomTariffs } from './services/roomTariffs.js';
@@ -24,14 +24,18 @@ import { hasPerpetualLicense } from './services/offlinePolicy.js';
 import { autoWakeComputer } from './services/autoWake.js';
 import { normalizeMacAddress } from './services/macAddress.js';
 import { MobileAgent } from './services/mobileAgent.js';
+import { bookingStaff, handleBookingBot, pairCashier, nextBookingAlert, acknowledgeBookingAlert } from './services/bookingBot.js';
+import { onlineQueue, onlineSettings } from './services/onlineBooking.js';
+import { reviewOnlineBooking } from './services/bookingFoundation.js';
 import { MobileSnapshotSync } from './services/mobileSnapshotSync.js';
 import { OptionalService } from './services/optionalService.js';
 import { mobileCloudUser } from './services/mobileCloudSession.js';
 import { getSession as mobileStaffSession, destroySession as mobileLogout } from './auth.js';
 import { readBookingSettings, saveBookingSettings, createFreeReservation, cancelFreeReservation, expireFreeReservations, confirmBookingCashRefund,reservationAllocation } from './services/bookingFoundation.js';
+import {bookingMove} from './services/bookingMoves.js';
 import {previewGroupStart,startBookingGroup,previewGroupCheckout,checkoutBookingGroup} from './services/bookingGroups.js';
 import {bookingFunds} from './services/bookingFunds.js';
-import { assertBookingAvailability } from './services/bookingAvailability.js';
+import { assertBookingAvailability, ARRIVAL_HINT_MS } from './services/bookingAvailability.js';
 import { prepareCashierSession, cashierSessionQuote, startCashierSession } from './services/cashierSessionStart.js';
 import { startMemberSession, isMemberSession, settleMemberUsage, freezePrepaidRates, prepaidRefund } from './services/memberBilling.js';
 import { confirmClientBarOrder, payPendingBarOrder } from './services/clientBarOrders.js';
@@ -142,7 +146,7 @@ function handleRequest(req, res) {
   }
 
   const url = new URL(req.url || '/', `http://${req.headers.host}`);
-  if(mutating && url.pathname!=='/api/sessions/start-preview' && /^\/api\/(sessions\/|bar\/|clients\/topup|shifts\/|bookings)/.test(url.pathname)){
+  if(mutating && url.pathname!=='/api/bookings/move-preview' && url.pathname!=='/api/sessions/start-preview' && /^\/api\/(sessions\/|bar\/|clients\/topup|shifts\/|bookings)/.test(url.pathname)){
     res.once('finish',()=>{if(res.statusCode<400)mobileSnapshots.requestSoon();});
   }
 
@@ -1716,7 +1720,7 @@ function handleRequest(req, res) {
       const pcBookings = activeBookings.filter(b => b.club_id===pc.club_id && b.computer_ref===pc.id && !b.needs_review && !b.session_id && Date.parse(b.no_show_at)>now).sort((a,b)=>Date.parse(a.start_time)-Date.parse(b.start_time));
       const b=pcBookings[0];
       if(b){const diffMinutes=Math.floor((Date.parse(b.start_time)-now)/60000),isCurrent=now>=Date.parse(b.start_time);
-        upcomingBooking={id:b.id,revision:b.revision,customerName:b.customer_name,startTime:b.start_time,endTime:b.end_time,status:b.status,diffMinutes,isCurrent,isImminent:isCurrent||diffMinutes<=15};}
+        upcomingBooking={id:b.id,revision:b.revision,customerName:b.customer_name,startTime:b.start_time,endTime:b.is_vip?null:b.end_time,status:b.status,diffMinutes,isCurrent,vip:!!b.is_vip,canCheckIn:now>=Date.parse(b.start_time)-ARRIVAL_HINT_MS,isImminent:isCurrent||diffMinutes<=15};}
 
       const isClientWsConnected = ClientManager.clients.get(pc.id)?.socket?.readyState === WebSocket.OPEN;
       const isOnlineVal = isClientWsConnected ? 1 : 0;
@@ -1966,16 +1970,18 @@ function handleRequest(req, res) {
   // POST /api/sessions/start (Qayta ishlangan: Hours, Price, VIP Postpaid, Client Base, Tenant Scoped)
   // Read-only quote using the same clock, room and pricing engine as session start.
   const bookingGroupAction=url.pathname.match(/^\/api\/booking-groups\/([a-f0-9-]{36})\/(check-in-preview|check-in|checkout-preview|checkout)$/);
-  if(bookingGroupAction&&req.method==='POST'){
+  const moveAction=['/api/bookings/move','/api/bookings/move-preview'].includes(url.pathname);
+  if((bookingGroupAction||moveAction)&&req.method==='POST'){
     if(!authenticate(req,res,{roles:['superadmin','club_owner','administrator'],permission:'session:manage'}))return;
-    const actor={...req.user,clubId:req.user.clubId||1},[,groupId,action]=bookingGroupAction;
-    if(action==='check-in'&&(CloudLicenseService.isBlocked()||!LicenseManager.isOperational())){sendJson(res,403,{error:'Litsenziya faol emas.'});return;}
+    const actor={...req.user,clubId:req.user.clubId||1},[,groupId,action]=bookingGroupAction||[null,null,url.pathname.endsWith('-preview')?'move-preview':'move'];
+    if((action==='check-in'||moveAction)&&(CloudLicenseService.isBlocked()||!LicenseManager.isOperational())){sendJson(res,403,{error:'Litsenziya faol emas.'});return;}
     readBody(req,async input=>{
       let committed;
       try{
+        if(action==='move-preview'){sendJson(res,200,bookingMove(db,actor,input,true));return;}
         if(action==='check-in-preview'){sendJson(res,200,previewGroupStart(db,actor,groupId,input).body);return;}
         if(action==='checkout-preview'){sendJson(res,200,previewGroupCheckout(db,actor,groupId));return;}
-        committed=action==='check-in'?startBookingGroup(db,actor,groupId,input):checkoutBookingGroup(db,actor,groupId,input);
+        committed=moveAction?bookingMove(db,actor,input,false):action==='check-in'?startBookingGroup(db,actor,groupId,input):checkoutBookingGroup(db,actor,groupId,input);
         if(!committed.replayed){
           for(const notify of committed.afterCommit||[])try{notify();}catch(error){console.warn('[Booking group notification]',error.message);}
           for(let i=0;i<(committed.plans||[]).length;i++){
@@ -3123,6 +3129,22 @@ function handleRequest(req, res) {
   // ==========================================================================
 
   // 4. GET /api/bookings & POST /api/bookings
+  if(url.pathname==='/api/bookings/online' && ['GET','POST'].includes(req.method)){
+    if(!authenticate(req,res,{roles:['superadmin','club_owner','administrator'],permission:'session:manage'}))return;
+    const actor={...req.user,clubId:req.user.clubId??1};
+    res.setHeader('Cache-Control','no-store');
+    if(req.method==='GET')return sendJson(res,200,{...onlineQueue(db,actor.clubId,Date.now(),actor),
+      reminders:upcomingReminders(db,actor.clubId),cloudId:Number(LicenseManager.licenseData?.clubId)||null});
+    readBody(req,body=>{
+      try{
+        if(['pair','unlink'].includes(body.action))return sendJson(res,200,pairCashier(db,actor,body.action));
+        const result=reviewOnlineBooking(db,actor,body,Date.now(),onlineVipRate);
+        if(!result.replayed)broadcastAdminUpdate();
+        sendJson(res,result.status,result.body);
+      }catch(error){sendJson(res,error.statusCode||500,{error:error.statusCode?error.message:'So‘rovni tekshirib bo‘lmadi.'});}
+    });
+    return;
+  }
   if(url.pathname==='/api/bookings/allocation-preview'&&req.method==='POST'){
     if(!authenticate(req,res,{roles:['superadmin','club_owner','administrator'],permission:'session:manage'}))return;
     readBody(req,input=>{try{sendJson(res,200,{success:true,...reservationAllocation(db,{...req.user,clubId:req.user.clubId||1},input)});}
@@ -3166,7 +3188,7 @@ function handleRequest(req, res) {
         customerName: b.customer_name || 'Noma\'lum',
         customerPhone: b.customer_phone || '',
         startTime: b.start_time,
-        endTime: b.end_time,
+        endTime: b.is_vip?null:b.end_time, vip:!!b.is_vip, canCheckInFrom:b.created_at,
         note: b.note || '',
         status: b.status || 'CONFIRMED',
         createdBy: b.created_by,
@@ -3913,7 +3935,25 @@ function getLocalLanIps() {
   return results;
 }
 
-const mobileOptions={db,getLicense:()=>LicenseManager.getSignedLicense(),getCloudUrl:()=>LicenseManager.cloudUrl,isOperational:()=>LicenseManager.isOperational()&&!CloudLicenseService.isBlocked(),localPort:PORT};
+function onlineVipRate(start,zone){
+  const settings=getClubSettings(1);
+  if(!settings.vip_enabled)return null;
+  try{
+    const rate=requireRateForMoment(new Date(start),true,1,zone);
+    if(rate.isVipPostpaidAllowed===false)return null;
+    const hourly=Number(settings.vip_pricing_mode==='CUSTOM'?settings.vip_custom_price:rate.pricePerHour);
+    return Number.isFinite(hourly)&&hourly>0?hourly:null;
+  }catch{return null;}
+}
+const mobileOptions={db,getLicense:()=>LicenseManager.getSignedLicense(),getCloudUrl:()=>LicenseManager.cloudUrl,isOperational:()=>LicenseManager.isOperational()&&!CloudLicenseService.isBlocked(),localPort:PORT,
+  bookingStaff:()=>bookingStaff(db),
+  nextBookingAlert:()=>nextBookingAlert(db),acknowledgeBookingAlert:id=>acknowledgeBookingAlert(db,id),
+  onlineBooking:()=>!updateProbation.pending&&onlineSettings(db,1).accepting,
+  playerBooking:(player,body)=>{
+    if(updateProbation.pending||ServerUpdater.applying)throw Object.assign(Error('Kassa yangilanmoqda.'),{statusCode:503});
+    return handleBookingBot(db,player,body,{notify:broadcastAdminUpdate,vipRate:onlineVipRate,
+      price:(start,end,zone)=>calculateIntervalPrice(start,end,false,1,zone).totalAmount});
+  }};
 const mobileAgent = new OptionalService('Mobile relay', () => new MobileAgent({...mobileOptions,staffSession:mobileStaffSession,logout:mobileLogout,onMutation:()=>mobileSnapshots.flush(),resolveCloudSession:async grant=>{
   let user=mobileCloudUser(db,grant,LicenseManager.licenseData);
   if(!user){await CloudLicenseService.syncStaffAccounts();user=mobileCloudUser(db,grant,LicenseManager.licenseData);}

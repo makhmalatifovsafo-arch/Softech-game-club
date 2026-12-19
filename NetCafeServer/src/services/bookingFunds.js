@@ -9,7 +9,7 @@ export function initializeBookingFunds(db) {
     id INTEGER PRIMARY KEY AUTOINCREMENT, club_id INTEGER NOT NULL,
     booking_id INTEGER NOT NULL REFERENCES bookings(id),
     kind TEXT NOT NULL CHECK(kind IN ('CAPTURE','APPLY','REFUND')),
-    channel TEXT NOT NULL CHECK(channel IN ('CASH','BALANCE')),
+    channel TEXT NOT NULL CHECK(channel IN ('CASH','BALANCE','CARD')),
     user_id INTEGER REFERENCES users(id), amount INTEGER NOT NULL CHECK(amount>0),
     session_id TEXT, actor_id TEXT NOT NULL, created_at TEXT NOT NULL,
     UNIQUE(booking_id,kind), CHECK(channel<>'BALANCE' OR user_id IS NOT NULL));
@@ -44,8 +44,9 @@ export function bookingFunds(db,booking) {
   const refunded=rows.filter(r=>r.kind==='REFUND').reduce((n,r)=>n+r.amount,0);
   const held=(source?.amount||0)-applied-refunded;
   if(held<0)throw bookingError('Bron depozitini tekshirish kerak.',409);
-  return {source,applied,refunded,held,cashRefundPending:source?.channel==='CASH' &&
-    (booking.session_id||['CANCELLED','NO_SHOW'].includes(booking.status))?held:0};
+  const due=booking.session_id||['CANCELLED','NO_SHOW'].includes(booking.status);
+  return {source,applied,refunded,held,cashRefundPending:source?.channel==='CASH' && due?held:0,
+    ...(source?.channel==='CARD'?{cardRefundPending:due?held:0}:{})};
 }
 
 function event(db,b,kind,source,amount,actor,now,sessionId=null) {
@@ -59,7 +60,7 @@ function event(db,b,kind,source,amount,actor,now,sessionId=null) {
 
 export function captureBookingFunds(db,b,payment,actor,now) {
   if(!payment||payment.kind==='NONE')return;
-  if(!['CASH','BALANCE'].includes(payment.kind)||!Number.isSafeInteger(payment.amount)||payment.amount<=0||payment.amount>100000000)
+  if(!['CASH','BALANCE','CARD'].includes(payment.kind)||!Number.isSafeInteger(payment.amount)||payment.amount<=0||payment.amount>100000000)
     throw bookingError('Depozit naqd yoki balansdan, 1–100 000 000 so‘m bo‘lishi kerak.');
   let userId=null;
   if(payment.kind==='BALANCE'){
@@ -71,10 +72,11 @@ export function captureBookingFunds(db,b,payment,actor,now) {
   event(db,b,'CAPTURE',{channel:payment.kind,user_id:userId},payment.amount,actor,now);
 }
 
-export function releaseBookingFunds(db,b,actor,now,{confirmCash=false}={}) {
+export function releaseBookingFunds(db,b,actor,now,{confirmCash=false,confirmCard=false}={}) {
   const state=bookingFunds(db,b);
   if(!state.held)return state;
   if(state.source.channel==='CASH'&&!confirmCash)return state;
+  if(state.source.channel==='CARD'&&!confirmCard)return state;
   if(state.source.channel==='BALANCE' && db.prepare('UPDATE users SET balance=balance+? WHERE id=? AND club_id=?')
     .run(state.held,state.source.user_id,b.club_id).changes!==1)throw bookingError('Depozit egasining hisobi topilmadi.',409);
   event(db,b,'REFUND',state.source,state.held,actor,now);
@@ -88,7 +90,7 @@ export function bookingFundingQuote(db,b,price,isPostpaid) {
   if(f.applied||f.refunded)throw bookingError('Depozit holatini qayta tekshiring.',409);
   const applied=isPostpaid?f.held:Math.min(f.held,price),excess=f.held-applied;
   return {...f,depositApplied:applied,additionalPayment:isPostpaid?0:price-applied,
-    cashRefundPending:f.source.channel==='CASH'?excess:0,balanceRelease:f.source.channel==='BALANCE'?excess:0};
+    ...(f.source.channel==='CARD'?{cardRefundPending:excess}:{}),cashRefundPending:f.source.channel==='CASH'?excess:0,balanceRelease:f.source.channel==='BALANCE'?excess:0};
 }
 
 // Register the same ordinary session receipts, preserving the date of capture.
@@ -171,14 +173,24 @@ export function bookingFundsReport(db,from,to,clubId=null) {
   // Explicit separate liability/movement summary; never added to GAME/TOPUP.
   if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='booking_funds'").get())return {cashCaptured:0,cashRefunded:0,cashHeld:0,balanceHeld:0,cashRefundPending:0};
   const scope=clubId===null?'':' AND f.club_id=?';
-  const movement=db.prepare(`SELECT kind,sum(amount) amount FROM booking_funds f WHERE channel='CASH'
-    AND date(created_at,'localtime') BETWEEN ? AND ?${scope} GROUP BY kind`).all(...(clubId===null?[from,to]:[from,to,clubId]));
+  const movement=db.prepare(`SELECT channel,kind,sum(amount) amount FROM booking_funds f WHERE channel IN ('CASH','CARD')
+    AND date(created_at,'localtime') BETWEEN ? AND ?${scope} GROUP BY channel,kind`).all(...(clubId===null?[from,to]:[from,to,clubId]));
   const rows=db.prepare(`SELECT b.status,b.session_id,f.channel,
     sum(CASE WHEN f.kind='CAPTURE' THEN f.amount ELSE -f.amount END) held
     FROM booking_funds f JOIN bookings b ON b.id=f.booking_id AND b.club_id=f.club_id
     WHERE 1=1${scope} GROUP BY f.club_id,f.booking_id,f.channel`).all(...(clubId===null?[]:[clubId]));
-  const result={cashCaptured:movement.find(r=>r.kind==='CAPTURE')?.amount||0,cashRefunded:movement.find(r=>r.kind==='REFUND')?.amount||0,cashHeld:0,balanceHeld:0,cashRefundPending:0};
-  for(const r of rows){result[r.channel==='CASH'?'cashHeld':'balanceHeld']+=r.held;
+  const result={cashCaptured:movement.find(r=>r.channel==='CASH'&&r.kind==='CAPTURE')?.amount||0,cashRefunded:movement.find(r=>r.channel==='CASH'&&r.kind==='REFUND')?.amount||0,cashHeld:0,balanceHeld:0,cashRefundPending:0};
+  if(movement.some(r=>r.channel==='CARD')){
+    result.cardCaptured=movement.find(r=>r.channel==='CARD'&&r.kind==='CAPTURE')?.amount||0;
+    result.cardRefunded=movement.find(r=>r.channel==='CARD'&&r.kind==='REFUND')?.amount||0;
+  }
+  for(const r of rows){
+    if(r.channel==='CARD'){
+      result.cardHeld=(result.cardHeld||0)+r.held;
+      if(r.session_id||['CANCELLED','NO_SHOW'].includes(r.status))result.cardRefundPending=(result.cardRefundPending||0)+r.held;
+      continue;
+    }
+    result[r.channel==='CASH'?'cashHeld':'balanceHeld']+=r.held;
     if(r.channel==='CASH'&&(r.session_id||['CANCELLED','NO_SHOW'].includes(r.status)))result.cashRefundPending+=r.held;}
   return result;
 }

@@ -1,3 +1,9 @@
+2026-12-19: 1.3.24 Softech Play va guruh bronlari
+- Telegram orqali bir nechta PC uchun bitta depozit o‘tkazmasini yuborish mumkin. Klub egasi yoki vakolatli administrator bankdan tekshirib tasdiqlaydi. Klub ro‘yxatga chiqishni o‘zi yoqadi.
+- Kassir bronni erta boshlashi, davomiylik yoki tugash vaqtini tanlashi, alohida stolni yoki guruhni boshqa PC ga ko‘chirishi mumkin. To‘lov, qaytim va VIP Postpaid hisobi tasdiqlashdan oldin ko‘rsatiladi.
+- Super Admin uchun Telegram faolligi, mijozlar va xodimlar statistikasi qo‘shildi.
+- Kassa bilan aloqa va qayta ulanish xabarlari yaxshilandi. Mavjud klublar uchun yangi majburiy sozlash talab qilinmaydi.
+
 2026-12-19: 1.3.23 Stable cashier licensing and workstation recovery
 - Preserve the original club and signed license when switching between Ethernet and Wi-Fi. Retry delayed device checks and recover saved machine bindings.
 - Reconnect workstations to their verified cashier and restore the login screen after a temporary device check.

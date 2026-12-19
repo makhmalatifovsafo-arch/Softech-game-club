@@ -24,7 +24,23 @@ class UiLayoutSmoke
                 shell.Close();
             }
             var login = new LockWindow { IsAllowClosing = true };
+            login.SetServerStatus(false);
             Render(login, 1366, 768, "login-1366");
+            login.SetBookingReserved(true);
+            login.ShowEmergencyLockdown("DEVICE_CHECK", "Kassani tekshiring");
+            login.ShowError("Kechikkan javob");
+            var button=(System.Windows.Controls.Button)login.FindName("BtnLogin");
+            var text=(System.Windows.Controls.TextBlock)login.FindName("TxtError");
+            if (button.IsEnabled || text.Text!="Kassani tekshiring")
+                throw new Exception("Late login response overrode a license warning");
+            login.ResetFields();
+            if (!button.IsEnabled || ((FrameworkElement)login.FindName("CardBorder")).Visibility!=Visibility.Collapsed)
+                throw new Exception("The existing reservation was lost on recovery");
+            login.SetBookingReserved(false);
+            login.SetServerStatus(true);
+            if (((System.Windows.Controls.TextBlock)login.FindName("TxtDeskNotice")).Text!="GAME CLUB")
+                throw new Exception("Reconnect hint still visible");
+            Console.WriteLine("PASS client offline, late reply, license restoration and reservation");
             login.Close();
             var bar = new BarShopWindow();
             Render(bar, 1000, 650, "bar-1000");
