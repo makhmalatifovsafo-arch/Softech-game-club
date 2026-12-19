@@ -49,10 +49,15 @@ function mac(value){
 // include unplugged adapters. Keep that result even when the CIM query times out.
 const powershell='WindowsPowerShell\\v1.0\\powershell.exe';
 const argumentsFor=command=>['-NoProfile','-NonInteractive','-Command',command];
+// v1.3.22 filtered the Windows alias only. For example, "vEthernet (Default
+// Switch)" was eligible even though its driver is called "Hyper-V Virtual
+// Ethernet Adapter". Apply the same rule to active and disconnected adapters.
+const eligibleAlias=name=>typeof name==='string' && name.length>0 &&
+  !/virtual|vmware|vbox|tap|hyper-v|wsl|pseudo|loopback/i.test(name);
 const adapters=argumentsFor([
   '$cards=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()',
-  '| Where-Object { $_.NetworkInterfaceType -in @("Ethernet","Wireless80211","GigabitEthernet","FastEthernetT") -and ($_.Name+" "+$_.Description) -notmatch "virtual|vmware|vbox|tap|hyper-v|wsl|pseudo|loopback|filter" }',
-  '| ForEach-Object { $_.GetPhysicalAddress().ToString() })',
+  '| Where-Object { $_.NetworkInterfaceType -in @("Ethernet","Wireless80211","GigabitEthernet","FastEthernetT") -and $_.Description -notmatch "filter|packet scheduler" }',
+  '| ForEach-Object { @{name=$_.Name;address=$_.GetPhysicalAddress().ToString()} })',
   '; @{cards=$cards} | ConvertTo-Json -Compress'
 ].join(' '));
 const inventory=argumentsFor([
@@ -85,13 +90,15 @@ export function legacyHardware(native=queryWindows(adapters,3000),firmware=query
   const addresses=new Set();
   try {
     for(const [name,rows] of Object.entries(os.networkInterfaces())){
-      if(/virtual|vmware|vbox|tap|hyper-v|wsl|pseudo|loopback/i.test(name))continue;
+      if(!eligibleAlias(name))continue;
       for(const row of rows||[])if(!row.internal && mac(row.mac))addresses.add(mac(row.mac));
     }
   }catch{}
   const noActiveAdapter=!addresses.size;
-  for(const source of [native,firmware])
-    for(const value of [].concat(source.cards||[]))if(mac(value))addresses.add(mac(value));
+  for(const row of [].concat(native.cards||[])){
+    if(eligibleAlias(row?.name) && mac(row.address))addresses.add(mac(row.address));
+  }
+  for(const value of [].concat(firmware.cards||[]))if(mac(value))addresses.add(mac(value));
   return {board:firmware.board?.trim().toUpperCase(),cpu:firmware.cpu?.trim().toUpperCase(),
     host:os.hostname().toUpperCase(),model:cpuModel().slice(0,16),addresses:[...addresses],noActiveAdapter};
 }

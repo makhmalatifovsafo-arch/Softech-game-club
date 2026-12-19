@@ -100,11 +100,22 @@ test('temporary local failures do not replace admin locks or create a new applic
 test('disconnected adapters and permanent addresses are recognized without an active LAN link',async()=>{
   const {legacyHardware,matchesLegacy}=await import('../NetCafeServer/src/services/hwidService.js');
   const original=legacy(hardware.board,hardware.cpu,ethernet);
-  for(const [native,cim] of [[['100001020304'],[]],[[],['10-00-01-02-03-04']]]){
+  for(const [native,cim] of [[[{name:'Ethernet',address:'100001020304'}],[]],[[],['10-00-01-02-03-04']]]){
     const info=legacyHardware({cards:native},{...hardware,cards:cim});
     assert.ok(info.addresses.includes(ethernet));
     assert.ok(matchesLegacy(original,info));
     assert.equal(matchesLegacy(original,{...info,board:'ABCD1234-4567-8910-ABCD-000000000013'}),false);
+  }
+});
+
+test('adapter migration follows the old Windows alias even for a Hyper-V driver',async()=>{
+  const {legacyHardware,matchesLegacy}=await import('../NetCafeServer/src/services/hwidService.js');
+  const address='02:AB:C0:21:10:09';
+  const id=legacy('FALLBACK-MB-TILL','CPU-PROCESSOR',address);
+  for(const [name,expected] of [['vEthernet (Default Switch)',true],['vEthernet (WSL)',false],['VMware Network',false]]){
+    const inventory=legacyHardware({cards:[{name,address,description:'Hyper-V Virtual Ethernet Adapter'}]},{});
+    assert.equal(matchesLegacy(id,{...inventory,host:'TILL',model:'PROCESSOR'}),expected);
+    assert.equal(matchesLegacy(id,{...inventory,host:'OTHER',model:'PROCESSOR'}),false);
   }
 });
 

@@ -14,12 +14,14 @@ import { waitForUpdatedServer } from './helpers/wait-for-updated-server.mjs';
 const version=process.argv[2];
 const applyBusy=process.argv.includes('--apply-busy');
 const licensed=process.argv.includes('--licensed');
+const switchAdapter=process.argv.includes('--switch-adapter');
 if(licensed&&!applyBusy)throw Error('--licensed requires --apply-busy');
 const testKey=crypto.randomBytes(32).toString('hex');
 let approvalsEnabled=true,requests=0,approvedHwid=null;
 const fromIndex=process.argv.indexOf('--from');
 const fromVersion=fromIndex<0?null:process.argv[fromIndex+1];
 if(fromIndex>=0)assert.match(fromVersion||'',/^\d+\.\d+\.\d+$/);
+if(switchAdapter&&(!licensed||fromVersion!=='1.3.22'))throw Error('--switch-adapter requires --licensed --from 1.3.22');
 const release=path.resolve('Releases/v'+version);
 const manifest=JSON.parse(fs.readFileSync(path.join(release,'version.json')));
 const zip=path.join(release,'SoftechServer.zip');
@@ -65,6 +67,24 @@ dns.lookup=function(host,options,callback){
  process.nextTick(()=>callback(Object.assign(new Error('getaddrinfo ENOENT'),{code:'ENOENT',syscall:'getaddrinfo'})));
 };syncBuiltinESMExports();
 if(process.argv[1] && (await import('node:path')).default.resolve(process.argv[1])===${JSON.stringify(path.join(dir,'src/server.js'))}) {
+ // Change only the child process's active adapter list. Native Windows
+ // inventory still sees the real, installed NIC used for the original grant.
+ if(${switchAdapter}){
+   const os=(await import('node:os')).default;
+   const fs=(await import('node:fs')).default;
+   const release=JSON.parse(fs.readFileSync(${JSON.stringify(path.join(dir,'package.json'))})).version;
+   const marker=${JSON.stringify(path.join(root,'adapter-simulation.txt'))};
+   if(release==='1.3.22'){
+     const {HwidService}=await import(${JSON.stringify(pathToFileURL(path.join(dir,'src/services/hwidService.js')).href)});
+     const previous=HwidService.getPrimaryMacAddress();
+     if(!previous || previous==='00:00:00:00:00:00'|| previous==='02:AF:01:02:03:09')throw Error('A real baseline NIC is required');
+     fs.writeFileSync(marker,'original-active');
+   }else{
+     os.networkInterfaces=()=>({'Wi-Fi':[{family:'IPv4',internal:false,mac:'02:af:01:02:03:09',address:'192.0.2.4'}]});
+     syncBuiltinESMExports();
+     fs.appendFileSync(marker,' -> alternate-only');
+   }
+ }
  const {ServerUpdater}=await import(${JSON.stringify(pathToFileURL(path.join(dir,'src/services/updater.js')).href)});
  ServerUpdater.probeIdle=async()=>0;
  (await import('node:fs')).writeFileSync(${JSON.stringify(pidFile)},String(process.pid));
@@ -158,6 +178,10 @@ try{
         assert.equal(binding.hwid,approvedHwid);assert.equal(binding.clubId,35);
       }
       assert.equal(requests,previousRequests,'upgraded cashier must not submit a second activation');
+      if(switchAdapter){
+        assert.equal(fs.readFileSync(path.join(root,'adapter-simulation.txt'),'utf8'),'original-active -> alternate-only');
+        console.log('PASS actual v1.3.22 MAC replaced by Wi-Fi-only active adapter in restarted test process');
+      }
       console.log('PASS: offline signed license and cloud HWID preserved, no duplicate activation');
     }
     const profile=await fetch(url+'/api/auth/me',{headers});
