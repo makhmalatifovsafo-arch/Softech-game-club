@@ -124,7 +124,7 @@
 
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="Stol Nomi:" FontSize="13" FontWeight="SemiBold" Foreground="#D1D5DB" Margin="0,0,0,6"/>
-                            <TextBox x:Name="TxtWorkstationName" Text="PC-01" FontSize="13" FontWeight="Bold" Background="#1F2937" Foreground="#F59E0B" BorderBrush="#374151" Padding="10,8" VerticalContentAlignment="Center"/>
+                            <TextBox x:Name="TxtWorkstationName" Text="" ToolTip="Masalan, PC-05" FontSize="13" FontWeight="Bold" Background="#1F2937" Foreground="#F59E0B" BorderBrush="#374151" Padding="10,8" VerticalContentAlignment="Center"/>
                         </StackPanel>
                     </Grid>
 

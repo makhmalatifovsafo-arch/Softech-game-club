@@ -12,6 +12,14 @@ const local=ip=>typeof ip==='string'&&isIPv4(ip)&&/^(10\.|192\.168\.|172\.(1[6-9
 const digest=code=>createHmac('sha256',kioskKey('rebind-code')).update(code).digest('hex');
 const hash=value=>createHash('sha256').update(value).digest('hex');
 
+function cashierAddress(value){
+  if(typeof value!=='string'||value.length>80)return '';
+  // Ignore clipboard formatting, never join digits separated by whitespace or accept an arbitrary URL.
+  const text=value.replace(/[\u061c\u200b-\u200f\u2060\ufeff]/gu,'').trim()
+    .replace(/[．。]/gu,'.').replace(/\s*\.\s*/gu,'.');
+  return /^(?:http:\/\/)?([0-9]{1,3}(?:\.[0-9]{1,3}){3})(?::5000)?\/?$/i.exec(text)?.[1]||'';
+}
+
 async function target(service,clubId,pc,server){
   const club=await service.club(clubId);
   const row=await service.row(clubId,'computers');
@@ -24,13 +32,16 @@ async function target(service,clubId,pc,server){
   if(!local(ip)||!/^[A-F0-9]{12}$/.test(mac)||mac==='000000000000'||(parseInt(mac.slice(0,2),16)&1)||
      pcs.some(p=>p!==machine&&(macOf(p)===mac||p.ipAddress===ip)))
     throw fail('Stol IP yoki MAC manzili aniq emas. Kassada tekshiring.',409);
-  if(!local(server)||pcs.some(p=>p.ipAddress===server))throw fail('Klientdan alohida kassa IP manzilini kiriting.');
+  if(!local(server))throw fail('Kassa IP formati noto‘g‘ri. Kassaning lokal IPv4 manzilini tekshiring.');
+  const conflict=pcs.find(p=>p.ipAddress===server);
+  if(conflict)throw fail(server+' manzili PC-'+String(Number(conflict.pcNumber)).padStart(2,'0')+' ga tegishli. Kassa kompyuterining IPv4 manzilini kiriting.');
   const hwid=club.hardware_fingerprint;
   return {ip,mac,hwid,binding:hash(JSON.stringify([clubId,pc,server,hwid,mac,ip,machine.id]))};
 }
 
 export async function issueRebind(storage,clubId,input){
-  const {pc,server}=input;
+  const {pc}=input;
+  const server=cashierAddress(input.server);
   if(input.clubId!==clubId||!Number.isSafeInteger(pc)||pc<1||pc>9999)throw fail('Klub va stol raqamini tekshiring.');
   const service=new MobileDashboard(storage);
   const {ip,binding}=await target(service,clubId,pc,server);

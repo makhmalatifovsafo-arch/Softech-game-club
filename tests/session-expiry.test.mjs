@@ -303,12 +303,22 @@ test('session reconciliation repairs missing START and STOP, respects locks and 
   ProtocolDispatcher.handleHeartbeatPing(socket,{});ProtocolDispatcher.handleHeartbeatPing(socket,{});
   ping(null);assert.equal(starts().length,0);ping(null);assert.equal(starts().length,1);
   assert.equal(starts()[0].sessionId,'saved');ping('saved');ping('saved');assert.equal(starts().length,1);
-  ClientManager.send('pc_1_7','POWER_COMMAND',{command:'LOCK'});ping(null);ping(null);assert.equal(starts().length,1);
-  ClientManager.send('pc_1_7','LOCK_SCREEN',{});ping(null);ping(null);assert.equal(starts().length,1);
+  const recover=(id,allow=true)=>ProtocolDispatcher.handleHeartbeatPing(socket,{pcNumber:'PC-12',sessionSyncVersion:1,activeSessionId:id,deviceLicensePending:true},allow);
+  const ready=()=>sent.filter(m=>m.type==='DEVICE_LICENSE_READY');
+  recover('saved',false);recover('saved',false);assert.equal(starts().length,1);
+  recover('saved');assert.equal(starts().length,1);recover('saved');assert.equal(starts().length,2);
+  assert.equal(starts()[1].sessionId,'saved');assert.equal(ready().length,0);
+  ClientManager.send('pc_1_7','POWER_COMMAND',{command:'LOCK'});ping(null);ping(null);recover('saved');recover('saved');assert.equal(starts().length,2);
+  ClientManager.send('pc_1_7','LOCK_SCREEN',{});ping(null);ping(null);assert.equal(starts().length,2);
   assert.equal(db.prepare("SELECT paid_amount FROM sessions WHERE id='saved' AND status='ACTIVE'").get().paid_amount,7000);
   db.exec("UPDATE sessions SET status='COMPLETED' WHERE id='saved'");
   ping('saved');ping('saved');ping(null);ping(null);
   assert.equal(sent.filter(m=>m.type==='STOP_SESSION' && m.sessionId==='saved').length,1);
+  recover(null);assert.equal(ready().length,0);
+  ClientManager.send('pc_1_7','POWER_COMMAND',{command:'UNLOCK'});
+  recover(null,false);assert.equal(ready().length,0);
+  recover(null);assert.equal(ready().length,1);assert.equal(ready()[0].pcNumber,7);
+  assert.equal(starts().length,2);
   assert.equal(db.prepare("SELECT count(*) n FROM transactions WHERE session_id='saved'").get().n,0);
 `));
 

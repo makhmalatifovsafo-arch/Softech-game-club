@@ -12,7 +12,7 @@ export function positiveInteger(value, fallback, maximum = 10000) {
 }
 export const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function validateHwid(value) {
-  if (typeof value !== 'string' || !/^[a-zA-Z0-9:_-]{8,160}$/.test(value) || value === 'HWID-UNKNOWN') throw activationError('Qurilma HWID aniqlanmadi.');
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9:_-]{8,160}$/.test(value) || /^HWID-(UNKNOWN|UNAVAILABLE)$/i.test(value)) throw activationError('Qurilma HWID aniqlanmadi.');
   return value;
 }
 export function signClubLicense(club, hwid) {

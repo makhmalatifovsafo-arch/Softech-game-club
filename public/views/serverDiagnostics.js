@@ -8,6 +8,11 @@ Object.assign(labels,{SERVER_ALREADY_RUNNING:'Shu baza bilan boshqa server jaray
 export function renderServerDiagnostics(diagnostic,loadState='ready',now=Date.now(),backendLastSeen=null){
   if(loadState==='loading'&&!diagnostic)return '<section class="glass-card rounded-3xl p-5 text-zinc-400">Server diagnostikasi yuklanmoqda...</section>';
   if(!diagnostic)return `<section class="glass-card rounded-3xl p-5 border border-zinc-800"><h3 class="font-bold text-white">Server diagnostikasi</h3><p class="text-sm text-zinc-400 mt-2">${loadState==='unavailable'?'Diagnostikani yuklab bo‘lmadi. Aloqa va diagnostika migratsiyasini tekshiring.':'Launcher diagnostikasi hali kelmagan. Yangilangan launcher ochiq va internetga ulangan bo‘lishi kerak. Eski versiyalar bu ma’lumotni yubormaydi.'}</p></section>`;
+  const deskLabels={CONFLICT:'Stol raqami va tarmoq kartasi mos emas. Qayta ulashni tekshiring.',
+    RESTORED:'Stol sozlamasi zaxiradan tiklandi.',BACKUP_FAILED:'Tiklash nusxasi yozilmadi. Papka ruxsatini tekshiring.',
+    IP_CHANGED:'Kassaning yangi manzili tasdiqlandi.'};
+  const notices=(diagnostic.desks||[]).map(d=>'<p class="text-sm text-amber-300">PC-'+escape(String(d.pc).padStart(2,'0'))+' · '+escape(deskLabels[d.code]||'')+'</p>').join('');
+  if(!diagnostic.report && notices)return '<section class="glass-card rounded-3xl p-5"><h3>Klientlar diagnostikasi</h3>'+notices+'</section>';
   const r=diagnostic.report||{},age=now-Date.parse(diagnostic.receivedAt),observedAge=now-Date.parse(r.observedAt);
   const fresh=loadState!=='unavailable'&&Number.isFinite(age)&&age>=0&&age<=180000&&Number.isFinite(observedAge)&&observedAge>=-120000&&observedAge<=180000;
   const backend={RUNNING:'Server javob bermoqda',EMERGENCY:'Favqulodda rejim: faqat vaqtli seanslar',STARTING:'Server ishga tushmoqda',FAILED:'Serverni ishga tushirishda xato',UNREACHABLE:'Server javob bermayapti'}[r.backendState]||'Noma’lum';
@@ -21,6 +26,7 @@ export function renderServerDiagnostics(diagnostic,loadState='ready',now=Date.no
     ${line('Launcher xabari kelgan vaqt',date(diagnostic.receivedAt))}${line('Serverdan oxirgi odatiy aloqa',date(backendLastSeen))}${line('Server paket versiyasi',r.serverVersion||'Noma’lum')}${line('Launcher versiyasi',r.launcherVersion||'Noma’lum')}
     ${line('Sozlama',({OK:'O‘qildi',MISSING:'Topilmadi',INVALID:'Buzilgan',UNREADABLE:'O‘qib bo‘lmadi'})[r.configState]||'Noma’lum')}
     ${line('Oxirgi tayyor zaxira',date(r.lastBackupAt))}${line('Bo‘sh disk joyi',Number.isFinite(r.freeDiskBytes)?(r.freeDiskBytes/1024**3).toFixed(1)+' GB':'Noma’lum')}</div>
+    ${notices}
     ${lowDisk?'<p class="text-amber-300 text-sm">Oxirgi tekshiruvda diskda 1 GB dan kam joy qolgan.</p>':''}
     ${backupWarning?'<p class="text-amber-300 text-sm">So‘nggi 2 soat ichidagi zaxira tasdiqlanmagan. Zaxira holatini tekshiring.</p>':''}
     ${r.backupError&&r.backupError!=='NONE'?`<p class="text-amber-300 text-sm">Zaxiralash: ${escape(r.backupError==='UNKNOWN'?'natija hali ma’lum emas':labels[r.backupError]||'zaxira olishda xato yuz bergan')}.</p>`:''}

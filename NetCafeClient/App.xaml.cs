@@ -115,6 +115,7 @@ public partial class App : WpfApplication
         // ---- 7. WebSocket xizmatini initsializatsiya qilish ----
         _wsService = new WebSocketClientService();
         _lockWindow.SetPcNumber(_wsService.PcNumber);
+        _lockWindow.SetServerStatus(false,_wsService.DeskWarning);
         _maintenanceToolbar.SetPcInfo(_wsService.PcNumber);
 
         // ---- 8. LockWindow login va QR hodisalari ----
@@ -156,7 +157,12 @@ public partial class App : WpfApplication
         {
             Dispatcher.Invoke(() =>
             {
-                _lockWindow?.SetServerStatus(isConnected);
+                if (_wsService!=null && isConnected)
+                {
+                    _lockWindow?.SetPcNumber(_wsService.PcNumber);
+                    _maintenanceToolbar?.SetPcInfo(_wsService.PcNumber);
+                }
+                _lockWindow?.SetServerStatus(isConnected,_wsService?.DeskWarning);
                 _timeWidget?.SetServerConnected(isConnected);
             });
         };
@@ -269,6 +275,10 @@ public partial class App : WpfApplication
 
         // ---- 10.5. SaaS Anti-Piracy & Remote Kill-Switch Enforcer ----
         _wsService.OnKioskPasswordChanged += () => Dispatcher.InvokeAsync(() => _lockWindow?.InvalidateAdminAccess());
+        _wsService.OnDeviceLicenseRestored += () =>
+        {
+            if (!_isSessionActive && !_isMaintenance) _lockWindow?.ResetFields();
+        };
         _wsService.OnEmergencyLockdown += (reason, message) =>
         {
             Dispatcher.Invoke(() =>

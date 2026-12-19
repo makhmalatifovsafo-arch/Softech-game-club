@@ -60,6 +60,7 @@ try {
       openVipCheckoutModal:(id,data)=>checkout.push(data.sessionId),
       preview:{sessionId:'s1',computerId:'pc1',sessionStatus:'ACTIVE',paidBefore:20000,
         playedMinutes:21,gameBill:7000,refundAmount:13000,barBill:0},
+      postMoneyOperation:async(url,body)=>(await fetch(url,{body:JSON.stringify(body)})).json(),
       fetch:async(url,options)=>{
         if(url==='/api/sessions/checkout-preview?sessionId=s1')return {ok:true,json:async()=>preview};
         if(url!=='/api/sessions/stop-early')throw Error(url);
@@ -117,5 +118,59 @@ try {
   });
   assert.deepEqual(assignments,[[1,null,null,null],[1,null,3,null]]);
   console.log('PASS group drag across rooms and confirmed assignment of idle desks in a new polygon');
+
+
+  const ext=await browser.newPage();
+  const form=html.match(/<form id="extendForm"[\s\S]*?<\/form>/)[0];
+  const ui=html.slice(html.indexOf('    let extensionDesk'),html.indexOf('    let refundPending'));
+  const helper=fs.readFileSync('NetCafeServer/public/money-requests.js','utf8');
+  const charges=[],dialogs=[];
+  ext.on('dialog',async d=>{dialogs.push(d.message());await d.accept();});
+  await ext.route('http://desk.test/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path==='/')return route.fulfill({contentType:'text/html',body:'<div id="extendModal">'+form+'</div>'});
+    const body=route.request().postDataJSON();
+    assert.equal(body.sessionId,'sale-1');
+    assert.equal(body.computerId,'desk');
+    assert.equal(body.expectedEndsAt,'2026-11-21T16:30:00Z');
+    if(path.endsWith('/extend-preview')){
+      const minutes=body.additionalMinutes??Math.floor(body.addAmount/250);
+      if(minutes===12)await new Promise(r=>setTimeout(r,600));
+      return route.fulfill({json:{sessionId:body.sessionId,computerId:body.computerId,
+        addedMinutes:minutes,addedAmount:minutes*250,previousEndsAt:body.expectedEndsAt,paymentType:'CASH'}});
+    }
+    assert.equal(path,'/api/sessions/sale-1/extend');
+    charges.push(body);
+    if(charges.length===1)return route.abort();
+    return route.fulfill({json:{requestId:body.requestId,addedMinutes:body.additionalMinutes,addedAmount:body.expectedAmount}});
+  });
+  await ext.goto('http://desk.test/');
+  await ext.addScriptTag({content:`const currentUser={id:7,clubId:1},authToken='test',tariffsData=[{price_per_hour:99999}];
+    const computersData=[{id:'desk',name:'PC-05',activeSession:{sessionId:'sale-1',endsAt:'2026-11-21T16:30:00Z'}}];
+    const canExtendPcSession=()=>true,formatTime=()=>'00:30:00',fetchData=()=>{},showToast=()=>{};
+    const closeModal=id=>document.getElementById(id).hidden=true;
+    ${helper}
+    ${ui}
+    openExtendModal('desk');`});
+  await ext.waitForFunction(()=>document.querySelector('#extAmountInput').value==='15000');
+  const slow=ext.waitForRequest(r=>r.url().endsWith('/extend-preview')&&r.postDataJSON().additionalMinutes===12);
+  const reply=ext.waitForResponse(r=>r.url().endsWith('/extend-preview')&&r.request().postDataJSON().additionalMinutes===12);
+  await ext.fill('#extMinutesInput','12');await slow;
+  await ext.fill('#extAmountInput','7890');
+  await ext.waitForFunction(()=>document.querySelector('#extMinutesInput').value==='31');
+  await reply;
+  assert.equal(await ext.inputValue('#extMinutesInput'),'31');
+  assert.match((await ext.textContent('#extQuoteStatus')).replace(/[\s,]/g,''),/7750/);
+  await ext.click('#btnSubmitExtend');
+  await ext.waitForFunction(()=>!document.querySelector('#btnSubmitExtend').disabled);
+  assert.match(dialogs[0],/Javob olinmadi/);
+  await ext.click('#btnSubmitExtend');
+  await ext.waitForFunction(()=>document.querySelector('#extendModal').hidden);
+  assert.equal(charges.length,2);
+  assert.equal(charges[0].expectedAmount,7750);
+  assert.equal(charges[0].additionalMinutes,31);
+  assert.ok(charges[0].requestId);
+  assert.deepEqual(charges[1],charges[0]);
+  console.log('PASS extension uses the server quote, ignores late replies and retries a lost receipt with its original ID');
 
 } finally {await browser.close();}

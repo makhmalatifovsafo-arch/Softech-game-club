@@ -151,9 +151,9 @@
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
                                 <Border x:Name="PillServerStatus" Background="#122B1E" BorderBrush="#10B981" BorderThickness="1" CornerRadius="6" Padding="6,1" Margin="0,0,8,0">
-                                    <TextBlock x:Name="TxtServerStatus" Text="● ONLINE" FontSize="10" FontWeight="Bold" Foreground="#34D399"/>
+                                    <TextBlock x:Name="TxtServerStatus" Text="○ ULANMOQDA" FontSize="10" FontWeight="Bold" Foreground="#34D399"/>
                                 </Border>
-                                <TextBlock Text="GAME CLUB" FontSize="10" FontWeight="SemiBold" Foreground="#A1A1AA"/>
+                                <TextBlock x:Name="TxtDeskNotice" Text="GAME CLUB" FontSize="10" FontWeight="SemiBold" Foreground="#A1A1AA"/>
                             </StackPanel>
                         </StackPanel>
                     </StackPanel>
@@ -164,7 +164,7 @@
                         <Border Background="#12131F" BorderBrush="#3B82F6" BorderThickness="1.5" CornerRadius="12" Padding="16,6" Margin="0,0,12,0">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="STATION: " FontSize="11" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="TxtPcNumber" Text="PC-07" FontSize="18" FontWeight="Black" Foreground="#38BDF8" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtPcNumber" Text="PC-—" FontSize="18" FontWeight="Black" Foreground="#38BDF8" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Border>
 

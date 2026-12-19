@@ -53,6 +53,23 @@ test('diagnostics route restricts downloads, bounds bodies and handles missing m
   }finally{db.close();}
 });
 
+test('desk recovery exposes only current, club-scoped issue codes', async()=>{
+  const db=database();
+  try{
+    db.exec('CREATE TABLE mobile_dashboard_data(club_id INTEGER,data_key TEXT,payload TEXT,captured_at TEXT)');
+    const insert=db.prepare("INSERT INTO mobile_dashboard_data VALUES(?,'computers',?,?)");
+    const data=JSON.stringify([{pcNumber:5,deskIssue:'CONFLICT',ipAddress:'PRIVATE'},{pcNumber:4,deskIssue:'PRIVATE'}]);
+    insert.run(10,data,new Date().toISOString());
+    insert.run(11,data,new Date(Date.now()-200000).toISOString());
+    const service=new ServerDiagnostics({db});
+    const view=await service.get(10);
+    assert.deepEqual(view,{desks:[{pc:5,code:'CONFLICT'}]});
+    assert.match(renderServerDiagnostics(view),/PC-05/);
+    assert.equal(await service.get(11),null);
+    assert.equal(await service.get(12),null);
+  }finally{db.close();}
+});
+
 test('diagnostic UI distinguishes old data, disk/backup warnings, absent reports and escaped text',()=>{
   const diagnostic={receivedAt:new Date().toISOString(),report:sanitizeDiagnostic(report())};
   let html=renderServerDiagnostics(diagnostic);

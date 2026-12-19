@@ -112,3 +112,20 @@ test('double submit is blocked while waiting; unavailable browser storage sends 
   const broken=f.create({ ...f,storage:{getItem:()=>null,setItem:()=>{throw Error('full');}},execute:()=>assert.fail('Must not send without durable ID') });
   await assert.rejects(broken.post('cashier','/api/clients/topup',{amount:10000}), /Amal yuborilmadi/);
 });
+
+test('cashier retries the same session write after reload, including lost start, extension and checkout responses',async()=>{
+  for(const path of ['/api/sessions/start','/api/sessions/batch-start','/api/sessions/sale-1/extend',
+      '/api/sessions/sale-1/checkout','/api/sessions/stop-early']){
+    const f=browserFixture(),seen=[];
+    const execute=async(route,body)=>{
+      assert.equal(route,path);
+      seen.push(body.requestId);
+      if(seen.length===1)throw Error('lost reply');
+      return {status:200,body:{requestId:body.requestId}};
+    };
+    const data={sessionId:'sale-1',computerId:'pc-5',additionalMinutes:30};
+    await assert.rejects(f.create({...f,execute}).post('staff',path,data),/Javob olinmadi/);
+    await f.create({...f,execute}).post('staff',path,data);
+    assert.equal(seen.length,2);assert.equal(seen[0],seen[1]);assert.equal(f.saved.size,0);
+  }
+});

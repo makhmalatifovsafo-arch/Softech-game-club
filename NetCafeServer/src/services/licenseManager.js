@@ -57,7 +57,7 @@ export class LicenseManager {
   /**
    * 1. Litsenziya tizimini initsializatsiya qilish (Server ishga tushganda chaqiriladi)
    */
-  static init({ clientBroadcaster = null, sessionDropper = null, onLicenseActivated = null, validateBinding = null, onVerified = null } = {}) {
+  static init({ clientBroadcaster = null, sessionDropper = null, onLicenseActivated = null, validateBinding = null, onVerified = null, installation = null } = {}) {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
@@ -83,14 +83,10 @@ export class LicenseManager {
 
     console.log(`🌐 [Anti-Piracy] Markaziy Cloud URL: ${this.cloudUrl}`);
     console.log('🔒 [Anti-Piracy] Softech HWID & Kill-Switch xavfsizlik dvigateli yuklanmoqda...');
-    const currentHwid = HwidService.getHardwareFingerprint();
-    console.log(`🖥️ [Anti-Piracy] Mashina HWID: ${currentHwid}`);
-
-    // Mahalliy litsenziya faylini yuklash va tekshirish
-    this.loadAndVerifyLocalLicense();
-
-    // Soat orqaga surilishini (Clock Tampering) tekshirish
-    this.verifyClockIntegrity();
+    this.installation=installation;
+    this.knownInstallation=HwidService.hasBinding() || Number(config.clubId)>1;
+    this.restoreIdentity();
+    console.log('[License] HWID:',HwidService.getHardwareFingerprint());
 
     // Agar server yangi bo'lsa (PENDING_ACTIVATION), darhol Super Adminga Telegram so'rov yuborish
     if (this.state === 'PENDING_ACTIVATION') {
@@ -103,7 +99,7 @@ export class LicenseManager {
     }
 
     // Bulut bilan doimiy WebSocket va Kill-Switch aloqasini o'rnatish
-    this.connectCloudWebSocket();
+    if(!this.requiresDeviceCheck())this.connectCloudWebSocket();
     this.cloudSyncTimer ??= setInterval(() => this.checkApprovalStatus(), 5000);
 
     // Har 60 soniyada litsenziya va vaqt holatini tekshiruvchi davriy monitoring
@@ -114,7 +110,51 @@ export class LicenseManager {
     }
   }
 
+  static waitForMachine(reason) {
+    // This is a local identification problem, not a cloud revocation. In
+    // particular, never overwrite a persisted admin suspension on a bad boot.
+    this.state=reason==='HWID_MISMATCH'?'HWID_MISMATCH':'DEVICE_CHECK';
+    this.lockReason=reason;
+    this.lockMessage=reason==='HWID_MISMATCH'
+      ? 'Avvalgi litsenziya ushbu qurilmada tasdiqlanmadi. Avval ishlatilgan tarmoq adapterini tekshiring.'
+      : 'Windows qurilma ma’lumotlari kutilmoqda. Tekshiruv avtomatik takrorlanadi.';
+    this.deviceRetryMs=Math.min(60000,(this.deviceRetryMs||2500)*2);
+    this.nextDeviceCheck=Date.now()+this.deviceRetryMs;
+    return false;
+  }
+
+  static restoreIdentity(hardware){
+    if(HwidService.getHardwareFingerprint()==='HWID-UNAVAILABLE')
+      return this.waitForMachine(HwidService.hasBinding() && HwidService.getKey() ? 'HWID_MISMATCH' : 'DEVICE_CHECK');
+    const known=this.installation || HwidService.savedIdentity();
+    if(fs.existsSync(LICENSE_FILE)){
+      // A second activation on Wi-Fi may have left another club's file on
+      // disk. Never select that ID for polling. The local row is a lookup
+      // hint only, and recovery still needs matching hardware and a signed grant.
+      const cached=known && this.getSignedLicense()?.payload;
+      if(!known || (cached && cached.hardwareFingerprint===known.hwid && Number(cached.clubId)===Number(known.clubId)))
+        return this.loadAndVerifyLocalLicense(false,hardware);
+    }
+    if(known || this.knownInstallation || fs.existsSync(LOCK_FILE)){
+      if(known && !HwidService.selectExisting({clubId:known.clubId,hardwareFingerprint:known.hwid},hardware))
+        return this.waitForMachine('HWID_MISMATCH');
+      this.state='LICENSE_RECOVERY';
+      this.lockReason='LICENSE_RECOVERY';
+      this.lockMessage='Mavjud klub litsenziyasi bulutdan qayta tekshirilmoqda. Internet aloqasini tekshiring.';
+      return false;
+    }
+    return this.loadAndVerifyLocalLicense();
+  }
+
+  static requiresDeviceCheck(){
+    return this.state==='HWID_MISMATCH'||this.state==='DEVICE_CHECK';
+  }
+
   static async requestActivation(clubName = 'Softech Game Club') {
+    if(this.requiresDeviceCheck() || this.state==='LICENSE_RECOVERY' || this.lockReason==='OFFLINE_LEASE_EXPIRED' ||
+       (!this.licenseData && (this.installation || this.knownInstallation || fs.existsSync(LICENSE_FILE))) ||
+       this.state==='CONFIG_ERROR' || HwidService.getHardwareFingerprint()==='HWID-UNAVAILABLE')
+      return {success:false,error:this.lockMessage};
     if (this.activationRequestInFlight) return { success: false, error: 'Aktivatsiya so‘rovi yuborilmoqda. Biroz kuting.' };
     this.pendingClubName = clubName;
     this.lastActivationAttempt = Date.now();
@@ -154,6 +194,8 @@ export class LicenseManager {
   }
 
   static async activateWithKey(licenseKey) {
+    if(this.requiresDeviceCheck() || this.state==='LICENSE_RECOVERY' || this.state==='CONFIG_ERROR' ||
+       HwidService.getHardwareFingerprint()==='HWID-UNAVAILABLE')return {success:false,error:this.lockMessage};
     if (!licenseKey || !licenseKey.trim()) {
       return { success: false, error: "Litsenziya kaliti kiritilishi shart." };
     }
@@ -195,10 +237,29 @@ export class LicenseManager {
     }
   }
 
-  static checkApprovalStatus() {
+  static checkApprovalStatus(force=false) {
     if (this.approvalCheckPromise) return this.approvalCheckPromise;
-    this.approvalCheckPromise = this.fetchApprovalStatus().finally(() => { this.approvalCheckPromise = null; });
+    if(this.requiresDeviceCheck() && !force && Date.now()<this.nextDeviceCheck)return Promise.resolve(false);
+    this.approvalCheckPromise = this.recheckIdentityAndApproval().finally(() => { this.approvalCheckPromise = null; });
     return this.approvalCheckPromise;
+  }
+
+  static async recheckIdentityAndApproval(){
+    if(this.requiresDeviceCheck()){
+      // Re-enumerate outside the event loop. A cloud block received while
+      // the inventory was loading must still win over a local recovery.
+      const generation=this.lockGeneration;
+      const hardware=(this.installation || fs.existsSync(LICENSE_FILE)) ? await HwidService.retryHardware() : undefined;
+      if(generation!==this.lockGeneration || !this.requiresDeviceCheck())return false;
+      const restored=this.restoreIdentity(hardware);
+      if(this.requiresDeviceCheck())return false;
+      this.deviceRetryMs=0;
+      // init() skipped cloud sync when Windows had not supplied the identity.
+      // A later online save sees ACTIVE and would otherwise skip this hook.
+      if(restored && this.isOperational())this.onLicenseActivated?.(this.licenseData);
+      if(!this.cloudWs)this.connectCloudWebSocket();
+    }
+    return this.fetchApprovalStatus();
   }
 
   static async fetchApprovalStatus() {
@@ -240,10 +301,11 @@ export class LicenseManager {
   /**
    * 2. Mahalliy imzolangan litsenziyani yuklash va HWID ga mosligini tekshirish
    */
-  static loadAndVerifyLocalLicense(online=false) {
+  static loadAndVerifyLocalLicense(online=false,hardware) {
     if (!fs.existsSync(LICENSE_FILE)) {
       console.warn('⚠️ [Anti-Piracy] Litsenziya fayli topilmadi. Holat: PENDING_ACTIVATION');
       this.state = 'PENDING_ACTIVATION';
+      this.lockReason = '';
       this.lockMessage = "Ushbu server faollashtirilmagan. Super Admindan litsenziya so'rovi tasdiqlanishi kutilmoqda.";
       return false;
     }
@@ -266,14 +328,8 @@ export class LicenseManager {
       }
 
       // 2. Hardware Binding tekshiruvi (HWID solishtirish)
-      const currentHwid = HwidService.getHardwareFingerprint();
-      if (!payload.hardwareFingerprint || payload.hardwareFingerprint.includes('UNKNOWN') ||
-          payload.hardwareFingerprint !== currentHwid) {
-        console.error(`❌ [Anti-Piracy] HWID mos kelmadi! Litsenziya: ${payload.hardwareFingerprint}, Joriy: ${currentHwid}`);
-        this.enforceLockdown('HWID_MISMATCH', `Ushbu dastur boshqa mashinaga nusxalangan! Ushbu qurilma (${currentHwid}) uchun litsenziya berilmagan.`);
-        this.state = 'HWID_MISMATCH';
-        return false;
-      }
+      if(!payload.hardwareFingerprint || payload.hardwareFingerprint.includes('UNKNOWN') ||
+          !HwidService.selectExisting(payload,hardware))return this.waitForMachine('HWID_MISMATCH');
 
       if(!Number.isSafeInteger(Number(payload.clubId)) || Number(payload.clubId)<=0)throw Error('Invalid club');
       this.validateBinding?.(payload,online);
@@ -294,6 +350,14 @@ export class LicenseManager {
       if (fs.existsSync(LOCK_FILE)) {
         const lock = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
         if (lockApplies(payload, lock)) {
+          // v1.3.22 persisted adapter mismatches. Once this device matches,
+          // only fresh cloud approval may remove the old lock.
+          if(lock.reason==='HWID_MISMATCH'){
+            this.state='LICENSE_RECOVERY';
+            this.lockReason='LICENSE_RECOVERY';
+            this.lockMessage='Qurilma tanildi. Avvalgi klubni tasdiqlash uchun kassada internetni tekshiring.';
+            return false;
+          }
           this.state = 'LOCKED_BY_ADMIN';
           this.lockReason = lock.reason;
           this.lockMessage = lock.message;
@@ -311,6 +375,8 @@ export class LicenseManager {
       }
       if (!this.verifyClockIntegrity()) return false;
       this.onVerified?.(payload,online);
+      try {HwidService.rememberVerified(payload);}
+      catch(error){console.warn('[License] Machine binding was not saved:',error.code||'WRITE_FAILED');}
 
       console.log(`✅ [Anti-Piracy] Litsenziya tasdiqlandi: "${payload.clubName || 'Klub'}" (Amal qilish muddati: ${new Date(payload.expiresAt).toLocaleDateString()})`);
       return true;
@@ -518,7 +584,8 @@ export class LicenseManager {
     if (!payload || typeof signedLicenseObj.signature !== 'string') throw new Error('Bulut imzolangan litsenziyani qaytarmadi.');
     const signature = crypto.createHmac('sha256', CLOUD_MASTER_KEY).update(JSON.stringify(payload)).digest('hex');
     if (signature !== signedLicenseObj.signature) throw new Error('Litsenziya imzosi mos emas. SOFTECH_CLOUD_KEY sozlamalarini tekshiring.');
-    if (payload.hardwareFingerprint !== HwidService.getHardwareFingerprint()) throw new Error('Litsenziya boshqa kompyuter uchun.');
+    if (!payload.hardwareFingerprint || payload.hardwareFingerprint==='HWID-UNAVAILABLE' ||
+        payload.hardwareFingerprint !== HwidService.getHardwareFingerprint()) throw new Error('Litsenziya boshqa kompyuter uchun.');
     if (payload.status !== 'ACTIVE' || !Number.isFinite(Date.parse(payload.expiresAt)) || Date.parse(payload.expiresAt) <= Date.now()) throw new Error('Litsenziya faol emas yoki muddati tugagan.');
     if (!Number.isInteger(Number(payload.clubId)) || Number(payload.clubId) <= 0) throw new Error('Klub ID noto\'g\'ri.');
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -531,11 +598,16 @@ export class LicenseManager {
     // The distributed config uses 1 even before the first activation. A
     // verified local identity and any persistent staff/binding rows take priority.
     if ((config.clubId && Number(config.clubId)!==1 && Number(config.clubId)!==Number(payload.clubId)) ||
+        (this.installation && (Number(this.installation.clubId)!==Number(payload.clubId) || this.installation.hwid!==payload.hardwareFingerprint)) ||
         (this.licenseData && Number(this.licenseData.clubId)!==Number(payload.clubId)))
       throw Error('Klub ID mos kelmadi. Mavjud bog‘lanish saqlandi.');
+    if(HwidService.hasBinding() && !HwidService.matchesLicense(payload))
+      throw Error('Saqlangan qurilma yoki klub raqami mos kelmadi.');
     this.validateBinding?.(payload,true);
     const changedClub = config.clubId !== payload.clubId;
-    const wasActive = this.state === 'ACTIVE';
+    // A late device recovery may have already started sync before config.json
+    // catches up with the signed local club. Updating that file isn't a second activation.
+    const wasActive = this.state === 'ACTIVE' && Number(this.licenseData?.clubId)===Number(payload.clubId);
     config.clubId = payload.clubId;
     config.cloudUrl = this.cloudUrl;
     // Keep a separately persisted copy for recovery; do not copy corrupt input.
@@ -547,7 +619,7 @@ export class LicenseManager {
     writeDurableJson(LICENSE_FILE, signedLicenseObj);
     fs.rmSync(LOCK_FILE, { force: true });
     if(!this.loadAndVerifyLocalLicense(true)) throw Error(this.lockMessage||'Litsenziya tekshiruvdan o‘tmadi.');
-    if (changedClub || !wasActive) this.onLicenseActivated?.(payload);
+    if (!wasActive) this.onLicenseActivated?.(payload);
   }
 
   /**
@@ -555,7 +627,7 @@ export class LicenseManager {
    */
   static periodicLicenseCheck() {
     this.checkApprovalStatus();
-    if (this.state === 'LOCKED_BY_ADMIN' || this.state === 'HWID_MISMATCH') {
+    if (this.state === 'LOCKED_BY_ADMIN' || this.requiresDeviceCheck() || this.state==='LICENSE_RECOVERY') {
       // Qulflangan holatda mijozlarga qulfni eslatib turish
       this.broadcastLockdownToWorkstations();
       return;
@@ -593,7 +665,7 @@ export class LicenseManager {
       state: this.state,
       isOperational: this.isOperational(),
       unlimitedOffline: this.isOperational() && hasPerpetualLicense(this.licenseData),
-      hwid: HwidService.getHardwareFingerprint(),
+      hwid: this.requiresDeviceCheck() ? (this.installation?.hwid || null) : HwidService.getHardwareFingerprint(),
       clubName: this.licenseData?.clubName || 'Noma\'lum',
       clubId: this.licenseData?.clubId || null,
       expiresAt: this.licenseData?.expiresAt || null,

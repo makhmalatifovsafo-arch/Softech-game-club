@@ -34,7 +34,17 @@ test('member prepaid debits once, retains price through restart, refunds once an
   db.prepare('UPDATE users SET balance=50000 WHERE id=?').run(user.id);
   const full=startMemberSession('prepay-pc','gamer1','gamer123',30);
   assert.throws(()=>extendPrepaidMember(full.sessionId,0));
-  const extension=extendPrepaidMember(full.sessionId,10);
+  const {extendOnce}=await import(pathToFileURL(path.join(dir,'src/services/sessionPayments.js')));
+  const request={target:full.sessionId,actor:{id:1},clubId:1,data:{requestId:'member-add-minutes',additionalMinutes:10}};
+  db.exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON money_operation_receipts BEGIN SELECT RAISE(ABORT,'failure'); END");
+  assert.throws(()=>extendOnce(request),/failure/);
+  assert.equal(db.prepare('SELECT balance FROM users WHERE id=?').get(user.id).balance,50000-full.amount);
+  db.exec('DROP TRIGGER fail_receipt');
+  const receipt=extendOnce(request);
+  assert.equal(receipt.body.paymentType,'BALANCE');
+  assert.equal(extendOnce(request).replayed,true);
+  assert.equal(db.prepare("SELECT count(*) n FROM client_transactions WHERE session_id=? AND type='SESSION_DEDUCT'").get(full.sessionId).n,2);
+  const extension={amount:receipt.body.addedAmount,endsAt:receipt.body.newEndsAt};
   assert.equal(extension.amount,10000);
   assert.equal(Date.parse(extension.endsAt)-Date.parse(full.endsAt),600000);
   const expired=settleMemberUsage(full.sessionId,new Date(Date.parse(extension.endsAt)+1000),true);

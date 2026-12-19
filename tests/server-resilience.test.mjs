@@ -22,7 +22,8 @@ test(`local server starts with ${encoding} BOM config, unavailable update storag
   seed.close();
   const probe=net.createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');
   const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
-  const goodConfig=Buffer.from('\ufeff'+JSON.stringify({cloudUrl:`http://127.0.0.1:${port}`,updateIdleSeconds:3600,clubId:73}),encoding==='utf16le'?'utf16le':'utf8');
+  const clubId=encoding==='bad-url'?1:73;
+  const goodConfig=Buffer.from('\ufeff'+JSON.stringify({cloudUrl:`http://127.0.0.1:${port}`,updateIdleSeconds:3600,clubId}),encoding==='utf16le'?'utf16le':'utf8');
   let savedConfig=encoding==='damaged'?Buffer.from('{"secret":"do-not-show",'):encoding==='bad-url'?Buffer.from('{"cloudUrl":"not a url"}'):goodConfig;
   fs.writeFileSync(path.join(fixture,'config.json'),savedConfig);
   const child=spawn(process.execPath,['src/server.js'],{cwd:fixture,windowsHide:true,stdio:['ignore','pipe','pipe'],
@@ -53,7 +54,12 @@ test(`local server starts with ${encoding} BOM config, unavailable update storag
       assert.equal(fs.existsSync(path.join(fixture,'data/license_lock.json')),false,'Configuration fault must not permanently ban the club');
       fs.writeFileSync(path.join(fixture,'config.json'),goodConfig);savedConfig=goodConfig;
       const restored=await (await fetch(base+'/api/license/status')).json();
-      assert.equal(restored.state,'PENDING_ACTIVATION','Settings should recover without a process restart');
+      assert.equal(restored.state,clubId===1?'PENDING_ACTIVATION':'LICENSE_RECOVERY','Settings should recover without a process restart');
+      if(clubId!==1){
+        const duplicate=await fetch(base+'/api/license/request-activation',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        assert.equal((await duplicate.json()).success,false);
+        assert.doesNotMatch(logs,/\[Activation\] Bulutga/);
+      }
       assert.notEqual(restored.lockReason,'CONFIG_ERROR');
       assert.equal(child.exitCode,null);
     }

@@ -90,6 +90,16 @@ export function formatAuditEntry(row) {
     const dur = parsedDetails.isPostpaid ? 'Yakunida to‘lanadi' : parsedDetails.durationMinutes ? `${minutes(parsedDetails.durationMinutes)} daqiqa` : '';
     const tariff = parsedDetails.tariffName ? `[${parsedDetails.tariffName}]` : '';
     summary = `Mijoz: ${cust} ${tariff} ${dur ? '• ' + dur : ''} ${amount > 0 ? '• ' + formatMoney(amount) : ''}`.trim();
+  } else if (action === 'SESSION_INTERRUPTED') {
+    const d=parsedDetails;
+    title='To‘satdan o‘chdi';
+    badgeColor='red';
+    summary='Seans yopildi · '+new Date(d.endedAt).toLocaleString('uz-UZ')+' · Jami '+formatMoney(d.finalBill);
+    if(d.refundDue>0)summary+=' · Mijozga qaytim '+formatMoney(d.refundDue);
+    if(d.amountDue>0)summary+=' · Mijozdan olinadi '+formatMoney(d.amountDue);
+    if(d.balanceRefund>0)summary+=(d.outageState==='WAITING'?' · Balansga qaytadi ':' · Balansga qaytdi ')+formatMoney(d.balanceRefund);
+    if(d.needsReview)summary='Seans to‘xtadi. Tarif va hisobni tekshiring.';
+    if(d.outageState==='RESUMED'){title='Kassa qayta ishga tushdi'; summary='Klient ishlashda davom etgan. Seans saqlandi.';}
   } else if (action === 'STOP_SESSION' || action === 'SESSION_STOP') {
     title = "Seans yakunlandi";
     badgeColor = 'red';
@@ -314,6 +324,16 @@ export function logAuditEvent(param1, param2, param3, param4, param5, param6) {
 /**
  * Audit jurnali bo'yicha sana oralig'ida so'rov bajarish
  */
+export function outageAuditDetails(row,details) {
+  const current=db.prepare(`SELECT o.outcome,o.final_details,
+    (i.audit_id IS NOT NULL AND i.settled_at IS NULL) pending
+    FROM outage_checks o LEFT JOIN session_interruptions i ON i.audit_id=o.audit_id AND i.club_id=o.club_id
+    WHERE o.audit_id=? AND o.club_id=?`).get(row.id,row.club_id);
+  if(!current)return details;
+  const bill=current.final_details?JSON.parse(current.final_details):details;
+  return {...bill,outageState:current.outcome,paymentPending:!!current.pending};
+}
+
 export function getAuditTrail({ clubId = 1, fromDate, toDate, category = null, search = null, limit = 500 }) {
   try {
     let sql = `
@@ -354,7 +374,9 @@ export function getAuditTrail({ clubId = 1, fromDate, toDate, category = null, s
     params.push(limit);
 
     const rows = db.prepare(sql).all(...params);
-    return rows.map(formatAuditEntry);
+    return rows.map(row=>row.action_type==='SESSION_INTERRUPTED'
+      ? formatAuditEntry({...row,details:outageAuditDetails(row,JSON.parse(row.details))})
+      : formatAuditEntry(row));
   } catch (err) {
     console.error('⚠️ [AuditService] getAuditTrail xatosi:', err.message);
     return [];

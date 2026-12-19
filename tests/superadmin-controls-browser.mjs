@@ -59,8 +59,11 @@ try {
     console.log('PASS Super Admin kiosk form at '+width+'px, confirmation and partial progress');
     const rebind=modal.locator('#rebindForm');
     await rebind.locator('[name=pc]').fill('5');
-    await rebind.locator('[name=server]').fill('192.168.10.10');
-    page.once('dialog',dialog=>dialog.accept());
+    await rebind.locator('[name=server]').fill('192.168.10.1 0');
+    await rebind.getByText('Bir martalik kod olish').click();
+    await rebind.getByText(/formati noto/).waitFor();
+    await rebind.locator('[name=server]').fill('\u200e192.168.10.10:5000\u200b');
+    page.once('dialog',dialog=>{assert.ok(dialog.message().includes('192.168.10.10 kassasiga'));return dialog.accept();});
     await rebind.getByText('Bir martalik kod olish').click();
     await rebind.getByText(/0000 1111 2222 3333/).waitFor();
     console.log('PASS single desk relink form at '+width+'px');

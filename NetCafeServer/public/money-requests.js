@@ -1,6 +1,6 @@
 (function (root) {
   'use strict';
-  const supported = new Set(['/api/clients/topup', '/api/bar/orders']);
+  const supported = new Set(['/api/clients/topup', '/api/bar/orders', '/api/sessions/start', '/api/sessions/batch-start', '/api/sessions/stop-early']);
   const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
   const newId = () => Array.from(root.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -9,8 +9,11 @@
     const busy = new Set();
     return {
       async post(scope, path, payload, summary = '') {
-        if (!supported.has(path) && path!=='/api/bookings' && !/^\/api\/bookings\/\d+\/(check-in|cancel|refund)$/.test(path) && !/^\/api\/booking-groups\/[a-f0-9-]{36}\/(check-in|checkout)$/.test(path)) throw Error('Noto‘g‘ri to‘lov amali.');
-        const key = 'softech-money-pending:' + JSON.stringify([scope, path]);
+        if (!supported.has(path) && !/^\/api\/sessions\/[a-zA-Z0-9_-]+\/(extend|checkout)$/.test(path) && path!=='/api/bookings' && !/^\/api\/bookings\/\d+\/(check-in|cancel|refund)$/.test(path) && !/^\/api\/booking-groups\/[a-f0-9-]{36}\/(check-in|checkout)$/.test(path)) throw Error('Noto‘g‘ri to‘lov amali.');
+        const identity=[scope,path];
+        if(path==='/api/sessions/stop-early')identity.push(payload.sessionId);
+        if(path==='/api/sessions/start')identity.push(payload.computerId);
+        const key = 'softech-money-pending:' + JSON.stringify(identity);
         if (busy.has(key)) throw Error('Oldingi amal tasdig‘i kutilmoqda.');
         busy.add(key);
         try {

@@ -16,6 +16,22 @@ namespace ClientSetup
         public MainWindow()
         {
             InitializeComponent();
+            LoadDesk();
+        }
+
+        private void LoadDesk()
+        {
+            TxtServerUrl.Clear();
+            TxtWorkstationName.Clear();
+            try
+            {
+                var current=ClientSetupConfiguration.ReadExisting(Path.Combine(TxtInstallPath.Text.Trim(),"config.json"));
+                if (current==null) return;
+                var desk=ClientSetupConfiguration.Previous(current);
+                TxtWorkstationName.Text=desk.name;
+                TxtServerUrl.Text=desk.server;
+            }
+            catch { TxtStatus.Text="Eski sozlamani tekshiring. Stol va kassa manzilini tasdiqlang."; }
         }
 
         private void BtnBrowse_Click(object sender, RoutedEventArgs e)
@@ -29,6 +45,7 @@ namespace ClientSetup
             if (dialog.ShowDialog() == true)
             {
                 TxtInstallPath.Text = ClientSetupConfiguration.FromSelectedFolder(dialog.FolderName);
+                LoadDesk();
             }
         }
 
@@ -50,6 +67,13 @@ namespace ClientSetup
             try
             {
                 original = ClientSetupConfiguration.ReadExisting(configPath);
+                if (original!=null)
+                {
+                    var prior=ClientSetupConfiguration.Previous(original);
+                    if (!string.Equals(prior.name,wsName,StringComparison.OrdinalIgnoreCase) &&
+                        MessageBox.Show($"Stol nomi {prior.name} dan {wsName} ga o‘zgaradi. Tasdiqlaysizmi?",
+                            "Stolni tekshiring",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
+                }
                 mergedConfiguration = ClientSetupConfiguration.Merge(original, serverUrl, wsName);
                 mergedConfiguration = Softech.Security.EmergencyPassword.Configure(mergedConfiguration,
                     TxtCurrentEmergencyPassword.Password, TxtEmergencyPassword.Password, TxtEmergencyPasswordConfirm.Password);

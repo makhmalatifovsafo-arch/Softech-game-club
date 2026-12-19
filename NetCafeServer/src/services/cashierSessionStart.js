@@ -46,6 +46,7 @@ export function prepareCashierSession(db,actor,raw,{bookingId=null,now=Date.now(
   if((customerId!=null||String(mode).toLowerCase()==='client'||paymentType==='BALANCE') &&
     !db.prepare("SELECT id FROM users WHERE id=? AND club_id=? AND role='client'").get(customerId,clubId))throw bookingError('Mijoz hisobi topilmadi.');
   const isPostpaid=['POSTPAID','VIP'].includes(String(mode).toUpperCase()) || Boolean(data.isPostpaid) || paymentType==='POSTPAID';
+  if(!isPostpaid&&!['CASH','CARD','CLICK','PAYME','BALANCE'].includes(paymentType))throw bookingError('To‘lov turi noto‘g‘ri.');
   if(isPostpaid&&paymentType==='BALANCE')throw bookingError('Postpaid seansni balansdan oldindan to‘lab bo‘lmaydi.');
   const startedAt=sessionStartTime(data,new Date(now)),zoneId=resolveZoneIdForComputer(pc.id,clubId);
   const rate=requireRateForMoment(startedAt,isPostpaid,clubId,zoneId);

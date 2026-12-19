@@ -37,13 +37,13 @@ test('amount preview uses the returned price and duration instead of the old int
 });
 
 test('until-time submission keeps the quoted date and never rolls an expired quote into tomorrow',async()=>{
-  const source=html.slice(html.indexOf('    async function handleStartSession'),html.indexOf('    let extendSelectedMins'));
+  const source=html.slice(html.indexOf('    async function handleStartSession'),html.indexOf('    let extensionDesk'));
   const end=new Date(Date.now()+60000).toISOString();
   const requests=[];let error;
   const context=vm.createContext({authToken:'fixture',currentStartMode:'endtime',targetSelectedPcIds:['pc'],quotedTargetEndTime:end,
     document:{getElementById:id=>id==='btnSubmitStart'?{disabled:false}:{value:'Guest'},querySelector:()=>({value:'CASH'})},
     setStartQuotePending:(pending,message)=>{error=message;},alert(){},
-    fetch:async(url,options)=>{requests.push(JSON.parse(options.body));return {ok:false,json:async()=>({error:'Fixture: no real session started'})};}});
+    fetchData(){},postMoneyOperation:async(url,body)=>{assert.equal(url,'/api/sessions/start');requests.push(body);throw Error('Fixture: no real session started');}});
   vm.runInContext(source,context);await vm.runInContext('handleStartSession({preventDefault(){}})',context);
   assert.equal(requests[0].targetEndTime,end,'Submit must carry an absolute date, not a clock-only string');
   context.quotedTargetEndTime='2020-01-01T00:00:00.000Z';

@@ -79,8 +79,13 @@ try{
  await db.query("INSERT INTO mobile_dashboard_data(club_id,data_key,payload,captured_at) VALUES(1,'computers',$1,now())",[JSON.stringify([pc])]);
  assert.equal((await api(issue,'POST',target,false)).status,401);
  assert.equal((await api(issue,'POST',{...target,clubId:2})).status,400);
- assert.equal((await api(issue,'POST',{...target,server:pc.ipAddress})).status,400);
- const issued=await api(issue,'POST',target);
+ const conflict=await api(issue,'POST',{...target,server:'\u200e'+pc.ipAddress+':5000'});
+ assert.equal(conflict.status,400);assert.match(conflict.body.error,/PC-05/);
+ for(const server of ['192.168.10.10:','192.168.10.010','192.168.10.1 0','192.168.10.10:6000','8.8.8.8','http://192.168.10.10/other','localhost',null]){
+   const result=await api(issue,'POST',{...target,server});
+   assert.equal(result.status,400);assert.match(result.body.error,/formati/);
+ }
+ const issued=await api(issue,'POST',{...target,server:'\u200ehttp://192.168.10.10:5000/\u200b'});
  assert.equal(issued.status,200,JSON.stringify(issued));
  const nonce=crypto.randomBytes(32).toString('hex'),devices=[crypto.createHash('sha256').update(nonce+'|'+pc.ipAddress+'|020000000005').digest('hex')];
  const data={nonce,devices,code:issued.body.code};

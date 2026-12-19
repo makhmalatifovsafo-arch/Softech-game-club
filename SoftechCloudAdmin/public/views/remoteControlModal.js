@@ -44,12 +44,20 @@ function renderPasswordDialog() {
       <p class="text-xs leading-5 text-zinc-300">Aloqasi uzilgan bitta klient uchun. PC v1.3.21 yoki yangiroq bo‘lsin. Kassa IP manzilini serverdan tekshiring.</p>
       <div class="flex gap-2">
         <label class="w-24 text-xs">Stol raqami<input name="pc" required type="number" min="1" max="9999" class="w-full rounded-xl bg-zinc-900 p-3 text-white"></label>
-        <label class="flex-1 text-xs">Kassa IP manzili<input name="server" required autocomplete="off" maxlength="15" class="w-full rounded-xl bg-zinc-900 p-3 text-white"></label>
+        <label class="flex-1 text-xs">Kassa IP manzili<input name="server" required autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" maxlength="80" class="w-full rounded-xl bg-zinc-900 p-3 text-white"></label>
       </div>
       <button type="submit" class="w-full rounded-xl bg-sky-400 py-3 text-sm font-bold text-black">Bir martalik kod olish</button>
       <p role="status" class="whitespace-pre-line text-sm leading-6 text-sky-200"></p>
     </form>
   </div>`;
+}
+
+function cashierAddress(value){
+  if(typeof value!=='string'||value.length>80)return '';
+  // Ignore clipboard formatting, never join digits separated by whitespace or accept an arbitrary URL.
+  const text=value.replace(/[\u061c\u200b-\u200f\u2060\ufeff]/gu,'').trim()
+    .replace(/[．。]/gu,'.').replace(/\s*\.\s*/gu,'.');
+  return /^(?:http:\/\/)?([0-9]{1,3}(?:\.[0-9]{1,3}){3})(?::5000)?\/?$/i.exec(text)?.[1]||'';
 }
 
 function bindRebindForm(form,id){
@@ -58,7 +66,12 @@ function bindRebindForm(form,id){
   form.onsubmit=async e=>{
     e.preventDefault();
     if(button.disabled||id!==Number(remoteControlState.activeClubId))return;
-    const pc=Number(form.elements.pc.value),server=form.elements.server.value.trim();
+    const pc=Number(form.elements.pc.value),server=cashierAddress(form.elements.server.value);
+    if(!server||server.split('.').some(part=>Number(part)>255||String(Number(part))!==part)){
+      status.textContent='Kassa IP formati noto‘g‘ri. Kassaning lokal IPv4 manzilini tekshiring.';
+      form.elements.server.focus();return;
+    }
+    form.elements.server.value=server;
     if(!confirm('№'+id+' klub, PC-'+pc+' uchun '+server+' kassasiga ulanish kodi berilsinmi? Avvalgi kod bekor bo‘ladi.'))return;
     clearTimeout(timer);
     button.disabled=true;status.textContent='Stol tekshirilmoqda…';

@@ -12,7 +12,7 @@ import { readServerConfig, recoverServerConfig } from './services/serverConfig.j
 import { resolveCloudUrl } from './services/cloudUrl.js';
 import { updateCustomerCredentials } from './services/customerCredentials.js';
 import { transferSession, previewSessionTransfer } from './services/sessionTransfer.js';
-import { extendFrozenPricePlan } from './services/prepaidTransferPlan.js';
+import { checkoutOnce, extendOnce, extensionPreview } from './services/sessionPayments.js';
 import { prepaidQuote, quoteUntilTime, sessionStartTime } from './services/prepaidQuote.js';
 import { clientSessionState, sessionGameAmount } from './services/clientSessionState.js';
 import { isPostpaidSession } from './services/sessionMode.js';
@@ -30,10 +30,10 @@ import { mobileCloudUser } from './services/mobileCloudSession.js';
 import { getSession as mobileStaffSession, destroySession as mobileLogout } from './auth.js';
 import { readBookingSettings, saveBookingSettings, createFreeReservation, cancelFreeReservation, expireFreeReservations, confirmBookingCashRefund,reservationAllocation } from './services/bookingFoundation.js';
 import {previewGroupStart,startBookingGroup,previewGroupCheckout,checkoutBookingGroup} from './services/bookingGroups.js';
-import {bookingFunds,hasBookingFunding,recordSessionPayment} from './services/bookingFunds.js';
+import {bookingFunds} from './services/bookingFunds.js';
 import { assertBookingAvailability } from './services/bookingAvailability.js';
 import { prepareCashierSession, cashierSessionQuote, startCashierSession } from './services/cashierSessionStart.js';
-import { startMemberSession, isMemberSession, isPrepaidMember, extendPrepaidMember, settleMemberUsage, freezePrepaidRates, prepaidRefund } from './services/memberBilling.js';
+import { startMemberSession, isMemberSession, settleMemberUsage, freezePrepaidRates, prepaidRefund } from './services/memberBilling.js';
 import { confirmClientBarOrder, payPendingBarOrder } from './services/clientBarOrders.js';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -42,10 +42,12 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
+import {startOutageRecovery,stopOutageRecovery,confirmOutage} from './services/outageRecovery.js';
 import { initDatabase, db, getClubSettings, getZoneTariffs, deleteZoneSafely } from './db.js';
 import { ClientManager } from './services/clientManager.js';
 import { HeartbeatMonitor } from './services/heartbeatMonitor.js';
 import { SessionScheduler } from './services/sessionScheduler.js';
+import { startDeskDiscovery } from './services/deskRecovery.js';
 import { ProtocolDispatcher } from './handlers/protocolDispatcher.js';
 import {
   hashPassword,
@@ -65,7 +67,7 @@ import {
 } from './services/pricingEngine.js';
 import { sendWakeOnLan } from './services/wolService.js';
 import { authenticate, getTenantClubId } from './middleware/auth.js';
-import { logAuditEvent, getOpenShift, getAuditTrail, formatAuditEntry } from './services/auditService.js';
+import { outageAuditDetails, logAuditEvent, getOpenShift, getAuditTrail, formatAuditEntry } from './services/auditService.js';
 import { BarLedgerService } from './services/barLedgerService.js';
 import { ServerUpdater } from './services/updater.js';
 import { checkBinding, reconcileClub, inspectClub } from './services/clubRecovery.js';
@@ -183,7 +185,7 @@ function handleRequest(req, res) {
     sendJson(res, 200, report);
     };
     if (url.searchParams.get('refresh') === '1' && LicenseManager.state !== 'CONFIG_ERROR') {
-      LicenseManager.checkApprovalStatus().then(respond);
+      LicenseManager.checkApprovalStatus(true).then(respond);
     } else respond();
     return;
   }
@@ -1604,35 +1606,35 @@ function handleRequest(req, res) {
     return;
   }
 
+  if(url.pathname==='/api/sessions/confirm-outage' && req.method==='POST'){
+    if(!authenticate(req,res,{permission:'session:manage'}))return;
+    readBody(req,data=>{
+      try{
+        const result=confirmOutage(getTenantClubId(req)||1,data.sessionId,data.auditId,req.user.id);
+        sendJson(res,200,result);
+        broadcastAdminUpdate();
+      }catch(error){sendJson(res,409,{error:error.message});}
+    });
+    return;
+  }
+
   // POST /api/sessions/:id/checkout & /api/sessions/:id/stop-postpaid
   // Seansni to'liq yopish, O'yin va Bar to'lovlarini transactions jadvaliga alohida yozish
   const checkoutMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/(checkout|stop-postpaid)$/);
-  if ((checkoutMatch || url.pathname === '/api/sessions/checkout' || url.pathname === '/api/sessions/stop-postpaid') && req.method === 'POST') {
-    if (!authenticate(req, res, { permission: 'session:manage' })) return;
-    const currentUserId = req.user.id;
-    const clubId = getTenantClubId(req) || 1;
-
-    readBody(req, (data) => {
+  // The receipt and all financial rows are committed before notifying clients.
+  const stopEarlyMatch=url.pathname.match(/^\/api\/sessions\/([^/]+)\/stop-early$/);
+  if (req.method==='POST' && (checkoutMatch || stopEarlyMatch ||
+      ['/api/sessions/checkout','/api/sessions/stop-postpaid','/api/sessions/stop','/api/sessions/stop-early'].includes(url.pathname))) {
+    if (!authenticate(req,res,{permission:'session:manage'}))return;
+    readBody(req,data=>{
       try {
-        const target = checkoutMatch ? checkoutMatch[1] : (data.sessionId || data.computerId || data.id);
-        const paymentMethod = ['CARD', 'CLICK', 'PAYME'].includes(data.paymentMethod || data.paymentType) ? 'CARD' : 'CASH';
-
-        if (!target) {
-          sendJson(res, 400, { error: 'Seans ID yoki Kompyuter ID talab qilinadi.' });
-          return;
-        }
-
-        const result = BarLedgerService.executeSessionCheckout({
-          target,
-          paymentMethod,
-          cashierUserId: currentUserId,
-          clubId,
-          broadcastUpdate: broadcastAdminUpdate
-        });
-
-        sendJson(res, 200, result);
-      } catch (err) {
-        sendJson(res, 500, { error: 'Seans checkout qilishda xatolik: ' + err.message });
+        const target=checkoutMatch?.[1] || stopEarlyMatch?.[1] || data.sessionId || data.computerId || data.id;
+        const result=checkoutOnce({target,data,clubId:getTenantClubId(req)||1,actor:req.user,
+          early:url.pathname.endsWith('/stop-early'),broadcastUpdate:broadcastAdminUpdate});
+        sendJson(res,result.status,result.body);
+      } catch(error) {
+        sendJson(res,error.statusCode||400,{error:error.message,code:error.code,
+          operationNotApplied:error.operationNotApplied===true,requestId:data.requestId});
       }
     });
     return;
@@ -1730,6 +1732,7 @@ function handleRequest(req, res) {
         status: pc.status,
         is_online: isOnlineVal,
         isOnline: isOnlineVal === 1,
+        deskIssue: ClientManager.deskIssue(pc.id),
         lastHeartbeat: pc.last_heartbeat,
         gridX: pc.grid_x ?? 0,
         gridY: pc.grid_y ?? 0,
@@ -2086,242 +2089,39 @@ function handleRequest(req, res) {
     return;
   }
 
-  // POST /api/sessions/stop (Tenant scoped)
-  if (url.pathname === '/api/sessions/stop' && req.method === 'POST') {
+  const extendMatch=url.pathname.match(/^\/api\/sessions\/([^/]+)\/(extend|extend-preview)$/);
+  if ((extendMatch || url.pathname==='/api/sessions/extend') && req.method==='POST') {
     if (!authenticate(req,res,{permission:'session:manage'})) return;
+    const clubId=getTenantClubId(req)||1;
     readBody(req,data=>{
-      try { sendJson(res,200,BarLedgerService.executeSessionCheckout({target:data.sessionId||data.computerId,
-        paymentMethod:data.paymentType||'CASH',cashierUserId:req.user.id,clubId:getTenantClubId(req)||1,broadcastUpdate:broadcastAdminUpdate})); }
-      catch(error){sendJson(res,400,{error:error.message});}
-    });
-    return;
-  }
-
-  // ==========================================================================
-  // 1. POST /api/sessions/:id/stop-early (va /api/sessions/stop-early)
-  // Muddatidan oldin to'xtatish va qaytim (Zdacha) hisoblash (Tenant scoped)
-  // ==========================================================================
-  const stopEarlyMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/stop-early$/);
-  if ((stopEarlyMatch || url.pathname === '/api/sessions/stop-early') && req.method === 'POST') {
-    if (!authenticate(req, res, { permission: 'session:manage' })) return;
-    const currentUserId = req.user.id;
-    const clubId = getTenantClubId(req);
-
-    readBody(req, (data) => {
       try {
-        const rawTarget = stopEarlyMatch ? stopEarlyMatch[1] : (data.sessionId || data.computerId || data.id);
-        if (!rawTarget) {
-          sendJson(res, 400, { error: 'Seans ID yoki Kompyuter ID talab qilinadi.' });
+        const target=extendMatch?.[1] || data.sessionId || data.computerId || data.id;
+        if(extendMatch?.[2]==='extend-preview'){
+          sendJson(res,200,extensionPreview(clubId,target,data));
           return;
         }
-
-        let sessionRow = db.prepare(`
-          SELECT s.*, t.price_per_hour 
-          FROM sessions s 
-          LEFT JOIN tariffs t ON s.tariff_id = t.id 
-          WHERE s.id = ?
-        `).get(rawTarget);
-
-        if (!sessionRow) {
-          const resolvedPc = resolvePcId(rawTarget);
-          const pc = db.prepare('SELECT current_session_id FROM computers WHERE id = ?').get(resolvedPc);
-          if (pc?.current_session_id) {
-            sessionRow = db.prepare(`
-              SELECT s.*, t.price_per_hour 
-              FROM sessions s 
-              LEFT JOIN tariffs t ON s.tariff_id = t.id 
-              WHERE s.id = ?
-            `).get(pc.current_session_id);
-          }
-        }
-
-        if (!sessionRow || sessionRow.status !== 'ACTIVE') {
-          sendJson(res, 400, { error: 'Faol seans topilmadi.' });
-          return;
-        }
-
-        if (clubId !== null && sessionRow.club_id && sessionRow.club_id !== clubId) {
-          sendJson(res, 403, { error: 'Boshqa klubga tegishli seansni to\'xtatish taqiqlangan.' });
-          return;
-        }
-
-        if (data.prepaidOnly) {
-          const preview = BarLedgerService.getSessionCheckoutPreview(sessionRow.id, sessionRow.club_id);
-          if (preview.sessionId !== data.sessionId || preview.computerId !== data.computerId ||
-              preview.isMember || preview.isPostpaid || preview.barBill > 0 || preview.balanceRefund > 0 || preview.amountToCollect > 0) {
-            sendJson(res, 409, { error: 'Seans yoki buyurtma o‘zgardi. Hisob-kitobni qayta oching.' });
-            return;
-          }
-        }
-
-        {
-          const result=BarLedgerService.executeSessionCheckout({target:sessionRow.id,clubId:sessionRow.club_id,
-            paymentMethod:data.paymentType||'CASH',cashierUserId:currentUserId,broadcastUpdate:broadcastAdminUpdate});
-          sendJson(res,200,{...result,refundAmount:result.refundAmount || 0,usedAmount:result.gameBill}); return;
-        }
-      } catch (err) {
-        try { db.exec('ROLLBACK'); } catch {}
-        sendJson(res, 500, { error: 'Seansni muddatidan oldin to\'xtatishda xatolik: ' + err.message });
-      }
-    });
-    return;
-  }
-
-  // ==========================================================================
-  // 2. POST /api/sessions/:id/extend (va /api/sessions/extend)
-  // Seansni uzaytirish (Tenant scoped)
-  // ==========================================================================
-  const extendMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/extend$/);
-  if ((extendMatch || url.pathname === '/api/sessions/extend') && req.method === 'POST') {
-    if (!authenticate(req, res, { permission: 'session:manage' })) return;
-    const currentUserId = req.user.id;
-    const clubId = getTenantClubId(req);
-
-    readBody(req, (data) => {
-      try {
-        const rawTarget = extendMatch ? extendMatch[1] : (data.sessionId || data.computerId || data.id);
-        const { addHours, addAmount, additionalMinutes, additionalAmount, paymentType = 'CASH' } = data;
-
-        let sessionRow = db.prepare(`
-          SELECT s.*, t.price_per_hour 
-          FROM sessions s 
-          LEFT JOIN tariffs t ON s.tariff_id = t.id 
-          WHERE s.id = ?
-        `).get(rawTarget);
-
-        if (!sessionRow) {
-          const resolvedPc = resolvePcId(rawTarget);
-          const pc = db.prepare('SELECT current_session_id FROM computers WHERE id = ?').get(resolvedPc);
-          if (pc?.current_session_id) {
-            sessionRow = db.prepare(`
-              SELECT s.*, t.price_per_hour 
-              FROM sessions s 
-              LEFT JOIN tariffs t ON s.tariff_id = t.id 
-              WHERE s.id = ?
-            `).get(pc.current_session_id);
-          }
-        }
-
-        if (!sessionRow || sessionRow.status !== 'ACTIVE') {
-          sendJson(res, 400, { error: 'Uzaytirish uchun faol seans topilmadi.' });
-          return;
-        }
-
-        if (clubId !== null && sessionRow.club_id && sessionRow.club_id !== clubId) {
-          sendJson(res, 403, { error: 'Boshqa klubga tegishli seansni uzaytirish taqiqlangan.' });
-          return;
-        }
-
-        if (isPostpaidSession(sessionRow)) {
-          sendJson(res, 409, { code: 'POSTPAID_EXTENSION_NOT_ALLOWED', error: 'VIP Postpaid seansi vaqt bilan cheklanmagan. Unga vaqt qo‘shilmaydi.' });
-          return;
-        }
-
-        const compId = sessionRow.computer_id;
-        const currentEnd = new Date(sessionRow.ends_at).getTime();
-        let addMins = 0;
-        let addAmt = 0;
-
-        if (addHours !== undefined && addHours !== null) {
-          const hours = parseFloat(addHours);
-          addMins = Math.round(hours * 60);
-          const calc = calculateFromDurationHours(new Date(currentEnd), hours, false, sessionRow.club_id || clubId || 1, resolveZoneIdForComputer(sessionRow.computer_id, sessionRow.club_id || clubId || 1));
-          addAmt = addAmount !== undefined ? parseFloat(addAmount) : calc.totalAmount;
-        } else if (addAmount !== undefined && addAmount !== null) {
-          addAmt = parseFloat(addAmount);
-          const calc = calculateTimeFromAmount(new Date(currentEnd), addAmt, false, sessionRow.club_id || clubId || 1, resolveZoneIdForComputer(compId, sessionRow.club_id || clubId || 1));
-          addMins = calc.totalMinutes;
-        } else if (additionalMinutes !== undefined && additionalMinutes !== null) {
-          addMins = parseInt(additionalMinutes, 10);
-          addAmt = additionalAmount !== undefined 
-            ? parseFloat(additionalAmount) 
-            : calculateFromDurationHours(new Date(currentEnd), addMins / 60, false, sessionRow.club_id || clubId || 1, resolveZoneIdForComputer(sessionRow.computer_id, sessionRow.club_id || clubId || 1)).totalAmount;
-        } else {
-          addMins = 60;
-          addAmt = sessionRow.price_per_hour || 10000;
-        }
-
-        const extensionQuote = calculateFromDurationHours(new Date(currentEnd), addMins / 60, false, sessionRow.club_id || clubId || 1, resolveZoneIdForComputer(compId, sessionRow.club_id || clubId || 1));
-        addAmt = extensionQuote.totalAmount;
-        const newEnd = new Date(currentEnd + addMins * 60 * 1000);
-
-        if (!Number.isInteger(addMins) || addMins<=0 || addMins>1440 || !Number.isFinite(addAmt) || addAmt<0)
-          throw new Error('Qo‘shimcha vaqt va summa noto‘g‘ri.');
-        if (isPrepaidMember(sessionRow)) {
-          const extension=extendPrepaidMember(sessionRow.id,addMins);
-          addAmt=extension.amount;
-        } else {
-          db.exec('BEGIN IMMEDIATE');
+        const {status,body,replayed}=extendOnce({clubId,actor:req.user,target,data});
+        if(!replayed) {
           try {
-        assertBookingAvailability(db,{clubId:sessionRow.club_id,computerId:compId,start:new Date(currentEnd).toISOString(),
-          end:newEnd.toISOString(),excludeSessionId:sessionRow.id});
-        // Bazada seans vaqtini yangilash
-        db.prepare(`
-          UPDATE sessions 
-          SET ends_at = ?, total_amount = total_amount + ?, paid_amount = paid_amount + ?, updated_at = CURRENT_TIMESTAMP
-          WHERE id = ?
-        `).run(newEnd.toISOString(), addAmt, addAmt, sessionRow.id);
-
-        {
-          const plan=extendFrozenPricePlan(sessionRow,newEnd.toISOString());
-          db.prepare('UPDATE sessions SET prepaid_rate_plan=? WHERE id=?').run(JSON.stringify(plan),sessionRow.id);
+            ClientManager.send(body.computerId,'UPDATE_REMAINING_TIME',{
+              sessionId:body.sessionId,remainingSeconds:body.remainingSeconds,endsAt:Date.parse(body.newEndsAt)
+            });
+            broadcastAdminUpdate();
+          }catch(error){console.warn('[SessionExtend] Notification failed',error.message);}
+          try {
+            logAuditEvent(clubId,req.user.id,'SESSION_EXTEND',{sessionId:body.sessionId,computerId:body.computerId,
+              additionalMinutes:body.addedMinutes,additionalAmount:body.addedAmount,paymentType:body.paymentType,newEndsAt:body.newEndsAt});
+          }catch(error){console.warn('[SessionExtend] Audit failed',error.message);}
         }
-
-        // Kassa tranzaksiyasiga yozish
-        if (addAmt > 0 && hasBookingFunding(db,sessionRow.id) && paymentType==='BALANCE') {
-          if(!sessionRow.user_id || db.prepare("UPDATE users SET balance=balance-? WHERE id=? AND club_id=? AND role='client' AND balance>=?")
-            .run(addAmt,sessionRow.user_id,sessionRow.club_id,addAmt).changes!==1)throw Object.assign(Error('Uzaytirish uchun mijoz balansi yetarli emas.'),{statusCode:409});
-          recordSessionPayment(db,{clubId:sessionRow.club_id,sessionId:sessionRow.id,userId:sessionRow.user_id,amount:addAmt,channel:'BALANCE',actor:req.user,createdAt:new Date().toISOString()});
-        } else if (addAmt > 0) {
-          const validPayType = ['CASH', 'CARD', 'CLICK', 'PAYME'].includes(paymentType) ? paymentType : 'CASH';
-          db.prepare(`
-            INSERT INTO transactions (id, club_id, session_id, amount, payment_type, created_by, notes)
-            VALUES (?, ?, ?, ?, ?, ?, 'SESSION_EXTEND')
-          `).run(`tx_${Date.now().toString(36)}`, sessionRow.club_id || 1, sessionRow.id, addAmt, validPayType, String(currentUserId));
-        }
-
-          db.exec('COMMIT');
-          } catch(error) {db.exec('ROLLBACK');throw error;}
-        }
-
-        // Klient agentiga yangilangan qolgan vaqtni yuborish
-        const remSec = Math.max(0, Math.floor((newEnd.getTime() - Date.now()) / 1000));
-        ClientManager.send(compId, 'UPDATE_REMAINING_TIME', {
-          sessionId: sessionRow.id,
-          remainingSeconds: remSec,
-          endsAt: newEnd.getTime()
-        });
-
-        broadcastAdminUpdate();
-        logAuditEvent(sessionRow.club_id || clubId || 1, null, 'SESSION_EXTEND', {
-          sessionId: sessionRow.id,
-          computerId: compId,
-          customerName: sessionRow.customer_name || 'Mijoz',
-          additionalMinutes: addMins,
-          additionalAmount: addAmt,
-          paymentType,
-          newEndsAt: newEnd.toISOString()
-        });
-
-        console.log(`⏳ [SessionExtend] Seans ${sessionRow.id} (${compId}) uzaytirildi: +${addMins} daq, +${addAmt} UZS. Yangi tugash: ${newEnd.toISOString()}`);
-
-        sendJson(res, 200, {
-          success: true,
-          sessionId: sessionRow.id,
-          computerId: compId,
-          addedMinutes: addMins,
-          addedAmount: addAmt,
-          newEndsAt: newEnd.toISOString(),
-          remainingSeconds: remSec
-        });
-      } catch (err) {
-        sendJson(res, err.statusCode || 500, { error: 'Seansni uzaytirishda xatolik: ' + err.message,code:err.code });
+        sendJson(res,status,body);
+      } catch(error) {
+        sendJson(res,error.statusCode||400,{error:error.message,code:error.code,
+          operationNotApplied:error.operationNotApplied===true,requestId:data.requestId});
       }
     });
     return;
   }
 
-  // ==========================================================================
   // 3. POST /api/sessions/transfer
   // Kompyuterni almashtirish (PC Swap / Session Transfer, Tenant scoped)
   // ==========================================================================
@@ -2536,141 +2336,145 @@ function handleRequest(req, res) {
 
     readBody(req, async (data) => {
       try {
-        const {
-          computerIds = [],
-          mode = 'HOURS',
-          value,
-          paymentType = 'CASH',
-          customerName = 'Guruh Seansi',
-          customerId = null
-        } = data;
+        const notifications = [];
+        const receipt = runMoneyOperation(db,{clubId,actorId:currentUserId,operation:'SESSION_BATCH_START',
+          requestId:data.requestId,payload:data},()=>{
+          const {
+            computerIds = [],
+            mode = 'HOURS',
+            value,
+            paymentType = 'CASH',
+            customerName = 'Guruh Seansi',
+            customerId = null
+          } = data;
 
-        if (!Array.isArray(computerIds) || computerIds.length === 0) {
-          sendJson(res, 400, { error: 'Kamida bitta kompyuter tanlanishi kerak.' });
-          return;
-        }
-
-        const normalizedMode = String(mode).toUpperCase();
-        const startedAt = sessionStartTime(data);
-        const isPostpaid = ['POSTPAID','VIP'].includes(normalizedMode);
-        if (isPostpaid && !getClubSettings(clubId).vip_enabled) throw new Error('VIP Postpaid faol emas.');
-        const plans = computerIds.map(rawId => {
-          const number = /^\d+$/.test(String(rawId)) ? Number(rawId) : -1;
-          const pc = db.prepare('SELECT * FROM computers WHERE club_id=? AND (id=? OR name=? OR pc_number=?) ORDER BY CASE WHEN id=? THEN 0 ELSE 1 END LIMIT 1')
-            .get(clubId,String(rawId),String(rawId),number,String(rawId));
-          if (!pc) throw new Error('Kompyuter topilmadi.');
-          if (db.prepare("SELECT id FROM sessions WHERE computer_id=? AND status='ACTIVE'").get(pc.id)) throw new Error('Kompyuter band.');
-          const zoneId = resolveZoneIdForComputer(pc.id,clubId);
-          const rate = requireRateForMoment(startedAt,isPostpaid,clubId,zoneId);
-          if (isPostpaid && rate.isVipPostpaidAllowed === false) throw new Error('Xonada Postpaid taqiqlangan.');
-          let calc;
-          if (isPostpaid) calc = {totalMinutes:1440,totalAmount:0,endTime:new Date(startedAt.getTime()+86400000).toISOString()};
-          else calc = prepaidQuote(data,startedAt,clubId,zoneId);
-          return {pcId:pc.id,rate,perPcAmount:calc.totalAmount,perPcDurationMins:calc.totalMinutes,endsAt:new Date(calc.endTime),prepaidRates:isPostpaid?null:freezePrepaidRates(pc.id,startedAt,calc.endTime)};
-        });
-        if (new Set(plans.map(p=>p.pcId)).size !== plans.length) throw new Error('Kompyuter takroran tanlangan.');
-        if ((normalizedMode === 'CLIENT' || paymentType === 'BALANCE') && !db.prepare("SELECT id FROM users WHERE id=? AND club_id=? AND role='client'").get(customerId,clubId)) throw new Error('Mijoz hisobi topilmadi.');
-        const totalAmountAllPcs = plans.reduce((sum,p)=>sum+p.perPcAmount,0);
-        const results = [], notifications = [];
-        db.exec('BEGIN IMMEDIATE');
-        // Agar CLIENT bo'lsa va balansdan to'lansa
-        if (paymentType === 'BALANCE') {
-          if(isPostpaid) throw new Error('Postpaid guruhni balansdan oldindan to‘lab bo‘lmaydi.');
-          const debit=db.prepare('UPDATE users SET balance=balance-? WHERE id=? AND club_id=? AND balance>=?').run(totalAmountAllPcs,customerId,clubId,totalAmountAllPcs);
-          if(debit.changes!==1)throw new Error('Mijoz balansi yetarli emas.');
-
-        }
-
-        // Standart soatlik tarif
-        const defaultTariff = db.prepare('SELECT id, name FROM tariffs WHERE club_id = ? ORDER BY price_per_hour ASC LIMIT 1').get(clubId)
-          || db.prepare('SELECT id, name FROM tariffs ORDER BY price_per_hour ASC LIMIT 1').get();
-
-        for (const {pcId, rate, perPcAmount, perPcDurationMins, endsAt, prepaidRates} of plans) {
-          assertBookingAvailability(db,{clubId,computerId:pcId,start:startedAt.toISOString(),end:endsAt.toISOString(),openEnded:isPostpaid});
-          const sessionId = `ses_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
-          const notes = paymentType === 'BALANCE' ? 'CLIENT_BALANCE_PREPAID:'+customerId : isPostpaid ? 'POSTPAID' : `BATCH_${normalizedMode}`;
-
-          // 1. Sessiya (club_id bilan)
-          db.prepare(`
-            INSERT INTO sessions (id, club_id, computer_id, tariff_id, user_id, customer_name, started_at, ends_at, total_amount, paid_amount, status, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
-          `).run(
-            sessionId,
-            clubId,
-            pcId,
-            rate.tariffId || defaultTariff?.id || 'trf_standard_1h',
-            customerId || null,
-            customerName,
-            startedAt.toISOString(),
-            endsAt.toISOString(),
-            perPcAmount,
-            isPostpaid ? 0 : perPcAmount,
-            notes
-          );
-
-          if(prepaidRates)db.prepare('UPDATE sessions SET prepaid_rate_plan=? WHERE id=?').run(JSON.stringify(prepaidRates),sessionId);
-          if (paymentType === 'BALANCE') db.prepare("INSERT INTO client_transactions (club_id,user_id,amount,type,payment_method,category,session_id) VALUES (?,?,?,'SESSION_DEDUCT','BALANCE','GAME',?)").run(clubId,customerId,perPcAmount,sessionId);
-
-          // 2. Tranzaksiya (club_id bilan)
-          if (!isPostpaid && perPcAmount > 0 && paymentType !== 'BALANCE') {
-            const validPayType = ['CASH', 'CARD', 'CLICK', 'PAYME'].includes(paymentType) ? paymentType : 'CASH';
-            db.prepare(`
-              INSERT INTO transactions (id, club_id, session_id, amount, payment_type, payment_method, transaction_type, created_by)
-              VALUES (?, ?, ?, ?, ?, ?, 'PREPAID', ?)
-            `).run(`tx_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`, clubId, sessionId, perPcAmount, validPayType, validPayType, String(currentUserId));
+          if (!Array.isArray(computerIds) || computerIds.length === 0) {
+            throw Object.assign(Error('Kamida bitta kompyuter tanlanishi kerak.'),{statusCode:400});
           }
 
-          // 3. Kompyuter statusi
-          const targetBatchPc = db.prepare('SELECT id, status, mac_address, name FROM computers WHERE id = ?').get(pcId);
-
-          db.prepare(`
-            UPDATE computers 
-            SET status = 'OCCUPIED', current_session_id = ? 
-            WHERE id = ?
-          `).run(sessionId, pcId);
-
-          notifications.push(async () => {
-          const wake=await autoWakeComputer({...targetBatchPc,id:pcId},{isConnected:id=>ClientManager.isConnected(id),sendWake:sendWakeOnLan});
-          const result=results.find(r=>r.computerId===pcId);if(result)result.wake=wake;
-          if (!sessionStillOnPc(sessionId,pcId)) return;
-
-          // 4. WebSocket signal Client Agent ga
-          ClientManager.send(pcId, 'START_SESSION', {
-            sessionId,
-            tariffName: isPostpaid ? 'VIP Postpaid' : 'Guruh Seansi',
-            startedAt: startedAt.getTime(),
-            endsAt: endsAt.getTime(),
-            remainingSeconds: isPostpaid ? -1 : Math.round(perPcDurationMins * 60),
-            customerName,
-            ...clientSessionState(sessionId)
+          const normalizedMode = String(mode).toUpperCase();
+          const startedAt = sessionStartTime(data);
+          const isPostpaid = ['POSTPAID','VIP'].includes(normalizedMode);
+          if (isPostpaid && !getClubSettings(clubId).vip_enabled) throw new Error('VIP Postpaid faol emas.');
+          if (!isPostpaid && !['CASH','CARD','CLICK','PAYME','BALANCE'].includes(paymentType))
+            throw Object.assign(Error('To‘lov turi noto‘g‘ri.'),{statusCode:400});
+          const plans = computerIds.map(rawId => {
+            const number = /^\d+$/.test(String(rawId)) ? Number(rawId) : -1;
+            const pc = db.prepare('SELECT * FROM computers WHERE club_id=? AND (id=? OR name=? OR pc_number=?) ORDER BY CASE WHEN id=? THEN 0 ELSE 1 END LIMIT 1')
+              .get(clubId,String(rawId),String(rawId),number,String(rawId));
+            if (!pc) throw new Error('Kompyuter topilmadi.');
+            if (db.prepare("SELECT id FROM sessions WHERE computer_id=? AND status='ACTIVE'").get(pc.id)) throw new Error('Kompyuter band.');
+            const zoneId = resolveZoneIdForComputer(pc.id,clubId);
+            const rate = requireRateForMoment(startedAt,isPostpaid,clubId,zoneId);
+            if (isPostpaid && rate.isVipPostpaidAllowed === false) throw new Error('Xonada Postpaid taqiqlangan.');
+            let calc;
+            if (isPostpaid) calc = {totalMinutes:1440,totalAmount:0,endTime:new Date(startedAt.getTime()+86400000).toISOString()};
+            else calc = prepaidQuote(data,startedAt,clubId,zoneId);
+            return {pcId:pc.id,rate,perPcAmount:calc.totalAmount,perPcDurationMins:calc.totalMinutes,endsAt:new Date(calc.endTime),prepaidRates:isPostpaid?null:freezePrepaidRates(pc.id,startedAt,calc.endTime)};
           });
+          if (new Set(plans.map(p=>p.pcId)).size !== plans.length) throw new Error('Kompyuter takroran tanlangan.');
+          if ((normalizedMode === 'CLIENT' || paymentType === 'BALANCE') && !db.prepare("SELECT id FROM users WHERE id=? AND club_id=? AND role='client'").get(customerId,clubId)) throw new Error('Mijoz hisobi topilmadi.');
+          const totalAmountAllPcs = plans.reduce((sum,p)=>sum+p.perPcAmount,0);
+          const results = [];
+          // Agar CLIENT bo'lsa va balansdan to'lansa
+          if (paymentType === 'BALANCE') {
+            if(isPostpaid) throw new Error('Postpaid guruhni balansdan oldindan to‘lab bo‘lmaydi.');
+            const debit=db.prepare('UPDATE users SET balance=balance-? WHERE id=? AND club_id=? AND balance>=?').run(totalAmountAllPcs,customerId,clubId,totalAmountAllPcs);
+            if(debit.changes!==1)throw new Error('Mijoz balansi yetarli emas.');
 
-          });
-          results.push({
-            computerId: pcId,
-            sessionId,
-            amount: perPcAmount, durationMinutes: perPcDurationMins,
-            status: 'STARTED'
-          });
-        }
+          }
 
-        db.exec('COMMIT');
-        await Promise.all(notifications.map(notify=>notify()));
-        broadcastAdminUpdate();
-        sendJson(res, 201, {
-          success: true,
-          mode: normalizedMode,
-          count: results.length,
-          startedComputersCount: results.length,
-          perPcDurationMinutes: plans[0].perPcDurationMins,
-          perPcAmount: plans.every(p=>p.perPcAmount===plans[0].perPcAmount) ? plans[0].perPcAmount : null,
-          totalAmount: totalAmountAllPcs,
-          isPostpaid,
-          results
+          // Standart soatlik tarif
+          const defaultTariff = db.prepare('SELECT id, name FROM tariffs WHERE club_id = ? ORDER BY price_per_hour ASC LIMIT 1').get(clubId)
+            || db.prepare('SELECT id, name FROM tariffs ORDER BY price_per_hour ASC LIMIT 1').get();
+
+          for (const {pcId, rate, perPcAmount, perPcDurationMins, endsAt, prepaidRates} of plans) {
+            assertBookingAvailability(db,{clubId,computerId:pcId,start:startedAt.toISOString(),end:endsAt.toISOString(),openEnded:isPostpaid});
+            const sessionId = 'ses_'+crypto.randomUUID();
+            const notes = paymentType === 'BALANCE' ? 'CLIENT_BALANCE_PREPAID:'+customerId : isPostpaid ? 'POSTPAID' : `BATCH_${normalizedMode}`;
+
+            // 1. Sessiya (club_id bilan)
+            db.prepare(`
+              INSERT INTO sessions (id, club_id, computer_id, tariff_id, user_id, customer_name, started_at, ends_at, total_amount, paid_amount, status, notes)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
+            `).run(
+              sessionId,
+              clubId,
+              pcId,
+              rate.tariffId || defaultTariff?.id || 'trf_standard_1h',
+              customerId || null,
+              customerName,
+              startedAt.toISOString(),
+              endsAt.toISOString(),
+              perPcAmount,
+              isPostpaid ? 0 : perPcAmount,
+              notes
+            );
+
+            if(prepaidRates)db.prepare('UPDATE sessions SET prepaid_rate_plan=? WHERE id=?').run(JSON.stringify(prepaidRates),sessionId);
+            if (paymentType === 'BALANCE') db.prepare("INSERT INTO client_transactions (club_id,user_id,amount,type,payment_method,category,session_id) VALUES (?,?,?,'SESSION_DEDUCT','BALANCE','GAME',?)").run(clubId,customerId,perPcAmount,sessionId);
+
+            // 2. Tranzaksiya (club_id bilan)
+            if (!isPostpaid && perPcAmount > 0 && paymentType !== 'BALANCE') {
+              const validPayType = ['CASH', 'CARD', 'CLICK', 'PAYME'].includes(paymentType) ? paymentType : 'CASH';
+              db.prepare(`
+                INSERT INTO transactions (id, club_id, session_id, amount, payment_type, payment_method, transaction_type, created_by)
+                VALUES (?, ?, ?, ?, ?, ?, 'PREPAID', ?)
+              `).run('tx_'+crypto.randomUUID(), clubId, sessionId, perPcAmount, validPayType, validPayType, String(currentUserId));
+            }
+
+            // 3. Kompyuter statusi
+            const targetBatchPc = db.prepare('SELECT id, status, mac_address, name FROM computers WHERE id = ?').get(pcId);
+
+            db.prepare(`
+              UPDATE computers
+              SET status = 'OCCUPIED', current_session_id = ?
+              WHERE id = ?
+            `).run(sessionId, pcId);
+
+            notifications.push(async () => {
+              const wake=await autoWakeComputer({...targetBatchPc,id:pcId},{isConnected:id=>ClientManager.isConnected(id),sendWake:sendWakeOnLan});
+              const result=results.find(r=>r.computerId===pcId);if(result)result.wake=wake;
+              if (!sessionStillOnPc(sessionId,pcId)) return;
+
+              // 4. WebSocket signal Client Agent ga
+              ClientManager.send(pcId, 'START_SESSION', {
+                sessionId,
+                tariffName: isPostpaid ? 'VIP Postpaid' : 'Guruh Seansi',
+                startedAt: startedAt.getTime(),
+                endsAt: endsAt.getTime(),
+                remainingSeconds: isPostpaid ? -1 : Math.round(perPcDurationMins * 60),
+                customerName,
+                ...clientSessionState(sessionId)
+              });
+            });
+            results.push({
+              computerId: pcId,
+              sessionId,
+              amount: perPcAmount, durationMinutes: perPcDurationMins,
+              status: 'STARTED'
+            });
+          }
+
+          return {status:201,body:{
+            success: true,
+            mode: normalizedMode,
+            count: results.length,
+            startedComputersCount: results.length,
+            perPcDurationMinutes: plans[0].perPcDurationMins,
+            perPcAmount: plans.every(p=>p.perPcAmount===plans[0].perPcAmount) ? plans[0].perPcAmount : null,
+            totalAmount: totalAmountAllPcs,
+            isPostpaid,
+            results
+          }};
         });
+        if(!receipt.replayed){
+          await Promise.allSettled(notifications.map(notify=>notify()));
+          try { broadcastAdminUpdate(); } catch(error){ console.warn('[Batch] Notification failed',error.message); }
+        }
+        sendJson(res,receipt.status,receipt.body);
       } catch (err) {
-        try { db.exec('ROLLBACK'); } catch {}
-        sendJson(res, err.statusCode || (['TARIFF_NOT_CONFIGURED','INVALID_SESSION_QUOTE'].includes(err.code) ? 400 : 500), { error: 'Guruh seansini ochishda xatolik: ' + err.message,code:err.code });
+        sendJson(res, err.statusCode || (['TARIFF_NOT_CONFIGURED','INVALID_SESSION_QUOTE'].includes(err.code) ? 400 : 500), { error: 'Guruh seansini ochishda xatolik: ' + err.message,code:err.code,operationNotApplied:err.operationNotApplied===true,requestId:data.requestId });
       }
     });
     return;
@@ -3452,6 +3256,7 @@ function handleRequest(req, res) {
         let details = {};
         try {
           details = JSON.parse(l.details || '{}');
+          if(l.action_type==='SESSION_INTERRUPTED')details=outageAuditDetails(l,details);
         } catch {
           details = { raw: l.details };
         }
@@ -4010,6 +3815,7 @@ function startBookingExpiry() {
 function initializeLicense() {
 try {
 LicenseManager.init({
+  installation: db.prepare('SELECT hwid,cloud_id AS clubId FROM installation_binding WHERE local_id=1').get(),
   validateBinding: (payload,online) => checkBinding(db,payload,online),
   onVerified: (payload,online) => {
     reconcileClub(db,payload,online);
@@ -4045,7 +3851,7 @@ CloudLicenseService.init().catch(error => console.warn('[CloudLicense]', error.m
   console.warn('[Server settings]', error.message);
 }
 }
-if(!updateProbation.pending)initializeLicense();
+if(!updateProbation.pending){startOutageRecovery();initializeLicense();}
 
 wss.on('connection', (socket, req) => {
   if(updateProbation.pending){
@@ -4115,9 +3921,13 @@ const mobileAgent = new OptionalService('Mobile relay', () => new MobileAgent({.
 }}));
 const mobileSnapshots=new OptionalService('Mobile reports', () => new MobileSnapshotSync({...mobileOptions,createSession:createSessionToken,destroySession:mobileLogout}));
 server.listen(PORT, '0.0.0.0', () => {
+  if (PORT===5000 && process.env.NODE_ENV!=='test') {
+    try { startDeskDiscovery(server,()=>!updateProbation.pending && LicenseManager.isOperational() && !CloudLicenseService.isBlocked()); }
+    catch { console.warn('[Desk] LAN discovery unavailable'); }
+  }
   const verifying=updateProbation.pending;
   updateProbation.start(()=>{
-  if(verifying){initializeLicense();ServerUpdater.startPeriodicChecks();}
+  if(verifying){startOutageRecovery();initializeLicense();ServerUpdater.startPeriodicChecks();}
   mobileAgent.start();
   mobileSnapshots.start();
   const lanIps = getLocalLanIps();
@@ -4144,6 +3954,7 @@ server.listen(PORT, '0.0.0.0', () => {
 });
 
 ServerUpdater.onShutdown = () => {
+  stopOutageRecovery();
   clearInterval(bookingExpiryTimer);
   mobileAgent.stop();
   mobileSnapshots.stop();
@@ -4155,6 +3966,7 @@ ServerUpdater.onShutdown = () => {
 };
 
 process.on('SIGINT', () => {
+  stopOutageRecovery();
   clearInterval(bookingExpiryTimer);
   void analyticsCache.close();
   HeartbeatMonitor.stop();

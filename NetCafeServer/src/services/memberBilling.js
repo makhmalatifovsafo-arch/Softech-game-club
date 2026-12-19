@@ -1,7 +1,7 @@
 import { clientSessionState } from './clientSessionState.js';
 import crypto from 'node:crypto';
 import { assertBookingAvailability } from './bookingAvailability.js';
-import { frozenPriceSegments } from './prepaidTransferPlan.js';
+import { frozenPriceSegments, readFrozenPlan } from './prepaidTransferPlan.js';
 import { db } from '../db.js';
 import { verifyPassword } from '../auth.js';
 import { loadRateSchedule, requireRateForMoment, calculateMinuteCost, calculateTimeFromAmount, resolveZoneIdForComputer } from './pricingEngine.js';
@@ -78,15 +78,17 @@ export function prepaidRefund(session, now = new Date()) {
   if (session.prepaid_settled_at) return {amount:0,usedAmount:paid};
   const start = Date.parse(session.started_at), end = Date.parse(session.ends_at);
   const elapsed = Math.max(0, Math.min(now.getTime(),end)-start);
-  let rates; try {rates=JSON.parse(session.prepaid_rate_plan || 'null');} catch {}
+  if(!Number.isFinite(elapsed) || !Number.isFinite(paid) || paid<0 || end<=start)
+    throw Object.assign(Error('Seans vaqti yoki to‘lov yozuvi noto‘g‘ri.'),{statusCode:409});
+  const rates=readFrozenPlan(session);
   let used;
   if (rates?.version===2 && Array.isArray(rates.segments)) {
-    used = rates.segments.reduce((sum,[from,to,amount])=>sum+amount*Math.max(0,Math.min(1,(Math.min(now.getTime(),end)-from)/(to-from))),0);
+    used = rates.segments.reduce((sum,[from,to,amount])=>sum+amount*Math.max(0,Math.min(to-from,Math.min(now.getTime(),end)-from))/(to-from),0);
   } else if (Array.isArray(rates) && rates.length) {
-    used = rates.reduce((sum,rate,i)=>sum+Number(rate)*Math.max(0,Math.min(1,elapsed/60000-i)),0);
+    used = rates.reduce((sum,rate,i)=>sum+Number(rate)*Math.max(0,Math.min(60000,elapsed-i*60000))/60000,0);
   } else {
     // Existing prepaid sessions retain their agreed total and duration.
-    used = end>start ? paid*Math.min(1,elapsed/(end-start)) : paid;
+    used = end>start ? paid*Math.min(end-start,elapsed)/(end-start) : paid;
   }
   const usedAmount = Math.max(0,Math.min(paid,Math.round(used)));
   return {amount:Math.max(0,paid-usedAmount),usedAmount};
@@ -145,14 +147,14 @@ export function settleMemberUsage(sessionId, now=new Date(), final=false, inTran
   return {currentBalance:remaining,amount,totalAmount:Number(session.paid_amount)+amount,exhausted,endsAt:nextEnd,remainingSeconds:exhausted?0:time.totalMinutes*60};
 }
 
-export function extendPrepaidMember(sessionId, minutes) {
+export function extendPrepaidMember(sessionId, minutes, inTransaction=false) {
   const session=db.prepare('SELECT * FROM sessions WHERE id=?').get(sessionId);
   if(!isPrepaidMember(session) || session.status!=='ACTIVE' || session.prepaid_settled_at || Date.parse(session.ends_at)<=Date.now())
     throw new Error('Uzaytirish uchun faol, to‘langan mijoz seansi kerak.');
   const duration=(Date.parse(session.ends_at)-Date.parse(session.started_at))/60000;
   if(!Number.isFinite(duration) || duration<=0 || duration+minutes>1440) throw new Error('Jami seans 1440 daqiqadan oshmasin.');
   const quote=quoteMemberMinutes(session.computer_id,minutes,new Date(session.ends_at));
-  let previous;try{previous=JSON.parse(session.prepaid_rate_plan || 'null');}catch{}
+  let previous=readFrozenPlan(session);
   const endsAt=new Date(Date.parse(session.ends_at)+minutes*60000).toISOString();
   let plan;
   if(previous?.version===2 || !Number.isInteger(duration)) {
@@ -165,7 +167,7 @@ export function extendPrepaidMember(sessionId, minutes) {
     if(!Array.isArray(previous) || previous.length!==duration) previous=Array.from({length:duration},()=>Number(session.paid_amount)/duration);
     plan=[...previous,...quote.rates];
   }
-  db.exec('BEGIN IMMEDIATE');
+  if(!inTransaction) db.exec('BEGIN IMMEDIATE');
   try{
     assertBookingAvailability(db,{clubId:session.club_id,computerId:session.computer_id,
       start:new Date(session.ends_at).toISOString(),end:endsAt,excludeSessionId:session.id});
@@ -175,7 +177,7 @@ export function extendPrepaidMember(sessionId, minutes) {
       .run(endsAt,quote.amount,quote.amount,JSON.stringify(plan),session.id);
     db.prepare("INSERT INTO client_transactions (club_id,user_id,amount,type,payment_method,category,session_id) VALUES (?,?,?,'SESSION_DEDUCT','BALANCE','GAME',?)")
       .run(session.club_id,session.user_id,quote.amount,session.id);
-    db.exec('COMMIT');
+    if(!inTransaction) db.exec('COMMIT');
     return {amount:quote.amount,endsAt};
-  }catch(error){db.exec('ROLLBACK');throw error;}
+  }catch(error){if(!inTransaction) db.exec('ROLLBACK');throw error;}
 }

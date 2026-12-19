@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {deskReceipt} from './services/deskRecovery.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -72,6 +73,13 @@ wss.on('connection',(socket,req)=>{
       const previous=clients.get(clientKey);if(previous&&previous.socket!==socket)previous.socket.close(1000,'REPLACED');
       const client={clientKey,name,mac,ip:req.socket.remoteAddress,socket,lastSeen:Date.now()};clients.set(clientKey,client);sockets.set(socket,clientKey);
       const session=activeFor(clientKey),remaining=session?Math.max(0,Math.ceil((Date.parse(session.endsAt)-Date.now())/1000)):0;
+      if(payload.deskChallenge) {
+        try {
+          const pc=Number(name.match(/[0-9]+/)?.[0]);
+          const receipt=deskReceipt(license.payload,payload,pc,mac);
+          if(receipt)send(socket,'DESK_READY',receipt);
+        }catch{ /* Existing clients still receive the emergency acknowledgement. */ }
+      }
       send(socket,'HANDSHAKE_ACK',{pcNumber:name,zoneName:'FAVQULODDA',pricePerHour:0,rateFormatted:'Narx hisoblanmaydi',activeSession:session?{sessionId:session.sessionId,remainingSeconds:remaining,tariffName:'Favqulodda vaqtli seans',customerName:'Mehmon'}:null,emergencyMode:true});
     }else if(type.includes('HEARTBEAT')){
       const client=clients.get(sockets.get(socket));

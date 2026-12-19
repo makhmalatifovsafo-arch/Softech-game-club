@@ -2563,7 +2563,7 @@
               <span class="block font-bold text-white text-xs">+30 daq</span>
               <span class="text-[10px] text-emerald-400 font-mono" id="extPresetPrice30">-- UZS</span>
             </button>
-            <button type="button" onclick="setExtPreset(60, this)" class="ext-btn p-2.5 rounded-xl border border-sky-500 bg-sky-500/10 text-center transition">
+            <button type="button" onclick="setExtPreset(60, this)" class="ext-btn p-2.5 rounded-xl border border-[var(--border-color)] bg-[#09090b] hover:border-sky-500 text-center transition">
               <span class="block font-bold text-white text-xs">+1 soat</span>
               <span class="text-[10px] text-emerald-400 font-mono" id="extPresetPrice60">-- UZS</span>
             </button>
@@ -2578,18 +2578,18 @@
         <div class="grid grid-cols-2 gap-2">
           <div>
             <label class="block text-[10px] text-zinc-400 uppercase tracking-wider mb-1">Daqiqalar</label>
-            <input type="number" id="extMinutesInput" min="5" step="5" value="60" oninput="onExtMinutesChanged(this.value)"
+            <input type="number" id="extMinutesInput" min="1" max="1440" step="1" value="60" oninput="onExtMinutesChanged(this.value)"
                    class="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-xs font-mono font-bold text-white focus:outline-none focus:border-sky-500">
           </div>
           <div>
             <label class="block text-[10px] text-zinc-400 uppercase tracking-wider mb-1">Qo'shimcha Summa</label>
-            <input type="number" id="extAmountInput" min="1000" step="1000" oninput="onExtAmountChanged(this.value)"
+            <input type="number" id="extAmountInput" min="0" step="1" oninput="onExtAmountChanged(this.value)"
                    class="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-xs font-mono font-bold text-emerald-400 focus:outline-none focus:border-emerald-500">
           </div>
         </div>
 
-        <!-- To'lov turi -->
-        <div>
+        <p id="extQuoteStatus" role="status" class="text-xs text-sky-300"></p>
+        <div id="extPaymentOptions">
           <label class="block text-[10px] text-zinc-400 uppercase tracking-wider mb-1.5">To'lov Turi</label>
           <div class="grid grid-cols-2 gap-2 text-xs">
             <label class="flex items-center gap-2 p-2.5 bg-[#09090b] border border-[var(--border-color)] rounded-xl cursor-pointer hover:border-zinc-500 transition">
@@ -3614,37 +3614,15 @@
 
       if (!canExtendPcSession(pc)) return;
 
-      let hourlyRate = 12000;
-      if (tariffsData && tariffsData.length > 0) {
-        const hourly = tariffsData.find(t => t.price_per_hour > 0);
-        if (hourly) hourlyRate = hourly.price_per_hour;
-      }
-      const amount = Math.round((minutes / 60) * hourlyRate);
-
+      const session=pc.activeSession || pc.active_session;
       try {
-        const res = await fetch(`/api/sessions/${pcId}/extend`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${authToken}`
-          },
-          body: JSON.stringify({
-            additionalMinutes: minutes,
-            amount: amount,
-            paymentType: pc.activeSession.paymentType || 'CASH'
-          })
-        });
-
-        const data = await res.json();
-        if (res.ok) {
-          showToast(`${pc.name}: +${minutes} daqiqa muvaffaqiyatli uzaytirildi!`, 'success');
-          fetchData();
-        } else {
-          showToast(data.error || 'Vaqt uzaytirishda xatolik yuz berdi', 'error');
-        }
-      } catch (err) {
-        showToast('Server bilan bog\'lanishda xatolik: ' + err.message, 'error');
-      }
+        const data=await postMoneyOperation('/api/sessions/'+session.sessionId+'/extend',{
+          sessionId:session.sessionId,computerId:pcId,expectedEndsAt:session.endsAt,
+          additionalMinutes:minutes,paymentType:session.paymentType || 'CASH'
+        },pc.name+' · +'+minutes+' daq');
+        showToast(pc.name+' · +'+data.addedMinutes+' daq · '+data.addedAmount.toLocaleString()+' so‘m','success');
+        fetchData();
+      }catch(error){showToast(error.message,'error');fetchData();}
     }
 
     function handleCtxOpenExtendModal() {
@@ -7577,6 +7555,8 @@
         }
 
         activeVipCheckoutData = data;
+        const confirmButton=document.getElementById('btnConfirmVipCheckout');
+        if(confirmButton)confirmButton.textContent=data.refundAmount>0?'Qaytim berilganini tasdiqlash':'To‘lovni tasdiqlash va yopish';
         selectedVipPayMethod = 'CASH';
 
         document.getElementById('vipCheckoutPcId').value = data.computerId;
@@ -7661,37 +7641,30 @@
       if (!activeVipCheckoutData) return;
       const sessionId = activeVipCheckoutData.sessionId;
       const btn = document.getElementById('btnConfirmVipCheckout');
-
+      if(btn?.disabled)return;
       if (btn) {
         btn.disabled = true;
         btn.textContent = 'To\'lov qabul qilinmoqda...';
       }
 
       try {
-        const res = await fetch(`/api/sessions/${sessionId}/checkout`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${authToken}`
-          },
-          body: JSON.stringify({
-            computerId: activeVipCheckoutData.computerId,
-            paymentMethod: selectedVipPayMethod
-          })
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          closeModal('vipCheckoutModal');
-          showToast(`✅ Seans yopildi. Kassaga qabul qilindi: ${(data.amountCollected || 0).toLocaleString()} UZS (${data.paymentMethod}).`, 'success');
-          if (data.memberSummary) showToast(`${data.memberSummary.username}: seans yopildi. Hisobga qaytdi: ${data.memberSummary.refundAmount.toLocaleString()} so‘m. Balans: ${data.memberSummary.balance.toLocaleString()} so‘m.`, 'success');
-          fetchData();
-        } else {
-          const err = await res.json();
-          alert(err.error || 'Seansni yopishda xatolik yuz berdi');
-        }
+        const data=await postMoneyOperation('/api/sessions/'+sessionId+'/checkout',{
+          sessionId,computerId:activeVipCheckoutData.computerId,paymentMethod:selectedVipPayMethod,
+          expectedBarBill:activeVipCheckoutData.barBill,expectedSessionStatus:activeVipCheckoutData.sessionStatus,
+          expectedPaidBefore:activeVipCheckoutData.isMember?undefined:activeVipCheckoutData.paidBefore
+        },activeVipCheckoutData.computerName+' · seansni yopish');
+        closeModal('vipCheckoutModal');
+        if(activeVipCheckoutData?.interruptedAt && typeof loadAuditHistory==='function')void loadAuditHistory();
+        activeVipCheckoutData=null;
+        const refund=data.cashRefund ?? (data.memberSummary?0:data.refundAmount);
+        showToast(refund>0?'Kassadan qaytim · '+refund.toLocaleString()+' UZS':
+          'Kassaga qabul qilindi · '+(data.amountCollected||0).toLocaleString()+' UZS ('+data.paymentMethod+')','success');
+        if(data.memberSummary)showToast(data.memberSummary.username+' · Hisobga qaytdi '+data.memberSummary.refundAmount.toLocaleString()+
+          ' so‘m. Balans '+data.memberSummary.balance.toLocaleString()+' so‘m','success');
+        else if(data.balanceRefund>0)showToast('Balansga qaytdi '+data.balanceRefund.toLocaleString()+' so‘m','success');
+        fetchData();
       } catch (err) {
-        alert('Server bilan bog\'lanishda xatolik: ' + err.message);
+        alert(err.message);
       } finally {
         if (btn) {
           btn.disabled = false;
@@ -9097,203 +9070,122 @@
         customerId = selectedCustomer.id;
       }
 
-      const isBatch = targetSelectedPcIds.length > 1;
-
-      if (isBatch) {
-        const payload = {
-          computerIds: targetSelectedPcIds,
-          mode: currentStartMode,
-          durationMinutes,
-          amount,
-          targetEndTime,
-          paymentType: currentStartMode === 'postpaid' ? 'POSTPAID' : paymentType,
-          customerName,
-          customerId
-        };
-
-        const res = await fetch('/api/sessions/batch-start', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${authToken}`
-          },
-          body: JSON.stringify(payload)
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          closeModal('startSessionModal');
-          clearMultiSelect();
-          fetchData();
-          const wakeWarnings = (data.results || []).filter(item => ['missing_mac', 'failed'].includes(item.wake?.status));
-          if (wakeWarnings.length) alert(wakeWarnings.map(item => item.computerId + ': ' + item.wake.message).join('\n'));
-          alert(`✓ ${data.count} ta kompyuterda guruh seansi muvaffaqiyatli ochildi! Jami summa: ${data.totalAmount.toLocaleString()} UZS`);
-        } else {
-          const err = await res.json();
-          alert(err.error || 'Guruh seansini ochishda xatolik yuz berdi');
-        }
-      } else {
-        const pcId = targetSelectedPcIds[0];
-        const payload = {
-          computerId: pcId,
-          mode: currentStartMode,
-          durationMinutes,
-          amount,
-          targetEndTime,
-          paymentType: currentStartMode === 'postpaid' ? 'POSTPAID' : paymentType,
-          customerName,
-          customerId,
-          isPostpaid: currentStartMode === 'postpaid'
-        };
-
-        const res = await fetch('/api/sessions/start', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${authToken}`
-          },
-          body: JSON.stringify(payload)
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          closeModal('startSessionModal');
-          clearMultiSelect();
-          fetchData();
-          showToast(data.message || 'Seans ochildi.', ['missing_mac', 'failed'].includes(data.wake?.status) ? 'warning' : 'success');
-        } else {
-          const err = await res.json();
-          alert(err.error || 'Seansni boshlashda xatolik yuz berdi');
-        }
-      }
+      const isBatch=targetSelectedPcIds.length>1;
+      const payload={
+        ...(isBatch?{computerIds:targetSelectedPcIds}:{computerId:targetSelectedPcIds[0],isPostpaid:currentStartMode==='postpaid'}),
+        mode:currentStartMode,durationMinutes,amount,targetEndTime,
+        paymentType:currentStartMode==='postpaid'?'POSTPAID':paymentType,customerName,customerId
+      };
+      try {
+        const data=await postMoneyOperation(isBatch?'/api/sessions/batch-start':'/api/sessions/start',
+          payload,targetSelectedPcIds.join(', ')+' · '+customerName+' · '+durationMinutes+' daq');
+        closeModal('startSessionModal');
+        clearMultiSelect();
+        fetchData();
+        if(isBatch){
+          const warnings=(data.results||[]).filter(item=>['missing_mac','failed'].includes(item.wake?.status));
+          if(warnings.length)alert(warnings.map(item=>item.computerId+' · '+item.wake.message).join('\n'));
+          alert(data.count+' ta seans ochildi. Jami '+data.totalAmount.toLocaleString()+' UZS');
+        }else showToast(data.message || 'Seans ochildi.', ['missing_mac','failed'].includes(data.wake?.status)?'warning':'success');
+      }catch(error){alert(error.message);fetchData();}
     }
 
     // ========================================================================
     // 5. SEANS VAQTINI UZAYTIRISH (EXTEND SESSION)
     // ========================================================================
-    let extendSelectedMins = 60;
+    let extensionDesk, extensionQuote, extensionTimer, extensionRevision=0;
+    const extField=id=>document.getElementById(id);
+
+    async function loadExtensionQuote(desk,input) {
+      const response=await fetch('/api/sessions/'+encodeURIComponent(desk.sessionId)+'/extend-preview',{
+        method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+authToken},
+        body:JSON.stringify({...desk,...input}),signal:AbortSignal.timeout(10000)
+      });
+      const quote=await response.json();
+      if(!response.ok)throw Error(quote.error || 'Narxni hisoblab bo‘lmadi.');
+      if(quote.sessionId!==desk.sessionId || quote.computerId!==desk.computerId ||
+          !Number.isSafeInteger(quote.addedAmount) || !Number.isInteger(quote.addedMinutes))
+        throw Error('Seans ma’lumotini yangilang.');
+      return quote;
+    }
 
     function openExtendModal(pcId) {
-      const pc = computersData.find(c => c.id === pcId);
-      if (!canExtendPcSession(pc)) return;
-
-      document.getElementById('extendPcId').value = pcId;
-      document.getElementById('extendPcTitle').textContent = pc.name;
-      document.getElementById('extendCurrentRemaining').textContent = formatTime(pc.activeSession.remainingSeconds);
-
-      // Hourly tarif stavkasi
-      let rate = 12000;
-      if (tariffsData && tariffsData.length > 0) {
-        const hourlyTariff = tariffsData.find(t => t.type === 'HOURLY') || tariffsData[0];
-        rate = hourlyTariff.price_per_hour || hourlyTariff.fixed_price || 12000;
-      }
-
-      // Preset narxlarini ko'rsatish
-      document.getElementById('extPresetPrice30').textContent = `${Math.round(rate * 0.5).toLocaleString()} UZS`;
-      document.getElementById('extPresetPrice60').textContent = `${Math.round(rate).toLocaleString()} UZS`;
-      document.getElementById('extPresetPrice120').textContent = `${Math.round(rate * 2).toLocaleString()} UZS`;
-
-      // Standart 60 daqiqa
-      document.getElementById('extMinutesInput').value = '60';
-      document.getElementById('extAmountInput').value = Math.round(rate);
-      extendSelectedMins = 60;
-
-      document.getElementById('extendModal').classList.remove('hidden');
-    }
-
-    function setExtPreset(mins, btn) {
-      extendSelectedMins = mins;
-      document.getElementById('extMinutesInput').value = mins;
-      
-      let rate = 12000;
-      if (tariffsData && tariffsData.length > 0) {
-        const hourlyTariff = tariffsData.find(t => t.type === 'HOURLY') || tariffsData[0];
-        rate = hourlyTariff.price_per_hour || hourlyTariff.fixed_price || 12000;
-      }
-      const amt = Math.round((mins / 60) * rate);
-      document.getElementById('extAmountInput').value = amt;
-
-      document.querySelectorAll('.ext-btn').forEach(b => {
-        b.className = 'ext-btn p-2.5 rounded-xl border border-[var(--border-color)] bg-[#09090b] hover:border-sky-500 text-center transition';
-      });
-      if (btn) {
-        btn.className = 'ext-btn p-2.5 rounded-xl border border-sky-500 bg-sky-500/10 text-center transition';
+      const pc=computersData.find(c=>c.id===pcId);
+      if(!canExtendPcSession(pc))return;
+      const session=pc.activeSession || pc.active_session;
+      const desk=extensionDesk={computerId:pc.id,sessionId:session.sessionId,expectedEndsAt:session.endsAt};
+      extField('extendPcId').value=pcId;
+      extField('extendPcTitle').textContent=pc.name;
+      extField('extendCurrentRemaining').textContent=formatTime(session.remainingSeconds);
+      extField('extPaymentOptions').hidden=!!session.isMember;
+      extField('extendModal').classList.remove('hidden');
+      document.querySelectorAll('.ext-btn').forEach((button,i)=>button.classList.toggle('ring-1',i===1));
+      for(const additionalMinutes of [30,60,120]){
+        const output=extField('extPresetPrice'+additionalMinutes);
+        output.textContent='…';
+        const request=loadExtensionQuote(desk,{additionalMinutes});
+        request.then(q=>{if(desk===extensionDesk)output.textContent=q.addedAmount.toLocaleString()+' UZS';},
+          ()=>{if(desk===extensionDesk)output.textContent='—';});
+        if(additionalMinutes===60){
+          extField('extMinutesInput').value=60;
+          refreshExtension({additionalMinutes},request);
+        }
       }
     }
 
-    function onExtMinutesChanged(val) {
-      const mins = parseInt(val, 10) || 0;
-      extendSelectedMins = mins;
-      let rate = 12000;
-      if (tariffsData && tariffsData.length > 0) {
-        const hourlyTariff = tariffsData.find(t => t.type === 'HOURLY') || tariffsData[0];
-        rate = hourlyTariff.price_per_hour || hourlyTariff.fixed_price || 12000;
-      }
-      const amt = Math.round((mins / 60) * rate);
-      document.getElementById('extAmountInput').value = amt;
+    function refreshExtension(input,request) {
+      const desk=extensionDesk, revision=++extensionRevision;
+      const byAmount=input.addAmount!=null;
+      const submit=extField('btnSubmitExtend'),label=extField('extQuoteStatus');
+      clearTimeout(extensionTimer);
+      extensionQuote=null;
+      submit.disabled=true;
+      label.textContent='Hisoblanmoqda…';
+      extField(byAmount?'extMinutesInput':'extAmountInput').value='';
+      const update=async()=>{
+        try {
+          const quote=await (request || loadExtensionQuote(desk,input));
+          if(revision!==extensionRevision)return;
+          if(byAmount)extField('extMinutesInput').value=quote.addedMinutes;
+          else extField('extAmountInput').value=quote.addedAmount;
+          label.textContent=(quote.paymentType==='BALANCE'?'Balansdan yechiladi':'To‘lov')+' · '+
+            quote.addedMinutes+' daq · '+quote.addedAmount.toLocaleString()+' so‘m';
+          extensionQuote=quote;
+          submit.disabled=false;
+        }catch(error){if(revision===extensionRevision)label.textContent=error.message;}
+      };
+      if(request)update();
+      else extensionTimer=setTimeout(update,180);
     }
 
-    function onExtAmountChanged(val) {
-      const amt = parseFloat(val) || 0;
-      let rate = 12000;
-      if (tariffsData && tariffsData.length > 0) {
-        const hourlyTariff = tariffsData.find(t => t.type === 'HOURLY') || tariffsData[0];
-        rate = hourlyTariff.price_per_hour || hourlyTariff.fixed_price || 12000;
-      }
-      const mins = Math.round((amt / rate) * 60);
-      extendSelectedMins = mins;
-      document.getElementById('extMinutesInput').value = mins;
+    function setExtPreset(mins,btn) {
+      document.querySelectorAll('.ext-btn').forEach(b=>b.classList.toggle('ring-1',b===btn));
+      extField('extMinutesInput').value=mins;
+      onExtMinutesChanged(mins);
     }
+
+    function onExtMinutesChanged(val) {refreshExtension({additionalMinutes:Number(val)});}
+    function onExtAmountChanged(val) {refreshExtension({addAmount:Number(val)});}
 
     async function handleExtendSubmit(e) {
       e.preventDefault();
-      const pcId = document.getElementById('extendPcId').value;
-      if (!canExtendPcSession(computersData.find(c => String(c.id) === String(pcId)))) {
-        closeModal('extendModal');
-        return;
-      }
-      const minutes = parseInt(document.getElementById('extMinutesInput').value, 10) || 60;
-      const amount = parseFloat(document.getElementById('extAmountInput').value) || 0;
-      const paymentTypeEl = document.querySelector('input[name="extPaymentType"]:checked');
-      const paymentType = paymentTypeEl ? paymentTypeEl.value : 'CASH';
-
-      const btn = document.getElementById('btnSubmitExtend');
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Uzaytirilmoqda...';
-      }
-
+      const pcId=document.getElementById('extendPcId').value;
+      const pc=computersData.find(c=>String(c.id)===pcId);
+      if(!canExtendPcSession(pc)){closeModal('extendModal');return;}
+      const quote=extensionQuote,btn=extField('btnSubmitExtend');
+      if(!quote || btn.disabled)return;
+      const paymentType=quote.paymentType==='BALANCE'?'BALANCE':document.querySelector('input[name="extPaymentType"]:checked').value;
+      btn.disabled=true;
       try {
-        const res = await fetch(`/api/sessions/${pcId}/extend`, {
-          method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${authToken}`
-          },
-          body: JSON.stringify({
-            additionalMinutes: minutes,
-            amount: amount,
-            paymentType
-          })
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          closeModal('extendModal');
-          fetchData();
-          alert(`✓ Seans muvaffaqiyatli uzaytirildi!\nQo'shilgan vaqt: +${data.addedMinutes} daqiqa\nQo'shilgan summa: ${(data.addedAmount || 0).toLocaleString()} UZS`);
-        } else {
-          const err = await res.json();
-          alert(err.error || 'Vaqt qo\'shishda xatolik yuz berdi');
-        }
-      } catch (err) {
-        alert('Server bilan bog\'lanishda xatolik: ' + err.message);
-      } finally {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = '✓ Saqlash va Uzaytirish ↵';
-        }
-      }
+        const data=await postMoneyOperation('/api/sessions/'+quote.sessionId+'/extend',{
+          sessionId:quote.sessionId,computerId:quote.computerId,expectedEndsAt:quote.previousEndsAt,
+          expectedAmount:quote.addedAmount,additionalMinutes:quote.addedMinutes,paymentType
+        },pc.name+' · +'+quote.addedMinutes+' daq · '+quote.addedAmount+' so‘m');
+        if(extensionQuote===quote)closeModal('extendModal');
+        showToast(pc.name+' · +'+data.addedMinutes+' daq · '+data.addedAmount.toLocaleString()+' so‘m','success');
+        fetchData();
+      }catch(error){alert(error.message);fetchData();}
+      finally{if(extensionQuote===quote)btn.disabled=false;}
     }
 
     // ========================================================================
@@ -9360,13 +9252,8 @@
       btn.disabled = true;
       btn.textContent = 'Yopilmoqda...';
       try {
-        const response = await fetch('/api/sessions/stop-early', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + authToken },
-          body: JSON.stringify({ sessionId, computerId, prepaidOnly: true })
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Seansni yopishda xatolik.');
+        const data=await postMoneyOperation('/api/sessions/stop-early',
+          {sessionId,computerId,prepaidOnly:true},computerId+' · qaytim bilan yopish');
         renderPrepaidRefund(data, true);
       } catch (err) {
         closeModal('refundModal');

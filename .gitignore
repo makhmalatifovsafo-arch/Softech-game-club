@@ -71,3 +71,10 @@ $RECYCLE.BIN/
 **/.service/
 **/data/service-status.json*
 **/data/cockpit-*.json*
+**/config.json.desk*
+**/config.json.damaged-*.bak
+**/config.json.repair-*.bak
+**/config.json.previous
+**/data/desk-recovery.pem
+**/data/machine-binding.json*
+**/data/softech_license.sig*

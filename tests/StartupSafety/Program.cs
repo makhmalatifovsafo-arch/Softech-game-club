@@ -16,6 +16,10 @@ static void Reject(Action action, string label)
     throw new Exception(label);
 }
 
+var restoredSetup=ClientSetupConfiguration.Previous("""{"pcNumber":"PC-05","workstationName":"PC-05","serverUrl":"ws://192.168.10.10:5000/ws"}""");
+Check(restoredSetup.name=="PC-05" && restoredSetup.server=="192.168.10.10","Reinstall must prefill the existing desk");
+Check(ClientSetupConfiguration.Previous("""{"pcNumber":"PC-05","workstationName":"PC-01"}""").name=="","Conflicting aliases must not select a desk");
+foreach (string bad in new[]{"PC-00","PC-10000","PC-",""})Reject(() => ClientSetupConfiguration.Merge(null,"192.168.10.10",bad),"Bad workstation name");
 var fresh = JsonNode.Parse(ClientSetupConfiguration.Merge(null, "ws://192.168.1.10:5000/ws", "VIP-01"))!;
 var simple = JsonNode.Parse(ClientSetupConfiguration.Merge(null, " 192.168.199.10 ", "PC-01"))!;
 Check(simple["serverUrl"]!.GetValue<string>() == "ws://192.168.199.10:5000/ws", "Bare server IP must become a complete WebSocket URL");

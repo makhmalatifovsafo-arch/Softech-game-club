@@ -82,9 +82,11 @@ export async function checkPrepaidFlow({localUrl,token,databasePath}) {
           assert.equal(preview.body.paidBefore,expected);
           assert.ok(preview.body.refundAmount>0);
           assert.equal(preview.body.refundAmount+preview.body.gameBill,expected);
-          const closeBody={sessionId:row.id,computerId:pcs[1],prepaidOnly:true};
+          const closeBody={requestId:'checkout-'+row.id,sessionId:row.id,computerId:pcs[1],prepaidOnly:true};
           assert.equal((await api('/api/sessions/stop-early','POST',{...closeBody,computerId:pcs[0]})).status,409);
           const closed=await api('/api/sessions/stop-early','POST',closeBody);assert.equal(closed.status,200,JSON.stringify(closed.body));
+          assert.deepEqual((await api('/api/sessions/stop-early','POST',closeBody)).body,closed.body);
+          assert.equal(closed.body.cashRefund,closed.body.refundAmount);
           assert.ok(closed.body.playedMinutes>0);
           assert.equal(closed.body.paidBefore,expected);
           assert.equal(closed.body.refundAmount+closed.body.gameBill,expected);

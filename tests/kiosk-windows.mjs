@@ -39,6 +39,20 @@ const dotnet=process.env.DOTNET_EXE||'dotnet';
 execFileSync(dotnet,['build','-c','Release','--nologo'],{cwd:project,windowsHide:true,stdio:'inherit'});
 const load=f=>import(pathToFileURL(path.join(dir,'NetCafeServer/src',f+'.js')));
 const {db,initDatabase}=await load('db');initDatabase();
+const {deskReceipt,discoveryReply}=await load('services/deskRecovery');
+{
+  const hello={deskChallenge:'A'.repeat(64),deviceId:'B'.repeat(64)};
+  const receipt=deskReceipt({clubId:7,hardwareFingerprint:'test'},hello,5,'02:00:00:00:00:05');
+  const find='SOFTECH1|'+crypto.createHash('sha256').update(receipt.key).digest('hex')+'|'+hello.deskChallenge+'|';
+  const nic=[{address:'192.168.10.25',netmask:'255.255.255.0'}];
+  const reply=discoveryReply(find,'192.168.10.15',nic);
+  assert.ok(reply);
+  assert.equal(discoveryReply(find,'192.168.20.15',nic),null);
+  assert.equal(discoveryReply(find.replace(find.slice(9,73),'0'.repeat(64)),'192.168.10.15',nic),null);
+  const where=path.join(project,'bin/Release/net8.0-windows');
+  const run=await promisify(execFile)(dotnet,['Test.dll','recovery'],{cwd:where,env:{...process.env,TEST_DESK:JSON.stringify({receipt,reply})},timeout:25000,windowsHide:true});
+  assert.match(run.stdout,/PASS desk recovery/);console.log(run.stdout.trim());
+}
 const {LicenseManager}=await load('services/licenseManager');
 const {ClientManager}=await load('services/clientManager');
 const {ProtocolDispatcher}=await load('handlers/protocolDispatcher');
@@ -111,11 +125,32 @@ try{
   const latest=await admin(second);await sync();
   saveKioskPolicy(db,license,initial);
   assert.equal(kioskReport(db,license).revision,latest.revision);
+  const configPath=path.join(dir,'PC1','config.json');
+  assert.ok(fs.existsSync(configPath+'.desk'),'Windows did not save a verified route');
+  const clash=JSON.parse(fs.readFileSync(configPath));
+  clash.workstationName='PC-05';
+  fs.writeFileSync(configPath,JSON.stringify(clash));
   await client(1,second,first);
+  assert.equal(JSON.parse(fs.readFileSync(configPath)).workstationName,'PC-01','Alias not repaired on restart');
+  assert.equal(ClientManager.deskIssue('pc_1_1'),'RESTORED');
   await client(2,second,first);
   await sync();
   assert.deepEqual((await admin()).pcs,[[1,'ok'],[2,'ok']]);
   assert.ok(!JSON.stringify(cloud.prepare('SELECT * FROM remote_commands').all()).includes(second));
+  const moved=await promisify(execFile)(dotnet,['Test.dll','move',url],{cwd:path.join(dir,'PC1'),timeout:30000,windowsHide:true});
+  assert.match(moved.stdout,/PASS signed cashier move/);
+  console.log('PASS unreachable endpoint, signed WebSocket reconnect, restart and retained desk settings');
+  // Simulate the real LAN where a client has a new IP but claims a different PC.
+  const mac='02:00:00:00:00:05';
+  db.prepare("UPDATE computers SET mac_address=?,ip_address='192.168.10.15' WHERE pc_number=2").run(mac);
+  const pcBefore=db.prepare("SELECT * FROM computers WHERE pc_number=1").get();
+  let reason;
+  ProtocolDispatcher.handleClientHello({close:(code,text)=>{reason=text;}},
+    {pcNumber:'PC-01',ip:'192.168.10.17',payload:{macAddress:mac,deskChallenge:'C'.repeat(64)}});
+  assert.equal(reason,'Desk identity conflict');
+  assert.equal(ClientManager.deskIssue('pc_1_2'),'CONFLICT');
+  assert.deepEqual(db.prepare("SELECT * FROM computers WHERE pc_number=1").get(),pcBefore);
+  console.log('PASS wrong PC number and changed IP never replace the other desk');
   console.log('PASS two real Windows clients, rotation, offline catch-up, wrong-club, forgery and rollback rejection, cloud 2/2');
 }finally{
   for(const socket of wss.clients)socket.terminate();

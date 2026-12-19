@@ -4,6 +4,19 @@ import { db } from '../db.js';
 export class ClientManager {
   static clients = new Map();
   static socketToPcId = new Map();
+  static deskIssues = new Map();
+  static deskIssue(id) {
+    const entry=this.deskIssues.get(id);
+    if(entry && Date.now()-entry.at<180000) return entry.code;
+    this.deskIssues.delete(id);
+    return null;
+  }
+  static reportDesk(id,code) {
+    if (!id) return;
+    if (['CONFLICT','RESTORED','BACKUP_FAILED','IP_CHANGED'].includes(code))
+      this.deskIssues.set(id,{code,at:Date.now()});
+    else this.deskIssues.delete(id);
+  }
 
   static registerClient(socket, pcId, pcNumber, macAddress, ipAddress, name = null) {
     const previousPc=this.socketToPcId.get(socket);

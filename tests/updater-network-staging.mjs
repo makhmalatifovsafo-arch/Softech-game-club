@@ -1,4 +1,4 @@
-// Real packaged, unlicensed server: failing Windows default DNS, redirected
+// Real packaged server: failing Windows default DNS, redirected
 // manifest/ZIP download, integrity verification and staging. Never installs on
 // the developer's real server; the isolated fixture is held below the idle gate.
 import fs from 'node:fs';
@@ -13,6 +13,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { waitForUpdatedServer } from './helpers/wait-for-updated-server.mjs';
 const version=process.argv[2];
 const applyBusy=process.argv.includes('--apply-busy');
+const licensed=process.argv.includes('--licensed');
+if(licensed&&!applyBusy)throw Error('--licensed requires --apply-busy');
+const testKey=crypto.randomBytes(32).toString('hex');
+let approvalsEnabled=true,requests=0,approvedHwid=null;
 const fromIndex=process.argv.indexOf('--from');
 const fromVersion=fromIndex<0?null:process.argv[fromIndex+1];
 if(fromIndex>=0)assert.match(fromVersion||'',/^\d+\.\d+\.\d+$/);
@@ -29,6 +33,18 @@ if(fromVersion)assert.equal(pkg.version,fromVersion);
 else {pkg.version='0.0.1';fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify(pkg));}
 fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({updateIdleSeconds:3600}));
 const stub=http.createServer((req,res)=>{
+  if(licensed && req.url.startsWith('/api/telemetry/activation-request'))requests++;
+  if(licensed && req.url.startsWith('/api/telemetry/activation-status?')){
+    const hwid=new URL(req.url,'http://localhost').searchParams.get('hwid');
+    if(!approvalsEnabled || !hwid || (approvedHwid && approvedHwid!==hwid)){
+      res.writeHead(503);res.end('{"error":"test cloud offline"}');return;
+    }
+    approvedHwid=hwid;
+    const payload={clubId:35,clubName:'Upgrade fixture',hardwareFingerprint:hwid,status:'ACTIVE',maxPcs:100,
+      expiresAt:new Date(Date.now()+86400000).toISOString(),verifiedAt:new Date().toISOString()};
+    const signature=crypto.createHmac('sha256',testKey).update(JSON.stringify(payload)).digest('hex');
+    res.end(JSON.stringify({status:'APPROVED',signedLicense:{payload,signature}}));return;
+  }
   if(req.url==='/latest'){res.writeHead(302,{Location:'/manifest'});res.end();}
   else if(req.url==='/manifest'){res.end(JSON.stringify({...manifest,server:{...manifest.server,downloadUrl:`http://localhost:${stub.address().port}/asset`}}));}
   else if(req.url==='/asset'){res.writeHead(302,{Location:'/file'});res.end();}
@@ -57,7 +73,7 @@ if(process.argv[1] && (await import('node:path')).default.resolve(process.argv[1
 const cloud=`http://127.0.0.1:${stub.address().port}`;
 const child=spawn(path.join(dir,'runtime/node.exe'),['--import',pathToFileURL(preload).href,'src/server.js'],{
   cwd:dir,windowsHide:true,stdio:['ignore','pipe','pipe'],
-  env:{...process.env,NODE_OPTIONS:applyBusy?'--import='+pathToFileURL(preload).href:'',PORT:String(port),SOFTECH_CLOUD_URL:cloud,UPDATE_MANIFEST_URL:`http://localhost:${stub.address().port}/latest`,SUPABASE_URL:'',SUPABASE_ANON_KEY:'',NODE_ENV:'production'}
+  env:{...process.env,...(licensed?{SOFTECH_CLOUD_KEY:testKey}:{}),NODE_OPTIONS:applyBusy?'--import='+pathToFileURL(preload).href:'',PORT:String(port),SOFTECH_CLOUD_URL:cloud,UPDATE_MANIFEST_URL:`http://localhost:${stub.address().port}/latest`,SUPABASE_URL:'',SUPABASE_ANON_KEY:'',NODE_ENV:'production'}
 });
 let logs='';child.stdout.on('data',d=>logs+=d);child.stderr.on('data',d=>logs+=d);
 try{
@@ -73,9 +89,18 @@ try{
   assert.equal(status.currentVersion,fromVersion||'0.0.1');assert.equal(status.latestVersion,version);
   assert.equal(status.stagedVersion,version);assert.equal(status.downloadedBytes,fs.statSync(zip).size);
   assert.equal(status.isApplying,false);assert.equal(status.error,null);
-  const license=await(await fetch(`http://127.0.0.1:${port}/api/license/status`)).json();
-  assert.equal(license.state,'PENDING_ACTIVATION');assert.match(logs,/SAFE_UPDATE_DNS/);
-  console.log('PASS: unlicensed packaged server downloads redirected release with Windows-safe DNS, verifies SHA256 and stages '+version+' automatically');
+  const licenseUrl=`http://127.0.0.1:${port}/api/license/status`;
+  const license=await(await fetch(licenseUrl+(licensed?'?refresh=1':''))).json();
+  const grantFile=path.join(dir,'data','softech_license.sig');
+  let savedGrant,previousRequests;
+  if(licensed){
+    assert.equal(license.state,'ACTIVE');assert.equal(license.clubId,35);
+    assert.ok(approvedHwid && license.hwid===approvedHwid);
+    approvalsEnabled=false;previousRequests=requests;
+    savedGrant=fs.readFileSync(grantFile);
+  }else assert.equal(license.state,'PENDING_ACTIVATION');
+  assert.match(logs,/SAFE_UPDATE_DNS/);
+  console.log('PASS: packaged server downloads redirected release with Windows-safe DNS, verifies SHA256 and stages '+version+' automatically');
   if(applyBusy){
     const dbFile=path.join(dir,'netcafe.db');
     let db=new DatabaseSync(dbFile);db.exec('PRAGMA busy_timeout=5000');
@@ -123,6 +148,18 @@ try{
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n>0,true);
     db.close();
     assert.equal(status.currentVersion,version);assert.equal(status.activeSessions,1);
+    if(licensed){
+      const migrated=await(await fetch(licenseUrl+'?refresh=1')).json();
+      assert.equal(migrated.state,'ACTIVE');assert.equal(migrated.isOperational,true);
+      assert.equal(migrated.clubId,35);assert.equal(migrated.hwid,approvedHwid);
+      assert.deepEqual(fs.readFileSync(grantFile),savedGrant);
+      for(const suffix of ['','.last-good']){
+        const binding=JSON.parse(fs.readFileSync(path.join(dir,'data','machine-binding.json'+suffix)));
+        assert.equal(binding.hwid,approvedHwid);assert.equal(binding.clubId,35);
+      }
+      assert.equal(requests,previousRequests,'upgraded cashier must not submit a second activation');
+      console.log('PASS: offline signed license and cloud HWID preserved, no duplicate activation');
+    }
     const profile=await fetch(url+'/api/auth/me',{headers});
     assert.equal(profile.status,200);
     const restored=(await profile.json()).user;

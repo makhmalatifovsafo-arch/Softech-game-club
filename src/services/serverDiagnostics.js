@@ -39,12 +39,26 @@ export class ServerDiagnostics {
     else await this.query(this.client.rpc('softech_server_diagnostic_upsert',{p_club_id:id,p_payload:report,p_observed_at:report.observedAt}));
     return {success:true};
   }
+  async deskIssues(id){
+    // Use the existing authenticated computer snapshot. Do not export addresses,
+    // device identifiers, network keys, or individual session information.
+    try{
+      const row=this.db?this.db.prepare("SELECT payload,captured_at FROM mobile_dashboard_data WHERE club_id=? AND data_key='computers'").get(id)
+        :await this.query(this.client.from('mobile_dashboard_data').select('payload,captured_at').eq('club_id',id).eq('data_key','computers').maybeSingle());
+      if(!row || !(Math.abs(Date.now()-Date.parse(row.captured_at))<180000))return [];
+      const pcs=typeof row.payload==='string'?JSON.parse(row.payload):row.payload;
+      return pcs.filter(p=>Number.isSafeInteger(p?.pcNumber)&&p.pcNumber>0&&p.pcNumber<=9999&&
+        ['CONFLICT','RESTORED','BACKUP_FAILED','IP_CHANGED'].includes(p.deskIssue))
+        .slice(0,500).map(p=>({pc:p.pcNumber,code:p.deskIssue}));
+    }catch{return [];}
+  }
   async get(id){
     this.init();
     const row=this.db?this.db.prepare('SELECT * FROM club_server_diagnostics WHERE club_id=?').get(id)
       :await this.query(this.client.from('club_server_diagnostics').select('payload,received_at').eq('club_id',id).maybeSingle());
-    if(!row)return null;
-    return {report:typeof row.payload==='string'?JSON.parse(row.payload):row.payload,receivedAt:row.received_at};
+    const desks=await this.deskIssues(id);
+    if(!row)return desks.length ? {desks} : null;
+    return {...(desks.length ? {desks} : {}), report:typeof row.payload==='string'?JSON.parse(row.payload):row.payload,receivedAt:row.received_at};
   }
 }
 

@@ -77,8 +77,17 @@ export async function checkBookingSessionFlow({api,databasePath}) {
     assert.equal((await api('/api/bookings/'+paid.id+'/check-in','POST',paidInput)).body.sessionId,paidStart.body.sessionId);
     assert.equal(db.prepare('SELECT sum(amount) n FROM transactions WHERE session_id=?').get(paidStart.body.sessionId).n,10000);
     // A deposit-backed prepaid session must bill its extension too, not refund it all.
-    const extended=await api('/api/sessions/'+paidStart.body.sessionId+'/extend','POST',{
-      additionalMinutes:60,paymentType:'CASH',requestId:'booking-http-paid-extension'});
+    const extension_route='/api/sessions/'+paidStart.body.sessionId+'/extend';
+    const extension_quote=await api(extension_route+'-preview','POST',{additionalMinutes:60});
+    assert.equal(extension_quote.status,200,JSON.stringify(extension_quote.body));
+    const extension_input={additionalMinutes:60,paymentType:'CASH',expectedAmount:extension_quote.body.addedAmount,
+      expectedEndsAt:extension_quote.body.previousEndsAt,requestId:'booking-http-paid-extension'};
+    const extended=await api(extension_route,'POST',extension_input);
+    assert.deepEqual((await api(extension_route,'POST',extension_input)).body,extended.body);
+    assert.equal((await api(extension_route,'POST',{...extension_input,additionalMinutes:30})).status,409);
+    const extension_stale=await api(extension_route,'POST',{...extension_input,requestId:'booking-http-extension_stale-extension'});
+    assert.equal(extension_stale.status,409);
+    assert.equal(extension_stale.body.operationNotApplied,true);
     assert.equal(extended.status,200,JSON.stringify(extended.body));
     const extendedRow=db.prepare('SELECT * FROM sessions WHERE id=?').get(paidStart.body.sessionId);
     const shift=Date.now()-90*60000-Date.parse(extendedRow.started_at);

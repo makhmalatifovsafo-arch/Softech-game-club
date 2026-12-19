@@ -40,8 +40,17 @@ test('database-free emergency sessions reconnect, stay outside finance and keep 
     const startMessage=once(socket,'message');assert.equal((await post(f.port,'/api/emergency/start',{clientKey:state.clients[0].clientKey,minutes:60,operator:'Admin',note:'DB repair'})).status,201);
     const started=JSON.parse((await startMessage)[0]);assert.equal(started.type,'START_SESSION');assert.equal(started.remainingSeconds,3600);assert.equal(started.tariffName,'Favqulodda vaqtli seans');
     socket.close();await once(socket,'close');running.child.kill();await running.exited;
-    running=await startServer(f);socket=new WebSocket(`ws://127.0.0.1:${f.port}/ws`);await once(socket,'open');socket.send(JSON.stringify({type:'CLIENT_HELLO',pcNumber:'PC-07',payload:{pcNumber:'PC-07',macAddress:'02:00:00:00:00:07'}}));
-    const resumed=JSON.parse((await once(socket,'message'))[0]);assert.equal(resumed.activeSession.sessionId,started.sessionId);assert.ok(resumed.activeSession.remainingSeconds>3500);
+    running=await startServer(f);socket=new WebSocket(`ws://127.0.0.1:${f.port}/ws`);await once(socket,'open');
+    const received=[];
+    socket.on('message',raw=>received.push(JSON.parse(raw)));
+    socket.send(JSON.stringify({type:'CLIENT_HELLO',pcNumber:'PC-07',payload:{pcNumber:'PC-07',
+      macAddress:'02:00:00:00:00:07',deskChallenge:'A'.repeat(64),deviceId:'B'.repeat(64)}}));
+    await until(()=>received.length>=2);
+    assert.equal(received[0].type,'DESK_READY');
+    const key=crypto.createPublicKey(fs.readFileSync(path.join(f.root,'data','desk-recovery.pem')))
+      .export({format:'der',type:'spki'}).toString('base64');
+    assert.equal(received[0].payload.key,key);
+    const resumed=received[1];assert.equal(resumed.activeSession.sessionId,started.sessionId);assert.ok(resumed.activeSession.remainingSeconds>3500);
     const live=await(await fetch(`http://127.0.0.1:${f.port}/api/emergency/state`)).json(),stopMessage=once(socket,'message');assert.equal((await post(f.port,'/api/emergency/stop',{sessionId:live.clients[0].activeSession.sessionId})).status,200);
     assert.equal(JSON.parse((await stopMessage)[0]).type,'STOP_SESSION');
     const lines=fs.readFileSync(path.join(f.root,'data','emergency-sessions.ndjson'),'utf8').trim().split(/\r?\n/).map(JSON.parse);assert.deepEqual(lines.map(x=>x.type),['SESSION_STARTED','SESSION_ENDED']);assert.ok(lines.every(x=>x.hash&&x.previousHash));

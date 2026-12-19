@@ -1,146 +1,213 @@
-/**
- * Softech Game Club Management System — HWID Engine
- * Location: NetCafeServer/src/services/hwidService.js
- * 
- * Hardware Fingerprinting & Tamper-Resistant Machine Binding
- * Queries Motherboard UUID, CPU Processor ID, and Primary NIC MAC address.
- */
-
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
-import { execSync } from 'node:child_process';
+import path from 'node:path';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { writeDurableJson } from './durableJson.js';
 
-const PRIVATE_SYSTEM_SALT = process.env.SOFTECH_HWID_SALT || 'SOFTECH_CRYPTO_SYSTEM_SALT_2026_SECURE_HWID_BINDING';
+const SALT=process.env.SOFTECH_HWID_SALT || 'SOFTECH_CRYPTO_SYSTEM_SALT_2026_SECURE_HWID_BINDING';
+const ROOT=fileURLToPath(new URL('../../',import.meta.url));
+const windows=process.platform==='win32';
+const system32=path.join(process.env.SystemRoot || 'C:\\Windows','System32');
+const ZERO='00:00:00:00:00:00';
+const file=root=>path.join(root,'data','machine-binding.json');
+const backup=root=>file(root)+'.last-good';
+const digest=value=>crypto.createHmac('sha256',SALT).update(value).digest('hex');
+const fingerprint=value=>'HWID-'+digest(value).slice(0,16).toUpperCase().match(/.{4}/g).join('-');
+const validId=value=>typeof value==='string' && /^HWID(?:-[0-9A-F]{4}){4}$/.test(value);
+const run=(program,args,timeout=3000)=>execFileSync(path.join(system32,program),args,
+  {encoding:'utf8',windowsHide:true,timeout,stdio:['ignore','pipe','ignore']}).trim();
 
+function cpuModel(){
+  return (os.cpus()[0]?.model || '').replace(/[^A-Z0-9]/gi,'').toUpperCase();
+}
+
+// The Windows installation and processor model stay the same when an adapter
+// is disabled, replaced, randomized or not yet initialized at service startup.
+export function machineKey(){
+  try {
+    const id=windows
+      ? run('reg.exe',['query','HKLM\\SOFTWARE\\Microsoft\\Cryptography','/v','MachineGuid','/reg:64'])
+          .match(/MachineGuid\s+REG_SZ\s+([a-f0-9-]+)/i)?.[1]
+      : fs.readFileSync('/etc/machine-id','utf8').trim();
+    const guid=id?.replaceAll('-','').toUpperCase(),model=cpuModel();
+    if(/^[0-9A-F]{32}$/.test(guid) && !/^(0{32}|F{32})$/.test(guid) && model)
+      return digest('installation-v2|'+guid+'|'+model);
+  } catch {}
+  return null;
+}
+
+function mac(value){
+  const hex=String(value||'').trim().toUpperCase().replace(/[:-]/g,'');
+  if(!/^[0-9A-F]{12}$/.test(hex) || /^(0{12}|F{12})$/.test(hex))return null;
+  return hex.match(/../g).join(':');
+}
+
+// LocalService can see fewer WMI classes than the installer. Native interfaces
+// include unplugged adapters. Keep that result even when the CIM query times out.
+const powershell='WindowsPowerShell\\v1.0\\powershell.exe';
+const argumentsFor=command=>['-NoProfile','-NonInteractive','-Command',command];
+const adapters=argumentsFor([
+  '$cards=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()',
+  '| Where-Object { $_.NetworkInterfaceType -in @("Ethernet","Wireless80211","GigabitEthernet","FastEthernetT") -and ($_.Name+" "+$_.Description) -notmatch "virtual|vmware|vbox|tap|hyper-v|wsl|pseudo|loopback|filter" }',
+  '| ForEach-Object { $_.GetPhysicalAddress().ToString() })',
+  '; @{cards=$cards} | ConvertTo-Json -Compress'
+].join(' '));
+const inventory=argumentsFor([
+  '$ErrorActionPreference="SilentlyContinue"',
+  '$board=(Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1).UUID',
+  '$cpu=(Get-CimInstance Win32_Processor | Select-Object -First 1).ProcessorId',
+  '$cards=@(Get-CimInstance Win32_NetworkAdapter -Filter "PhysicalAdapter=True" | ForEach-Object { $_.MACAddress })',
+  'if(Get-Command Get-NetAdapter -ErrorAction SilentlyContinue){$cards+=@(Get-NetAdapter -Physical -IncludeHidden | ForEach-Object { $_.PermanentAddress; $_.MacAddress })}',
+  '@{board=$board;cpu=$cpu;cards=$cards} | ConvertTo-Json -Compress'
+].join(';'));
+function parseInventory(raw){
+  try{return JSON.parse(raw.trim())||{};}catch{return {};}
+}
+function queryWindows(args,timeout){
+  if(!windows)return {};
+  try{return parseInventory(run(powershell,args,timeout));}catch{return {};}
+}
+async function queryWindowsAsync(args,timeout){
+  if(!windows)return {};
+  try{
+    const {stdout}=await promisify(execFile)(path.join(system32,powershell),args,
+      {encoding:'utf8',windowsHide:true,timeout});
+    return parseInventory(stdout);
+  }catch{return {};}
+}
+
+// Only needed once for an existing, signed v1 license. Read the actual local
+// hardware, including disconnected physical NICs. No network requests.
+export function legacyHardware(native=queryWindows(adapters,3000),firmware=queryWindows(inventory,6000)){
+  const addresses=new Set();
+  try {
+    for(const [name,rows] of Object.entries(os.networkInterfaces())){
+      if(/virtual|vmware|vbox|tap|hyper-v|wsl|pseudo|loopback/i.test(name))continue;
+      for(const row of rows||[])if(!row.internal && mac(row.mac))addresses.add(mac(row.mac));
+    }
+  }catch{}
+  const noActiveAdapter=!addresses.size;
+  for(const source of [native,firmware])
+    for(const value of [].concat(source.cards||[]))if(mac(value))addresses.add(mac(value));
+  return {board:firmware.board?.trim().toUpperCase(),cpu:firmware.cpu?.trim().toUpperCase(),
+    host:os.hostname().toUpperCase(),model:cpuModel().slice(0,16),addresses:[...addresses],noActiveAdapter};
+}
+
+export function matchesLegacy(expected,{board,cpu,host,model,addresses,noActiveAdapter}){
+  if(!validId(expected))return false;
+  // Older releases independently fell back to hostname and CPU model when
+  // either WMI call failed. Compare only locally reproducible combinations.
+  const boards=['FALLBACK-MB-'+host];
+  const cpus=['CPU-'+(model || 'UNKNOWNCPU')];
+  const hasBoard=board && /^[0-9A-F-]{32,36}$/.test(board) && !/^(0+|F+)$/.test(board.replaceAll('-',''));
+  if(hasBoard)boards.push(board);
+  if(cpu && /^[0-9A-F]{4,}$/.test(cpu))cpus.push(cpu);
+  const cards=addresses.map(mac).filter(Boolean);
+  if(noActiveAdapter || hasBoard)cards.push(ZERO);
+  for(const mb of boards)for(const processor of cpus)for(const card of cards){
+    if(card===ZERO && !noActiveAdapter && mb!==board)continue;
+    if(fingerprint('MB='+mb+'|CPU='+processor+'|MAC='+card)===expected)return true;
+  }
+  return false;
+}
+
+const proof=(key,clubId,hwid)=>digest(JSON.stringify(['binding-v2',key,clubId,hwid]));
+
+// A binding only preserves the cloud identifier. It never authorizes a
+// session. Normal and emergency startup still verify the actual signed grant.
 export class HwidService {
-  static _cachedFingerprint = null;
-  static _cachedRawComponents = null;
+  static readMachineKey=machineKey;
+  static readLegacyHardware=legacyHardware;
+  static async readLegacyHardwareAsync(){
+    const [native,firmware]=await Promise.all([
+      queryWindowsAsync(adapters,3000),queryWindowsAsync(inventory,6000)
+    ]);
+    return legacyHardware(native,firmware);
+  }
+  static _key=null;
+  static _identity=null;
+  static getKey(){return this._key??=this.readMachineKey();}
 
-  /**
-   * 1. Ona plata (Motherboard) UUID sini olish
-   */
-  static getMotherboardUuid() {
-    try {
-      if (process.platform === 'win32') {
-        // 1-urinish: wmic
-        const out = execSync('wmic csproduct get uuid', { encoding: 'utf8', timeout: 3000 });
-        const lines = out.trim().split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.toUpperCase().includes('UUID'));
-        if (lines.length > 0 && lines[0].length >= 10 && !lines[0].includes('00000000')) {
-          return lines[0].toUpperCase();
-        }
+  static hasBinding(root=ROOT){
+    return fs.existsSync(file(root)) || fs.existsSync(backup(root));
+  }
 
-        // 2-urinish: PowerShell CIM
-        const psOut = execSync('powershell -NoProfile -NonInteractive -Command "(Get-CimInstance Win32_ComputerSystemProduct).UUID"', { encoding: 'utf8', timeout: 4000 });
-        const psUuid = psOut.trim();
-        if (psUuid && psUuid.length >= 10) {
-          return psUuid.toUpperCase();
-        }
-      }
-    } catch (err) {
-      // Fallback
+  static savedIdentity(root=ROOT){
+    const key=this.getKey();
+    if(!key)return null;
+    for(const filename of [file(root),backup(root)]){
+      if(!fs.existsSync(filename))continue;
+      let entry;
+      try{entry=JSON.parse(fs.readFileSync(filename,'utf8'));}catch{continue;}
+      if(entry?.version!==2 || !Number.isSafeInteger(entry.clubId) || entry.clubId<1 ||
+         !validId(entry.hwid) || typeof entry.proof!=='string')continue;
+      // A complete record belonging to a different machine must not fall
+      // through to legacy MAC matching or another local identity.
+      return entry.proof===proof(key,entry.clubId,entry.hwid) ? entry : null;
     }
-
-    // Windows bo'lmagan yoki WMI xatosi uchun barqaror fallback
-    return `FALLBACK-MB-${os.hostname().toUpperCase()}`;
+    return null;
   }
 
-  /**
-   * 2. CPU Processor ID sini olish
-   */
-  static getCpuProcessorId() {
-    try {
-      if (process.platform === 'win32') {
-        const out = execSync('wmic cpu get processorid', { encoding: 'utf8', timeout: 3000 });
-        const lines = out.trim().split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.toUpperCase().includes('PROCESSORID'));
-        if (lines.length > 0 && lines[0].length >= 4) {
-          return lines[0].toUpperCase();
-        }
-
-        const psOut = execSync('powershell -NoProfile -NonInteractive -Command "(Get-CimInstance Win32_Processor).ProcessorId"', { encoding: 'utf8', timeout: 4000 });
-        const psCpu = psOut.trim();
-        if (psCpu && psCpu.length >= 4) {
-          return psCpu.toUpperCase();
-        }
-      }
-    } catch (err) {
-      // Fallback
+  static getHardwareFingerprint(){
+    if(this._identity)return this._identity;
+    const key=this.getKey();
+    if(!key)return 'HWID-UNAVAILABLE';
+    if(this.hasBinding()){
+      const known=this.savedIdentity();
+      if(!known)return 'HWID-UNAVAILABLE';
+      return this._identity=known.hwid;
     }
-
-    const cpus = os.cpus();
-    const model = cpus.length > 0 ? cpus[0].model : 'UNKNOWN-CPU';
-    return `CPU-${model.replace(/[^A-Z0-9]/gi, '').slice(0, 16).toUpperCase()}`;
+    return this._identity=fingerprint('HWID-v2|'+key);
   }
 
-  /**
-   * 3. Asosiy Tarmoq Kartasi (NIC) MAC Manzilini olish
-   */
-  static getPrimaryMacAddress() {
-    try {
-      const nics = os.networkInterfaces();
-      const sortedKeys = Object.keys(nics).sort();
-      for (const name of sortedKeys) {
-        if (/virtual|vmware|vbox|tap|hyper-v|wsl|pseudo|loopback/i.test(name)) continue;
-        const list = nics[name] || [];
-        for (const net of list) {
-          if (!net.internal && net.mac && net.mac !== '00:00:00:00:00:00') {
-            return net.mac.toUpperCase();
-          }
-        }
-      }
-    } catch (err) {}
-
-    return '00:00:00:00:00:00';
+  static matchesLicense(payload,root=ROOT,hardware){
+    const expected=payload?.hardwareFingerprint;
+    if(!expected || expected==='HWID-UNAVAILABLE')return false;
+    const current=this.getHardwareFingerprint();
+    if(this.hasBinding(root)){
+      const known=this.savedIdentity(root);
+      return known?.clubId===Number(payload.clubId) && known.hwid===expected &&
+        (path.resolve(root)!==path.resolve(ROOT) || current===expected);
+    }
+    if(current===expected)return true;
+    if(!validId(expected) || !this.getKey())return false;
+    return matchesLegacy(expected,hardware??this.readLegacyHardware());
   }
 
-  /**
-   * 4. Barcha komponentlarni yig'ish va xom komponentlar obyektini qaytarish
-   */
-  static getRawComponents() {
-    if (this._cachedRawComponents) return this._cachedRawComponents;
-
-    const mbUuid = this.getMotherboardUuid();
-    const cpuId = this.getCpuProcessorId();
-    const mac = this.getPrimaryMacAddress();
-
-    this._cachedRawComponents = {
-      motherboardUuid: mbUuid,
-      cpuProcessorId: cpuId,
-      primaryMacAddress: mac,
-      hostname: os.hostname(),
-      platform: os.platform(),
-      arch: os.arch()
-    };
-
-    return this._cachedRawComponents;
+  static async retryHardware(){
+    if(this.hasBinding() || !this.getKey())return;
+    return this.readLegacyHardwareAsync();
   }
 
-  /**
-   * 5. HMAC-SHA256 orqali unikal HardwareFingerprint (HWID) generatsiya qilish
-   * Format: HWID-XXXX-XXXX-XXXX-XXXX
-   */
-  static getHardwareFingerprint() {
-    if (this._cachedFingerprint) return this._cachedFingerprint;
-
-    const raw = this.getRawComponents();
-    const canonicalString = `MB=${raw.motherboardUuid}|CPU=${raw.cpuProcessorId}|MAC=${raw.primaryMacAddress}`;
-
-    const hmac = crypto.createHmac('sha256', PRIVATE_SYSTEM_SALT);
-    hmac.update(canonicalString);
-    const hash = hmac.digest('hex').toUpperCase();
-
-    // 16 belgili 4 blokli HWID
-    const hwid = `HWID-${hash.slice(0, 4)}-${hash.slice(4, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}`;
-    this._cachedFingerprint = hwid;
-
-    return hwid;
+  // A locally matched installation row may select the ID for a cloud
+  // lookup, but cannot supply license terms or grant offline access.
+  static selectExisting(payload,hardware){
+    if(!this.matchesLicense(payload,ROOT,hardware))return false;
+    this._identity=payload.hardwareFingerprint;
+    return true;
   }
 
-  /**
-   * 6. Mavjud HWID ni berilgan HWID bilan solishtirish (Hardware Binding Tekshiruvi)
-   */
-  static verifyHardwareFingerprint(expectedHwid) {
-    if (!expectedHwid || typeof expectedHwid !== 'string') return false;
-    const currentHwid = this.getHardwareFingerprint();
-    return currentHwid === expectedHwid.trim().toUpperCase();
+  // Called after signature, expiry, clock, lock and tenant checks. Save the
+  // original cloud ID, not raw Windows identifiers, MACs or a new license.
+  static rememberVerified(payload,root=ROOT){
+    const hwid=payload.hardwareFingerprint,clubId=Number(payload.clubId);
+    if(!validId(hwid) || !Number.isSafeInteger(clubId) || clubId<1)return;
+    const key=this.getKey();
+    if(!key)return;
+    this._identity=hwid;
+    if(this._persisted===hwid+':'+clubId && fs.existsSync(file(root)) && fs.existsSync(backup(root)))return;
+    fs.mkdirSync(path.join(root,'data'),{recursive:true});
+    const entry={version:2,clubId,hwid,proof:proof(key,clubId,hwid)};
+    writeDurableJson(file(root),entry);
+    writeDurableJson(backup(root),entry);
+    this._persisted=hwid+':'+clubId;
+  }
+
+  static verifyHardwareFingerprint(expected){
+    return typeof expected==='string' && expected.trim().toUpperCase()!=='HWID-UNAVAILABLE' &&
+      this.getHardwareFingerprint()===expected.trim().toUpperCase();
   }
 }

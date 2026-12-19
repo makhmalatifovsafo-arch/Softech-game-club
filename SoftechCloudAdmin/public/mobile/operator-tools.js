@@ -89,8 +89,8 @@ export function createOperatorTools({state,remote,modal,esc,money,notice,can,ref
  async function checkout(pc){
   try{online();const s=pc.activeSession;const bill=await remote('/api/sessions/'+s.sessionId+'/checkout-preview');
    modal(pc.name+' — yakunlash',checkoutView(bill,{esc,money})+`<p class="hint">Bu klub serverining hisobi. Tasdiqlashgacha o‘tgan vaqt ham yakuniy hisobga kiradi. Bar qarzi ishlatilmagan vaqt pulidan ayriladi; mijoz balansi alohida hisoblanadi.</p>${payment('paymentType')}`,async v=>{
-    const result=await remote('/api/sessions/'+s.sessionId+'/checkout','POST',{paymentMethod:v.paymentType});
-    const due=Number(result.amountCollected||0),refund=Number(result.refundAmount||0);
+    const result=await remote('/api/sessions/'+s.sessionId+'/checkout','POST',{sessionId:s.sessionId,computerId:pc.id,paymentMethod:v.paymentType,expectedBarBill:bill.barBill,expectedSessionStatus:bill.sessionStatus,expectedPaidBefore:bill.isMember?undefined:bill.paidBefore});
+    const due=Number(result.amountCollected||0),refund=Number(result.cashRefund??(result.memberSummary?0:result.refundAmount??0));
     return {...result,message:result.memberSummary?'Seans yopildi. Kassaga olinadi: '+money(due)+'. Balans hisob-kitobi serverda saqlandi.':refund>0?'Seans yopildi.':'Seans yopildi. '+(due>0?'Mijozdan olinadi: '+money(due):'Qo‘shimcha to‘lov yo‘q — '+money(0))};
    });
   }catch(e){notice(e.message);}

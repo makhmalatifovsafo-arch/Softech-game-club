@@ -9,6 +9,8 @@ class ClientProtocolAudit
   if(args.Length!=2)throw new Exception("Test websocket and update URLs required");
   // Client Setup writes both names. A later authorized change must survive a restart.
   string configFile=Path.Combine(AppContext.BaseDirectory,"config.json");
+  // Each audit starts with a new installation, even in a reused test output directory.
+  File.Delete(configFile+".desk");
   File.WriteAllText(configFile,JsonSerializer.Serialize(new {serverUrl=args[0],pcNumber="PC-01",workstationName="PC-01",heartbeatIntervalSeconds=1,keep=17}));
   var before=new WebSocketClientService();
   before.UpdateConfig(5,"127.0.0.1");
@@ -69,7 +71,7 @@ class ClientProtocolAudit
   if(File.ReadAllText(configPath)!=damagedField)throw new Exception("Startup overwrote unreadable setup");
   File.WriteAllText(configPath,"{");
   var broken=diagnostic.Authenticate(configPath,emergencyPassword);
-  if(new WebSocketClientService().PcNumber!=1 || File.ReadAllText(configPath)!="{")
+  if(new WebSocketClientService().PcNumber!=0 || File.ReadAllText(configPath)!="{")
    throw new Exception("Broken setup should remain untouched during startup");
   File.WriteAllText(configPath,"{\"emergencyAccess\":{}}");
   var invalid=diagnostic.Authenticate(configPath,emergencyPassword);
@@ -233,9 +235,12 @@ class ClientProtocolAudit
    service.OnLockScreen+=()=>locked=true;
    service.OnPcConfigReceived+=(zone,rate,formatted,qr)=>config=zone=="VIP"&&rate==12000;
    service.OnPowerCommand+=command=>power=command=="REBOOT"; // Observe only; never execute Windows power commands.
-   service.OnEmergencyLockdown+=(reason,message)=>{if(reason=="audit-ban")done.TrySetResult();};
+   int recovered=0;
+   service.OnDeviceLicenseRestored+=()=>recovered++;
+   service.OnEmergencyLockdown+=(reason,message)=>{if(reason=="end-audit")done.TrySetResult();};
    try{
     service.Start();await done.Task.WaitAsync(TimeSpan.FromSeconds(25));
+    if(recovered!=1)throw new Exception("Device recovery failed or overrode an admin lock");
     if(logoutCheck==null||!await logoutCheck||!memberReceipt)throw new Exception("Logout acknowledgement or member receipt failed");
     if(connections<2||starts<2||!zeroBalance||!time||!stopped||!locked||!config||!power||!barNotice||!cashBlocked||!billReceived)throw new Exception($"Protocol mismatch: connections={connections},starts={starts},zero={zeroBalance},time={time},stop={stopped},lock={locked},config={config},power={power},bar={barNotice},cashBlocked={cashBlocked},bill={billReceived}");
     if(adminMessages<2)throw new Exception("Missing admin messages");

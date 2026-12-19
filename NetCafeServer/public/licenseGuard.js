@@ -39,12 +39,15 @@
       updateLicenseOverlay(status);
       const statusText = document.getElementById('activationStatusText');
       if (statusText && status.state !== 'ACTIVE') {
-        statusText.textContent = status.activationError
+        const localCheck=['DEVICE_CHECK','HWID_MISMATCH'].includes(status.state);
+        statusText.textContent = localCheck
+          ? 'Kassa shu kompyuterda tekshirilmoqda. Tarmoq sozlamalarini o‘zgartirmang.'
+          : status.activationError
           ? 'Aktivatsiyani tekshirishda xatolik: ' + status.activationError
           : status.activationStatus === 'PENDING' ? 'So‘rov saqlangan. Super Admin tasdig‘i kutilmoqda.'
           : status.activationStatus === 'APPROVED' ? 'Tasdiq olindi. ' + (status.lockMessage || 'Litsenziya tekshirilmoqda.')
           : 'Bulutdagi litsenziya holati tekshirilmoqda...';
-        statusText.style.color = status.activationError ? '#f43f5e' : '#fbbf24';
+        statusText.style.color = !localCheck && status.activationError ? '#f43f5e' : '#fbbf24';
       }
     } catch (err) {
       console.warn('⚠️ Litsenziya holatini tekshirishda xatolik:', err);
@@ -80,7 +83,7 @@
     const overlay = ensureOverlayContainer();
 
     // Agar ACTIVE bo'lsa, qulfni yashiramiz
-    if (status.state === 'ACTIVE') {
+    if (status.state === 'ACTIVE' && status.isOperational!==false) {
       const recovered = lastOverlayState !== null && lastOverlayState !== 'ACTIVE';
       lastOverlayState = 'ACTIVE';
       overlay.style.display = 'none';
@@ -96,6 +99,25 @@
     status={...status,lockMessage:escape(status.lockMessage),clubName:escape(status.clubName),hwid:escape(status.hwid),supportPhone:escape(status.supportPhone)};
     lastOverlayState = status.state;
 
+    const recovery={
+      DEVICE_CHECK:'Windows qurilmasi tekshirilmoqda',
+      HWID_MISMATCH:'Qurilmani qayta tekshirish kerak',
+      LICENSE_RECOVERY:'Klub litsenziyasi tiklanmoqda',
+      OFFLINE_LEASE_EXPIRED:'Internet orqali tasdiqlash kerak',
+      VERIFICATION_REQUIRED:'Sana, vaqt va internetni tekshiring'
+    }[status.lockReason || status.state];
+    if(recovery){
+      overlay.innerHTML=`<div style="max-width:480px;width:92%;padding:28px;border-radius:20px;background:#18181b;border:1px solid #f59e0b;text-align:center">
+        <h2 style="color:#fbbf24">${recovery}</h2>
+        <p style="line-height:1.6">${status.lockMessage}</p>
+        <p style="line-height:1.6">Tekshiruv avtomatik takrorlanadi. Yangi ariza yuborish shart emas.</p>
+        ${status.hwid ? `<p>${['DEVICE_CHECK','HWID_MISMATCH'].includes(status.state)?'Avvalgi HWID':'Qurilma'} · ${status.hwid}</p>` : ''}
+        <button onclick="window.checkLicenseNow()" style="padding:12px 20px;border:0;border-radius:10px;background:#38bdf8;color:#09090b;font-weight:bold;cursor:pointer">Qayta tekshirish</button>
+        <p id="activationStatusText" role="status"></p>
+        <p>Yordam · ${status.supportPhone}</p>
+      </div>`;
+      return;
+    }
     if (status.state === 'CONFIG_ERROR') {
       overlay.innerHTML = `<div style="max-width:480px;width:92%;padding:28px;border-radius:20px;background:#18181b;border:1px solid #f59e0b;text-align:center">
         <h2 style="color:#fbbf24">Sozlamalarni tiklash kerak</h2>
@@ -188,10 +210,9 @@
       return;
     }
 
-    // 2. LOCKED_BY_ADMIN / EXPIRED / HWID_MISMATCH (Remote Kill-Switch Active)
-    const isMismatch = status.state === 'HWID_MISMATCH';
+    // 2. LOCKED_BY_ADMIN / EXPIRED
     const isClock = status.state === 'CLOCK_TAMPERED';
-    const title = isMismatch ? "Qurilma Mos Kelmadi (Anti-Clone Guard)" : (isClock ? "Vaqt Manipulyatsiyasi Aniqlandi" : "Dastur Litsenziyasi To'xtatildi");
+    const title = isClock ? "Vaqt Manipulyatsiyasi Aniqlandi" : "Dastur Litsenziyasi To'xtatildi";
 
     overlay.innerHTML = `
       <div style="max-width: 480px; width: 92%; background: rgba(20, 10, 12, 0.92); border: 2px solid rgba(244, 63, 94, 0.5); border-radius: 28px; padding: 36px; box-shadow: 0 0 50px rgba(244, 63, 94, 0.25); text-align: center;">
@@ -222,39 +243,7 @@
           </div>
         </div>
 
-        ${isMismatch ? `
-        <!-- HWID Qayta Faollashtirish Qismi -->
-        <div style="background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 18px; padding: 18px; text-align: left; margin-bottom: 16px;">
-          <label style="display: block; font-size: 11px; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;">
-            🔑 Super Admin Litsenziya Kaliti:
-          </label>
-          <div style="display: flex; gap: 8px; margin-bottom: 12px;">
-            <input 
-              type="text" 
-              id="manualLicenseKeyInput" 
-              placeholder="masalan: SOFTECH-XXXX-XXXX" 
-              style="flex: 1; padding: 10px 14px; border-radius: 12px; background: #09090b; border: 1px solid #27272a; color: #fff; font-family: monospace; font-size: 13px; outline: none;"
-            />
-            <button 
-              id="btnActivateByKey"
-              onclick="window.activateWithKey()" 
-              style="padding: 10px 16px; border-radius: 12px; background: #38bdf8; color: #000; font-weight: 800; font-size: 12px; border: none; cursor: pointer; white-space: nowrap;"
-            >
-              Faollashtirish ↵
-            </button>
-          </div>
-          <button 
-            id="btnSendActivationReq"
-            onclick="window.requestServerActivation()" 
-            style="width: 100%; padding: 11px; border-radius: 12px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3); font-weight: 700; font-size: 12px; cursor: pointer;"
-          >
-            🚀 Ushbu Yangi Qurilma Uchun So'rov Yuborish (Telegram)
-          </button>
-          <div id="activationKeyError" style="display: none; color: #f43f5e; font-size: 11px; margin-top: 8px; font-weight: 600;"></div>
-        </div>
-        ` : ''}
-
-        ${!isMismatch && !isClock ? `
+        ${!isClock ? `
         <button id="btnSendActivationReq" onclick="window.requestServerActivation()"
           style="width:100%;padding:14px;margin-bottom:12px;border-radius:14px;border:1px solid #38bdf8;background:rgba(56,189,248,.15);color:#38bdf8;font-weight:800;cursor:pointer;">
           Litsenziyani qayta so‘rash (Telegram)

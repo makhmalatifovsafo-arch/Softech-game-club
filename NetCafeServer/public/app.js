@@ -2125,6 +2125,46 @@ function formatAuditLogEvent(log) {
       break;
     }
 
+    case 'SESSION_INTERRUPTED': {
+      category='SESSIONS';
+      icon='⚡';
+      badgeText='TO‘SATDAN O‘CHDI';
+      badgeColor='bg-amber-500/15 text-amber-300 border border-amber-500/30';
+      const sum=value=>Number(value||0).toLocaleString('uz-UZ')+' so‘m';
+      const ended=new Date(d.endedAt).toLocaleString('uz-UZ',{hour12:false});
+      const status=d.paymentPending?'':' · Hisob yopilgan';
+      if(d.pcNumber)targetPc=formatPcLabel(d.pcNumber);
+      narrative=(d.isPostpaid?'VIP Postpaid':'Seans')+' · '+ended+' da yakunlandi. O‘yin '+sum(d.gameBill)+
+        ' · Bar '+sum(d.barBill)+' · Jami '+sum(d.finalBill)+' · Oldindan to‘langan '+sum(d.paidBefore)+'. ';
+      if(d.outageState==='RESUMED'){
+        badgeText='ALOQA TIKLANDI';
+        narrative='Kassa qayta ishga tushdi. Klient ishlashda davom etgan. Seans saqlandi.';
+        break;
+      }
+      if(d.outageState==='WAITING'){
+        badgeText='TO‘SATDAN O‘CHDI · TEKSHIRUV';
+        if(d.needsReview){
+          narrative='Hisobni tekshirish kerak. Seans '+ended+' da to‘xtadi. Tarif yoki to‘lov yozuvlarini tekshiring.';
+          break;
+        }
+        narrative+='Klient tekshirilmoqda. ';
+        if(d.balanceRefund>0)narrative+='Balansga qaytishi kerak '+sum(d.balanceRefund)+'. ';
+        if(d.refundDue>0)narrative+='Mijozga qaytim '+sum(d.refundDue)+'.';
+        if(d.amountDue>0)narrative+='Mijozdan olinadi '+sum(d.amountDue)+'.';
+        break;
+      }
+      if(d.balanceRefund>0)narrative+='Balansga qaytdi '+sum(d.balanceRefund)+'. ';
+      if(d.refundDue>0){
+        narrative+=(d.paymentPending?'Mijozga qaytim berish kerak ':'Qaytim tasdiqlandi ')+sum(d.refundDue)+'.';
+        amountStr='−'+sum(d.refundDue);amountClass='text-amber-300';
+      }else if(d.amountDue>0){
+        narrative+=(d.paymentPending?'Mijozdan olish kerak ':'To‘lov tasdiqlandi ')+sum(d.amountDue)+'.';
+        amountStr='+'+sum(d.amountDue);amountClass='text-emerald-300';
+      }else narrative+='Qo‘shimcha to‘lov yo‘q.';
+      narrative+=status;
+      break;
+    }
+
     case 'SESSION_STOP': {
       category = 'SESSIONS';
       icon = '🔴';
@@ -2358,6 +2398,32 @@ function renderHistoryView() {
 /**
  * 1. Timeline Lentasini chizish
  */
+function interruptedAction(ev) {
+  if(ev.rawLog.eventType!=='SESSION_INTERRUPTED')return '';
+  if(ev.rawLog.details?.outageState==='WAITING')
+    return '<button class="text-xs font-bold text-amber-300 underline" type="button" onclick="openInterruptedCheckout('+Number(ev.id)+')">Klient ham o‘chgan</button>';
+  if(!ev.rawLog.details?.paymentPending)return '';
+  return '<button class="text-xs font-bold text-amber-300 underline" type="button" onclick="openInterruptedCheckout('+Number(ev.id)+')">Hisobni yakunlash</button>';
+}
+
+async function openInterruptedCheckout(id) {
+  const item=auditLogsData.find(l=>l.id===id && l.eventType==='SESSION_INTERRUPTED');
+  if(item?.details?.outageState==='WAITING'){
+    if(!confirm('Shu klient ham kassa bilan birga o‘chganini tasdiqlaysizmi? Agar u ishlayotgan bo‘lsa, avtomatik ulanishni kuting.'))return;
+    try {
+      const response=await fetch('/api/sessions/confirm-outage',{method:'POST',
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+authToken},
+        body:JSON.stringify({auditId:id,sessionId:item.details.sessionId})});
+      const data=await response.json();
+      if(!response.ok)throw Error(data.error);
+    }catch(error){alert(error.message);}
+    await loadAuditHistory();
+    return;
+  }
+  if(!item?.details?.paymentPending)return;
+  await openVipCheckoutModal(encodeURIComponent(item.details.sessionId));
+}
+
 function renderHistoryTimeline(list) {
   const container = document.getElementById('historyEventsTimeline');
   if (!container) return;
@@ -2413,6 +2479,7 @@ function renderHistoryTimeline(list) {
           <span class="font-mono text-xs ${ev.amountClass} whitespace-nowrap">
             ${ev.amountStr}
           </span>
+          ${interruptedAction(ev)}
           <button type="button" onclick="openHistoryDetailModal(${ev.id})" 
                   class="mt-2 text-[11px] text-zinc-400 hover:text-white transition flex items-center gap-1 cursor-pointer hover:underline">
             <span>Batafsil</span>
@@ -2450,7 +2517,7 @@ function renderHistoryTable(list) {
         <td class="p-3.5 font-bold font-mono text-white whitespace-nowrap">
           ${ev.targetPc !== '—' ? `<span class="text-sky-400">${ev.targetPc}</span>` : '—'}
         </td>
-        <td class="p-3.5 text-zinc-300 font-sans leading-normal">${ev.narrative}</td>
+        <td class="p-3.5 text-zinc-300 font-sans leading-normal">${ev.narrative} ${interruptedAction(ev)}</td>
         <td class="p-3.5 text-right font-mono ${ev.amountClass} whitespace-nowrap">${ev.amountStr}</td>
         <td class="p-3.5 text-right whitespace-nowrap">
           <button type="button" onclick="openHistoryDetailModal(${ev.id})" class="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white text-xs transition cursor-pointer">
@@ -2483,7 +2550,7 @@ function handleLiveAuditLog(newLog) {
  */
 function historyMatchesCategory(log, category) {
   const type = log.eventType || log.actionType;
-  const group = ['SESSION_START','START_SESSION','SESSION_STOP','STOP_SESSION','SESSION_EXTEND','PC_SWAP'].includes(type) ? 'SESSIONS'
+  const group = ['SESSION_START','START_SESSION','SESSION_STOP','STOP_SESSION','SESSION_INTERRUPTED','SESSION_EXTEND','PC_SWAP'].includes(type) ? 'SESSIONS'
     : ['BAR_SALE','BAR_ORDER','NEW_BAR_ORDER'].includes(type) ? 'BAR'
     : ['REFUND','STOP_EARLY_REFUND'].includes(type) ? 'FINANCE' : 'SYSTEM';
   return category === 'ALL' || category === group;

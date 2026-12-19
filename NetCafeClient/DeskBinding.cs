@@ -27,7 +27,7 @@ internal sealed record DeskBinding(int Pc, string Server, long Club, string Hwid
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(nonce + "|" + ip + "|" +
             mac.Replace(":", "").Replace("-", "").ToUpperInvariant()))).ToLowerInvariant();
 
-    private static bool Private(IPAddress address)
+    internal static bool Private(IPAddress address)
     {
         if (address.AddressFamily != AddressFamily.InterNetwork) return false;
         var b = address.GetAddressBytes();
@@ -131,9 +131,9 @@ internal sealed record DeskBinding(int Pc, string Server, long Club, string Hwid
         lock (KioskPolicy.ConfigLock)
         {
             CheckDeadline();
-            var text = File.ReadAllText(path);
+            var text = File.Exists(path) ? File.ReadAllText(path) : null;
             JsonObject config;
-            try { config = JsonNode.Parse(text) as JsonObject ?? throw new JsonException(); }
+            try { config = JsonNode.Parse(text ?? "{}") as JsonObject ?? throw new JsonException(); }
             catch (JsonException)
             {
                 // Keep unreadable bytes in the atomic backup. The replacement stays locked
@@ -144,18 +144,14 @@ internal sealed record DeskBinding(int Pc, string Server, long Club, string Hwid
                 (policy["clubId"]!.GetValue<long>() != Club || policy["hwid"]!.GetValue<string>() != Hwid))
                 throw new InvalidOperationException("R08 • Boshqa klubga biriktirilgan. O‘zgartirilmadi.");
             config["kioskPolicy"] ??= new JsonObject { ["clubId"] = Club, ["hwid"] = Hwid, ["revision"] = 0 };
-            foreach (var name in config.Select(pair => pair.Key).ToArray())
-                if (name.Equals("pcNumber", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("workstationName", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("serverUrl", StringComparison.OrdinalIgnoreCase) ||
-                    name.Equals("heartbeatIntervalSeconds", StringComparison.OrdinalIgnoreCase)) config.Remove(name);
-            config["pcNumber"] = $"PC-{Pc:D2}";
-            config["workstationName"] = $"PC-{Pc:D2}";
-            config["serverUrl"] = $"ws://{Server}:5000/ws";
-            config["heartbeatIntervalSeconds"] = 5;
-            if (File.ReadAllText(path) != text) throw new IOException();
+            var saved = DeskRecovery.Read(path,DeskRecovery.DeviceId());
+            if (saved is { Club:>0 } && (saved.Club!=Club || saved.Hwid!=Hwid))
+                throw new InvalidOperationException("R08 • Boshqa klubga biriktirilgan. O‘zgartirilmadi.");
+            DeskRecovery.SetRoute(config,$"PC-{Pc:D2}",$"ws://{Server}:5000/ws");
+            if (text==null ? File.Exists(path) : File.ReadAllText(path)!=text) throw new IOException();
             CheckDeadline();
-            KioskPolicy.WriteAtomic(path, config, path + ".repair-" + Guid.NewGuid().ToString("N") + ".bak");
+            DeskRecovery.Retire(path);
+            KioskPolicy.WriteAtomic(path, config, text==null ? null : path + ".repair-" + Guid.NewGuid().ToString("N") + ".bak");
             if (!JsonNode.DeepEquals(config, JsonNode.Parse(File.ReadAllText(path)))) throw new IOException();
         }
     }

@@ -22,6 +22,17 @@ test('unreadable settings show a recovery message, not license renewal, and can 
   assert.equal(calls.at(-1),'/api/license/status?refresh=1');
   status.state='PENDING_ACTIVATION';await timer();
   assert.match(element('softechLicenseLockOverlay').innerHTML,/clubNameInput/);
+  for(const reason of ['DEVICE_CHECK','LICENSE_RECOVERY','OFFLINE_LEASE_EXPIRED','HWID_MISMATCH']){
+    status.state=reason;status.lockReason=reason;await timer();
+    const form=element('softechLicenseLockOverlay').innerHTML;
+    assert.match(form,/Qayta tekshirish/);
+    assert.doesNotMatch(form,/requestServerActivation|manualLicenseKeyInput/);
+  }
+  delete status.lockReason;
+  await timer();
+  assert.doesNotMatch(element('softechLicenseLockOverlay').innerHTML,/requestServerActivation|manualLicenseKeyInput|Qurilma ·/);
+  status.hwid='HWID-1234';await timer();
+  assert.match(element('softechLicenseLockOverlay').innerHTML,/Avvalgi HWID · HWID-1234/);
 });
 
 test('activation UI uses local persistence result, preserves typed input during polling',async()=>{

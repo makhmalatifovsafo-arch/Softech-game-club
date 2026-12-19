@@ -15,10 +15,20 @@ server.on('connection',socket=>{const index=++connections;socket.on('message',ra
   if(m.payload.sessionId!=='paid-session')failure='Logout must identify the active session';
   const send=(type,payload)=>socket.send(JSON.stringify({type,payload}));
   send('STOP_SESSION',{sessionId:'paid-session',reason:'test-end',amountToCollect:10000,balanceRefund:3500,checkoutMessage:'Cola: 10000',memberSummary:{sessionId:'paid-session',username:'member-test',accountId:42,playedMinutes:30,gameAmount:3500,refundAmount:3500,balance:46500,barDebt:10000},barNotice:{sessionId:'paid-session',message:'Siz 1 ta Cola olgansiz.',barDebt:10000}});send('LOCK_SCREEN',{});send('POWER_COMMAND',{command:'REBOOT'});
-  if(index===1)setTimeout(()=>socket.close(),150);else send('EMERGENCY_LOCKDOWN',{reason:'audit-ban',message:'Test only'});
+  if(index===1)setTimeout(()=>socket.close(),150);else send('EMERGENCY_LOCKDOWN',{reason:'HWID_MISMATCH',message:'Test only'});
   return;
  }
  if(['CLIENT_HELLO','HEARTBEAT_PING'].includes(m.type) && (m.payload?.sessionSyncVersion!==1 || !Object.hasOwn(m.payload,'activeSessionId')))failure='Session reconciliation capability missing';
+ if(index===2 && m.type==='HEARTBEAT_PING' && m.payload.deviceLicensePending){
+  const send=(type,payload)=>socket.send(JSON.stringify({type,payload}));
+  send('DEVICE_LICENSE_READY',{pcNumber:8,idle:true});
+  send('DEVICE_LICENSE_READY',{pcNumber:7,idle:false});
+  send('DEVICE_LICENSE_READY',{pcNumber:7,idle:true});
+  send('DEVICE_LICENSE_READY',{pcNumber:7,idle:true});
+  send('EMERGENCY_LOCKDOWN',{reason:'audit-ban',message:'Test only'});
+  send('DEVICE_LICENSE_READY',{pcNumber:7,idle:true});
+  send('EMERGENCY_LOCKDOWN',{reason:'end-audit',message:'Test only'});
+ }
  if(m.type!=='CLIENT_HELLO')return;hellos++;if(m.pcNumber!=='PC-07')failure='Wrong PC identity';
  if(m.payload?.ipAddress!=='127.0.0.1'||m.ip!==m.payload.ipAddress)failure='Client did not use local server route';
  if(m.payload?.bookingScreenVersion!==1)failure='Booking screen capability missing';
@@ -38,6 +48,6 @@ server.on('connection',socket=>{const index=++connections;socket.on('message',ra
  send('STOP_SESSION',{sessionId:'cash-session',reason:'stale-stop'});
  send('UPDATE_TIME',{sessionId:'paid-session',remainingSeconds:600,authoritativeAt:now+110});
  });});
-const child=spawn(process.env.DOTNET_EXE || path.resolve('.tools/dotnet/dotnet.exe'),['tests/ClientProtocol/bin/Debug/net8.0-windows/ClientProtocol.dll','ws://127.0.0.1:'+server.address().port,'http://127.0.0.1:'+assets.address().port],{windowsHide:true,stdio:['ignore','pipe','pipe']});
+const child=spawn(process.env.DOTNET_EXE || path.resolve('.tools/dotnet/dotnet.exe'),['tests/ClientProtocol/bin/Debug/net8.0-windows/ClientProtocol.dll','ws://127.0.0.1:'+server.address().port+'/ws','http://127.0.0.1:'+assets.address().port],{windowsHide:true,stdio:['ignore','pipe','pipe']});
 let output='';child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);const timer=setTimeout(()=>child.kill(),35000);
 try{const [code]=await once(child,'exit');assert.equal(code,0,output);assert.equal(failure,undefined);assert.ok(hellos>=2);assert.ok(messageAcks>=2);console.log(output.trim());}finally{clearTimeout(timer);for(const s of server.clients)s.terminate();await new Promise(r=>server.close(r));assets.closeAllConnections();await new Promise(r=>assets.close(r));}

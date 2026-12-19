@@ -273,8 +273,14 @@ export async function checkClubOperations({ databasePath, localUrl, cloudUrl, cl
   assert.equal(searched.body.find(c=>c.id===member.id)?.name,'gamer1','Cashier search must use the same account as kiosk login');
   assert.equal((await api('/api/clients/topup','POST',{userId:member.id,amount:200000,paymentMethod:'CARD'})).status,200);
   for(const batch of [false,true])for(const paymentType of ['CASH','BALANCE']){
-    const memberStart=await api(batch?'/api/sessions/batch-start':'/api/sessions/start','POST',{
-      ...(batch?{computerIds:[pc.id]}:{computerId:pc.id}),mode:'client',customerId:member.id,durationMinutes:120,amount:1,paymentType});
+    const startPath=batch?'/api/sessions/batch-start':'/api/sessions/start';
+    const startData={...(batch?{computerIds:[pc.id]}:{computerId:pc.id}),mode:'client',customerId:member.id,durationMinutes:120,amount:1,paymentType,
+      requestId:'member-start-'+batch+'-'+paymentType};
+    const memberStart=await api(startPath,'POST',startData);
+    const repeated=await api(startPath,'POST',startData);
+    assert.equal(repeated.status,201,JSON.stringify(repeated.body));
+    assert.equal(batch?repeated.body.results[0].sessionId:repeated.body.sessionId,
+      batch?memberStart.body.results[0].sessionId:memberStart.body.sessionId);
     assert.equal(memberStart.status,201,JSON.stringify(memberStart.body));
     const auditDb=new DatabaseSync(databasePath,{readOnly:true});
     auditDb.exec('PRAGMA busy_timeout=5000');

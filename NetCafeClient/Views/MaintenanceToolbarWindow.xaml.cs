@@ -26,7 +26,7 @@ public partial class MaintenanceToolbarWindow : Window
 
     public void SetPcInfo(int pcNumber)
     {
-        TxtPcStatus.Text = $"PC-{pcNumber:D2} | Qulf vaqtinchalik ochiq";
+        TxtPcStatus.Text = pcNumber>0 ? $"PC-{pcNumber:D2} | Qulf vaqtinchalik ochiq" : "Stol sozlanmagan";
     }
 
     private void BtnRelock_Click(object sender, RoutedEventArgs e)

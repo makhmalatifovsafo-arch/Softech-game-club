@@ -154,3 +154,71 @@ test('a recorded unpaid remainder on a completed VIP session is collected once, 
  `);
  await crashAfterCommit(dir,`assert.throws(()=>BarLedgerService.executeSessionCheckout({target:'legacy',clubId:1}),/allaqachon yopilgan/);`);
 });
+
+test('extension and checkout survive lost replies, receipt failure, stale totals and forced restarts',async()=>{
+  const dir=fixture();
+  const helpers=`
+    import {extendOnce,checkoutOnce,extensionPreview} from './src/services/sessionPayments.js';
+    const base={clubId:1,actor:{id:1},target:'sale'};
+    const extension={...base,data:{sessionId:'sale',computerId:'desk',requestId:'card-extension',additionalMinutes:60,paymentType:'CARD'}};
+    const close={...base,data:{sessionId:'sale',computerId:'desk',requestId:'close-retry',expectedBarBill:1000}};
+    const get=()=>db.prepare("SELECT * FROM sessions WHERE id='sale'").get();
+    const fail=()=>db.exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON money_operation_receipts BEGIN SELECT RAISE(ABORT,'receipt failure'); END");
+    const fix=()=>db.exec('DROP TRIGGER fail_receipt');
+  `;
+  await crashAfterCommit(dir,helpers+`
+    db.exec("INSERT INTO computers(id,club_id,name,pc_number,status) VALUES('desk',1,'Desk',920,'ONLINE')");
+    const from=Date.now()-30*60000;
+    db.prepare("INSERT INTO sessions(id,club_id,computer_id,tariff_id,started_at,ends_at,paid_amount,total_amount,status,notes,prepaid_rate_plan) VALUES('sale',1,'desk','trf_standard_1h',?,?,10000,10000,'ACTIVE','hours',?)")
+      .run(new Date(from).toISOString(),new Date(from+3600000).toISOString(),JSON.stringify(Array(60).fill(10000/60)));
+    db.exec("UPDATE computers SET current_session_id='sale' WHERE id='desk';INSERT INTO transactions(id,club_id,session_id,amount,payment_type,payment_method) VALUES('first',1,'sale',10000,'CASH','CASH')");
+    const before=get();
+    for(const additionalMinutes of [0,-1,0.5,'30abc',1441,null])assert.throws(()=>extendOnce({...extension,data:{...extension.data,additionalMinutes}}));
+    const quote=extensionPreview(1,'sale',extension.data);
+    assert.ok(quote.addedAmount>1000);
+    for(const change of [{expectedAmount:quote.addedAmount+1},{sessionId:'another'},{computerId:'other'},{paymentType:'BALANCE'}])
+      assert.throws(()=>extendOnce({...extension,data:{...extension.data,...change}}));
+    fail();
+    assert.throws(()=>extendOnce(extension),/receipt failure/);
+    assert.deepEqual(get(),before);
+    assert.equal(db.prepare("SELECT count(*) n FROM transactions WHERE session_id='sale'").get().n,1);
+    fix();
+    const result=extendOnce(extension);
+    assert.equal(result.body.addedAmount,quote.addedAmount);
+    assert.equal(get().paid_amount,10000+quote.addedAmount);
+  `);
+  await crashAfterCommit(dir,helpers+`
+    const again=extendOnce(extension);
+    assert.equal(again.replayed,true);
+    assert.equal(get().paid_amount,10000+again.body.addedAmount);
+    assert.throws(()=>checkoutOnce(close),e=>e.code==='SESSION_CHANGED' && e.operationNotApplied);
+    db.exec("INSERT INTO bar_orders(club_id,order_number,computer_id,session_id,total_amount,payment_status,approval_status) VALUES(1,'test',920,'sale',1000,'PENDING_AT_CHECKOUT','CONFIRMED')");
+    let sent=0;ClientManager.send=()=>sent++;
+    const before=get();
+    fail();
+    assert.throws(()=>checkoutOnce(close),/receipt failure/);
+    fix();
+    db.exec("CREATE TRIGGER wrong_amount AFTER INSERT ON transactions WHEN new.transaction_type='REFUND' BEGIN UPDATE transactions SET amount=amount+1 WHERE id=new.id; END");
+    assert.throws(()=>checkoutOnce(close),e=>e.code==='BILL_MISMATCH');
+    db.exec('DROP TRIGGER wrong_amount');
+    assert.equal(sent,0);
+    assert.deepEqual(get(),before);
+    assert.equal(db.prepare('SELECT count(*) n FROM bar_order_payments').get().n,0);
+    const {body}=checkoutOnce(close);
+    assert.ok(sent>0);
+    const net=method=>db.prepare("SELECT sum(amount) n FROM transactions WHERE session_id='sale' AND payment_type=?").get(method).n;
+    assert.equal(net('CARD'),1000);
+    assert.equal(net('CASH'),body.gameBill);
+    assert.equal(body.cashRefund,before.paid_amount-body.gameBill-1000);
+    fs.writeFileSync('bill.json',JSON.stringify(body));
+  `);
+  await crashAfterCommit(dir,helpers+`
+    let sent=0;ClientManager.send=()=>sent++;
+    assert.equal(extendOnce(extension).replayed,true);
+    assert.deepEqual(checkoutOnce(close).body,JSON.parse(fs.readFileSync('bill.json')));
+    assert.equal(sent,0);
+    assert.equal(get().status,'COMPLETED');
+    assert.equal(db.prepare('SELECT count(*) n FROM bar_order_payments').get().n,1);
+    assert.equal(db.prepare("SELECT count(*) n FROM transactions WHERE session_id='sale' AND notes='SESSION_EXTEND'").get().n,1);
+  `);
+});

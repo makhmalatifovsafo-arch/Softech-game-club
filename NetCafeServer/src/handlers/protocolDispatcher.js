@@ -1,3 +1,5 @@
+import {reconcileDeskPower} from '../services/outageRecovery.js';
+import { deskReceipt } from '../services/deskRecovery.js';
 import { syncKiosk,confirmKiosk } from '../services/kioskAccess.js';
 import { acknowledgeScreenMessage } from '../services/screenMessages.js';
 import { sendReservationState } from '../services/bookingPresentation.js';
@@ -158,7 +160,7 @@ export class ProtocolDispatcher {
 
     // Never replace another desk's routing or send its session when both
     // recorded LAN identifiers agree on a different desk. Require a corrected HELLO.
-    if (computer && macAddress && ipAddress && ipAddress !== '127.0.0.1' &&
+    if (!payload.deskChallenge && computer && macAddress && ipAddress && ipAddress !== '127.0.0.1' &&
         db.prepare("SELECT 1 FROM computers WHERE (club_id=? OR club_id IS NULL) AND id<>? AND mac_address=? AND ip_address=? LIMIT 1")
           .get(clubId, computer.id, macAddress, ipAddress)) {
       try { socket.close(1008, 'Desk identity conflict'); } catch { socket.terminate?.(); }
@@ -177,6 +179,25 @@ export class ProtocolDispatcher {
         SELECT * FROM computers 
         WHERE (club_id = ? OR club_id IS NULL) AND ip_address = ?
       `).get(clubId || 1, ipAddress);
+    }
+
+    // A client using the new protocol must never claim a different registered
+    // desk, including after DHCP has reassigned the address.
+    if (payload.deskChallenge) {
+      // Multiple local test/maintenance clients share the host NIC. Never trust
+      // the advertised IP for this distinction.
+      const peer=socket._socket?.remoteAddress?.replace('::ffff:', '');
+      const owner=peer!=='127.0.0.1' && peer!=='::1' && macAddress && db.prepare("SELECT id FROM computers WHERE (club_id=? OR club_id IS NULL) AND mac_address=? AND id<>? LIMIT 1")
+        .get(clubId,macAddress,computer?.id||'');
+      const known=computer?.mac_address?.replace(/[:-]/g,'').toUpperCase();
+      const active=ClientManager.clients.get(computer?.id);
+      if (!numericPcNum || owner || (computer && Number(computer.pc_number)!==numericPcNum) ||
+          (known && known!=='000000000000' && known!==macAddress.replace(/:/g,'')) ||
+          (active?.deviceId && active.deviceId!==payload.deviceId)) {
+        ClientManager.reportDesk(owner?.id||computer?.id,'CONFLICT');
+        try { socket.close(1008,'Desk identity conflict'); } catch { socket.terminate?.(); }
+        return;
+      }
     }
 
     let pcId;
@@ -211,6 +232,16 @@ export class ProtocolDispatcher {
     }
 
     const connectedClient=ClientManager.registerClient(socket, pcId, numericPcNum || 1, macAddress, ipAddress, pcName);
+    if (payload.deskChallenge) {
+      ClientManager.reportDesk(pcId,payload.deskIssue);
+      if (/^[A-F0-9]{64}$/.test(payload.deviceId)) connectedClient.deviceId=payload.deviceId;
+      if (allowSessions && LicenseManager.isOperational()) {
+        try {
+          const receipt=deskReceipt(LicenseManager.licenseData,payload,numericPcNum,macAddress);
+          if(receipt) ClientManager.send(pcId,'DESK_READY',receipt);
+        } catch { console.warn('[Desk] Recovery receipt unavailable'); }
+      }
+    }
     connectedClient.kioskKey=typeof payload.kioskKey==='string'&&payload.kioskKey.length===124?payload.kioskKey:null;
     syncKiosk(db,LicenseManager.licenseData,connectedClient,ClientManager.send.bind(ClientManager));
     connectedClient.bookingScreenSupported=payload.bookingScreenVersion===1;
@@ -244,6 +275,17 @@ export class ProtocolDispatcher {
     const reportsState = payload.sessionSyncVersion === 1 &&
       (payload.activeSessionId === null || (typeof payload.activeSessionId === 'string' && payload.activeSessionId.length <= 128));
     if (!client || (heartbeat && !reportsState)) return;
+    if(!client.powerChecked){
+      try {
+        const outcome=reconcileDeskPower(pcId,payload,client.macAddress);
+        if(outcome==='WAITING')return;
+        client.powerChecked=true;
+        if(outcome){
+          heartbeat=false;
+          ClientManager.broadcast('ADMIN_DATA_UPDATED',{pcId});
+        }
+      }catch(error){console.warn('[Power] Cannot reconcile desk:',error.message);return;}
+    }
     // Only the registered socket determines the PC. Never use a reported ID to
     // look up, open, close or charge a session in the database.
     let activeSession = db.prepare(`
@@ -254,9 +296,20 @@ export class ProtocolDispatcher {
     `).get(pcId);
 
     const reported = reportsState ? payload.activeSessionId : null;
+    // Both callers require an operational license and an unblocked cashier.
+    // A kiosk can still report the old session ID after its timer was hidden.
+    const recovering = reportsState && payload.deviceLicensePending === true;
+    if (recovering) {
+      if (client.manualLock || !LicenseManager.isOperational()) return;
+      if (!activeSession && !reported) {
+        client.mismatch = null;
+        ClientManager.send(pcId, 'DEVICE_LICENSE_READY', { pcNumber: Number(client.pcNumber), idle: true });
+        return;
+      }
+    }
     if (heartbeat) {
       const expected = activeSession?.id ?? null;
-      if (expected === reported || (expected && client.manualLock)) {
+      if ((!recovering && expected === reported) || (expected && client.manualLock)) {
         client.mismatch = null;
         return;
       }
@@ -317,6 +370,7 @@ export class ProtocolDispatcher {
     if (pcId) {
       // Merge heartbeat and agent metadata into a single durable SQLite write.
       ClientManager.recordHeartbeat(pcId);
+      if(payload.deskIssue==='BACKUP_FAILED') ClientManager.reportDesk(pcId,'BACKUP_FAILED');
       syncKiosk(db,LicenseManager.licenseData,ClientManager.clients.get(pcId),ClientManager.send.bind(ClientManager));
       if (!this.saveClientUpdateState(pcId, payload))
         db.prepare('UPDATE computers SET last_heartbeat=CURRENT_TIMESTAMP WHERE id=?').run(pcId);

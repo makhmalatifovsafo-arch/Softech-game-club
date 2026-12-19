@@ -284,7 +284,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
         _currentPcNumber = pcNumber;
         Dispatcher.Invoke(() =>
         {
-            TxtPcNumber.Text = $"PC-{pcNumber:D2}";
+            TxtPcNumber.Text = pcNumber>0 ? $"PC-{pcNumber:D2}" : "PC-—";
         });
     }
 
@@ -316,10 +316,13 @@ public partial class LockWindow : Window, INotifyPropertyChanged
         });
     }
 
-    public void SetServerStatus(bool isConnected)
+    public void SetServerStatus(bool isConnected, string? warning=null)
     {
         Dispatcher.Invoke(() =>
         {
+            TxtServerStatus.ToolTip = warning;
+            TxtDeskNotice.Text = warning==null ? "GAME CLUB" : "Logotipni 5 marta bosing";
+            TxtDeskNotice.ToolTip = warning;
             if (isConnected)
             {
                 PillServerStatus.Background = (SolidColorBrush)new BrushConverter().ConvertFrom("#122B1E")!;
@@ -331,7 +334,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
             {
                 PillServerStatus.Background = (SolidColorBrush)new BrushConverter().ConvertFrom("#2B1215")!;
                 PillServerStatus.BorderBrush = (SolidColorBrush)new BrushConverter().ConvertFrom("#F43F5E")!;
-                TxtServerStatus.Text = "○ OFFLINE";
+                TxtServerStatus.Text = warning==null ? "○ OFFLINE" : "⚠ SOZLAMA";
                 TxtServerStatus.Foreground = (SolidColorBrush)new BrushConverter().ConvertFrom("#FB7185")!;
             }
         });
@@ -908,7 +911,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
             TxtAdminAuthError.Visibility = Visibility.Collapsed;
             TxtConfigSaveMsg.Visibility = Visibility.Collapsed;
             TxtRebind.Clear();
-            TxtRebindStatus.Text = "";
+            TxtRebindStatus.Text = App.Instance?.WsService?.DeskWarning ?? "";
             TxtAdminPassword.Focus();
         });
     }
@@ -1006,7 +1009,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
             TxtAdminPassword.Password = "";
             AdminAuthStepPanel.Visibility = Visibility.Collapsed;
             AdminDashboardStepPanel.Visibility = Visibility.Visible;
-            TxtConfigPcNumber.Text = _currentPcNumber.ToString();
+            TxtConfigPcNumber.Text = _currentPcNumber>0 ? _currentPcNumber.ToString() : "";
             TxtConfigServerUrl.Text = Softech.Networking.ServerAddress.Display(App.Instance?.WsService?.ServerUrl ?? "");
             TxtConfigSaveMsg.Visibility = Visibility.Collapsed;
         }

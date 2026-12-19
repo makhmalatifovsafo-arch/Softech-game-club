@@ -37,6 +37,11 @@ test('cash/card prepaid refunds follow purchased tariff periods, including exten
     }
     const pc='refund-pc-'+seq,startAt=new Date(when),endAt=new Date(when+90000);
     const partial={computer_id:pc,club_id:1,started_at:startAt.toISOString(),ends_at:endAt.toISOString(),paid_amount:175,prepaid_rate_plan:JSON.stringify([7000/60,7000/60])};
+    for(const bad of ['{','[null]','[-1,20]','[]','{"version":2,"segments":[[1,1,20]]}']){
+      const broken={...partial,prepaid_rate_plan:bad};
+      assert.throws(()=>prepaidRefund(broken,new Date(when)),{code:'INVALID_PRICE_PLAN'});
+      assert.throws(()=>extendFrozenPricePlan(broken,new Date(when+150000).toISOString()),{code:'INVALID_PRICE_PLAN'});
+    }
     const plan=extendFrozenPricePlan(partial,new Date(when+150000).toISOString());
     const extended={...partial,ends_at:new Date(when+150000).toISOString(),paid_amount:292,prepaid_rate_plan:JSON.stringify(plan)};
     assert.equal(prepaidRefund(extended,new Date(when+120000)).usedAmount,233);

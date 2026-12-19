@@ -7,6 +7,89 @@ class KioskWindowTest
 {
     [STAThread] static void Main(string[] args)
     {
+        if (args[0] == "move")
+        {
+            // The old address is unreachable. Substitute only LAN discovery,
+            // then exercise real reconnects, proof verification and durable save.
+            var file=Path.Combine(AppContext.BaseDirectory,"config.json");
+            var device=DeskRecovery.DeviceId();
+            var pin=DeskRecovery.Read(file,device) ?? throw new Exception("Missing cashier pin");
+            var oldConfig=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+            const string oldAddress="ws://127.0.0.1:0/ws";
+            oldConfig["serverUrl"]=oldAddress;
+            KioskPolicy.WriteAtomic(file,oldConfig);
+            DeskRecovery.Remember(file,pin with {Url=oldAddress});
+            int calls=0;
+            var moving=new WebSocketClientService((saved,ct)=>{
+                Interlocked.Increment(ref calls);
+                return Task.FromResult(args[1]);
+            });
+            moving.Start();
+            try
+            {
+                if(!SpinWait.SpinUntil(()=>moving.IsConnected,TimeSpan.FromSeconds(22)))
+                    throw new Exception("Failed to reconnect to candidate: "+moving.DeskWarning);
+                var reloaded=new WebSocketClientService();
+                if(calls!=1 || reloaded.PcNumber!=1 || reloaded.ServerUrl!=args[1] ||
+                   DeskRecovery.Read(file,device)?.ServerKey!=pin.ServerKey ||
+                   JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("preserve").GetInt32()!=77)
+                    throw new Exception("Discovered server did not survive restart");
+                Console.WriteLine("PASS signed cashier move");
+            }
+            finally { moving.Stop(); }
+            return;
+        }
+        if (args[0] == "recovery")
+        {
+            static void Check(bool condition,string reason) { if(!condition)throw new Exception(reason); }
+            var file=Path.Combine(AppContext.BaseDirectory,"fixture-desk.json");
+            var device=DeskRecovery.DeviceId();
+            Check(device.Length==64 && DeskRecovery.DeviceId()==device,"Windows identity not stable");
+            var desk = DeskRecovery.Load(file,device,out _,out _);
+            Check(desk.NumericPcNumber==0 && !File.Exists(file),"Missing configuration claimed PC-01");
+            const string good="""{"pcNumber":"PC-05","workstationName":"PC-05","serverUrl":"ws://192.168.10.10:5000/ws","keep":123}""";
+            File.WriteAllText(file,good);
+            desk=DeskRecovery.Load(file,device,out _,out _);
+            using var packet=JsonDocument.Parse(Environment.GetEnvironmentVariable("TEST_DESK")!);
+            var root=packet.RootElement;
+            var hello=root.GetProperty("receipt");
+            var nonce=new string('A',64);
+            var peer=new string('B',64);
+            var mac="02:00:00:00:00:05";
+            var pin=CashierDiscovery.Verify(hello,nonce,peer,desk,mac,null);
+            bool Rejects(string challenge,DeskSnapshot? saved)
+            {
+                try { CashierDiscovery.Verify(hello,challenge,peer,desk,mac,saved);return false; }
+                catch(InvalidDataException){return true;}
+            }
+            Check(Rejects(peer,pin) && Rejects(nonce,pin with {Club=999}) && Rejects(nonce,pin with {ServerKey="other"}),"Wrong cashier accepted");
+            var signed=root.GetProperty("reply").GetString()!;
+            Check(CashierDiscovery.Accept(pin.ServerKey!,nonce,"192.168.10.25",signed) &&
+                  !CashierDiscovery.Accept(pin.ServerKey!,peer,"192.168.10.25",signed) &&
+                  !CashierDiscovery.Accept(pin.ServerKey!,nonce,"192.168.10.26",signed),"Discovery verification failed");
+            pin=pin with {Device=device};
+            DeskRecovery.Remember(file,pin);
+            Check(DeskRecovery.Read(file,peer)==null,"Copied backup accepted");
+            File.WriteAllText(file,good.Replace("PC-05","PC-01"));
+            Check(DeskRecovery.Load(file,device,out _,out _).NumericPcNumber==0,"Conflicting valid identity claimed another desk");
+            File.WriteAllText(file,good.Replace("PC-05\",\"serverUrl","PC-01\",\"serverUrl"));
+            Check(DeskRecovery.Load(file,device,out _,out var warning).NumericPcNumber==5 && warning=="RESTORED" &&
+                File.ReadAllText(file).Contains("123"),"Alias repair lost settings");
+            File.WriteAllText(file,"{broken");
+            var recovered=DeskRecovery.Load(file,device,out _,out _);
+            Check(recovered.NumericPcNumber==5 && recovered.ServerUrl==pin.Url &&
+                !File.ReadAllText(file).Contains("emergencyAccess") &&
+                Directory.GetFiles(AppContext.BaseDirectory,"fixture-desk.json.damaged-*").Any(f=>File.ReadAllText(f)=="{broken"),"Damaged configuration lost");
+            File.Delete(file);
+            Check(DeskRecovery.Load(file,device,out _,out _).NumericPcNumber==5,"Missing configuration not restored");
+            File.WriteAllText(file,"""{"kioskPolicy":{"clubId":88,"hwid":"other"}}""");
+            Check(DeskRecovery.Load(file,device,out _,out _).NumericPcNumber==0,"Reassigned different club");
+            File.WriteAllText(file,"{");
+            File.WriteAllBytes(file+".desk",new byte[70]);
+            Check(DeskRecovery.Load(file,device,out _,out _).NumericPcNumber==0 && File.ReadAllText(file)=="{","Corrupt backup used");
+            Console.WriteLine("PASS desk recovery, pin, signed discovery, corrupt backup and cross-club refusal");
+            return;
+        }
         if (args[0] == "rebind")
         {
             using var grant = JsonDocument.Parse(Environment.GetEnvironmentVariable("TEST_GRANT")!);

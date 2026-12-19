@@ -52,6 +52,27 @@ export function initDatabase() {
 
   migrateFinancialSchema();
   initializeMoneyOperations(db);
+  db.exec(`CREATE TABLE IF NOT EXISTS cashier_runtime(
+    id INTEGER PRIMARY KEY CHECK(id=1),boot_ms INTEGER NOT NULL,alive_ms INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS session_interruptions(
+      session_id TEXT PRIMARY KEY,club_id INTEGER NOT NULL,ended_at TEXT NOT NULL,
+      prepaid_credit REAL NOT NULL,settled_at TEXT,audit_id INTEGER UNIQUE);
+    CREATE TABLE IF NOT EXISTS outage_checks(
+      audit_id INTEGER PRIMARY KEY,session_id TEXT NOT NULL,computer_id TEXT NOT NULL,club_id INTEGER NOT NULL,
+      cutoff INTEGER NOT NULL,original_end TEXT NOT NULL,original_total REAL NOT NULL,original_mac TEXT,
+      outcome TEXT NOT NULL DEFAULT 'WAITING',confirmed_by TEXT,final_details TEXT);
+    CREATE UNIQUE INDEX IF NOT EXISTS outage_wait_pc ON outage_checks(computer_id) WHERE outcome='WAITING';
+    CREATE UNIQUE INDEX IF NOT EXISTS outage_wait_session ON outage_checks(session_id) WHERE outcome='WAITING';
+    CREATE TRIGGER IF NOT EXISTS outage_protect_pc BEFORE INSERT ON sessions WHEN NEW.status='ACTIVE'
+      AND EXISTS(SELECT 1 FROM outage_checks WHERE computer_id=NEW.computer_id AND outcome='WAITING')
+      BEGIN SELECT RAISE(ABORT,'Avval Amallar tarixida uzilgan seansni tekshiring.');END;
+    CREATE TRIGGER IF NOT EXISTS outage_protect_move BEFORE UPDATE OF computer_id,status ON sessions WHEN NEW.status='ACTIVE'
+      AND EXISTS(SELECT 1 FROM outage_checks WHERE computer_id=NEW.computer_id AND outcome='WAITING')
+      BEGIN SELECT RAISE(ABORT,'Avval Amallar tarixida uzilgan seansni tekshiring.');END;
+    CREATE TRIGGER IF NOT EXISTS cashier_session_started AFTER INSERT ON sessions
+    WHEN NEW.status='ACTIVE' BEGIN
+      UPDATE cashier_runtime SET alive_ms=MAX(alive_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)) WHERE id=1;
+    END;`);
   initializeBookings(db);
   initializeTransferHistory(db);
   initializeBinding(db);

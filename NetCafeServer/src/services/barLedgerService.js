@@ -14,13 +14,56 @@ import { logAuditEvent } from './auditService.js';
  * Bar Order Ledger & Session Financial Reconciliation Engine
  * Softech Game Club Management System
  */
+// Time is consumed in purchase order. Allocate unused time from the most
+// recent extension back to the original sale, retaining each payment channel.
+function unusedPayments(sessionId,clubId,credit,legacyMethod) {
+  if(!(credit>0))return [];
+  const payments=db.prepare(`SELECT amount,payment_type,payment_method FROM transactions
+    WHERE session_id=? AND club_id=? AND amount>0 AND transaction_type='PREPAID'
+    ORDER BY rowid DESC`).all(sessionId,clubId);
+  const refunds=new Map();
+  for(const row of payments){
+    const method=row.payment_type || row.payment_method;
+    const part=Math.min(credit,row.amount);
+    refunds.set(method,(refunds.get(method)||0)+part);
+    credit-=part;
+    if(credit<=0)break;
+  }
+  // Some older installations kept only the session total, without receipts.
+  if(credit>0){
+    const method=payments.at(-1)?.payment_type || legacyMethod;
+    refunds.set(method,(refunds.get(method)||0)+credit);
+  }
+  return [...refunds].map(([method,amount])=>({method,amount}));
+}
+
+// Check only the rows created by this checkout. Historical receipts, previous
+// bar payments and other sessions cannot obscure a missing or duplicate entry.
+function verifySettlement(bill,before) {
+  const {gameBill,barBill,finalBill,amountToCollect,refundAmount,balanceRefund}=bill;
+  const values=[gameBill,barBill,finalBill,amountToCollect,refundAmount,balanceRefund,bill.paidBefore];
+  const netPaid=bill.paidBefore+amountToCollect-refundAmount-balanceRefund;
+  const cash=db.prepare(`SELECT COALESCE(sum(amount),0) net,
+      COALESCE(sum(CASE WHEN transaction_type='BAR_SALE' THEN amount ELSE 0 END),0) goods
+    FROM transactions WHERE rowid>? AND session_id=? AND club_id=?`).get(before.cash,bill.sessionId,before.clubId);
+  const credits=db.prepare(`SELECT COALESCE(sum(amount),0) total FROM client_transactions
+    WHERE rowid>? AND session_id=? AND club_id=? AND type='REFUND' AND category='GAME'`)
+    .get(before.wallet,bill.sessionId,before.clubId);
+  if(!values.every(n=>Number.isFinite(n) && n>=0 && n<=Number.MAX_SAFE_INTEGER) ||
+     (bill.sessionStatus==='ACTIVE' && Math.abs(netPaid-finalBill)>1e-6) ||
+     finalBill!==gameBill+barBill || (amountToCollect>0 && refundAmount>0) ||
+     Math.abs(cash.net-(amountToCollect-refundAmount))>1e-6 ||
+     Math.abs(cash.goods-barBill)>1e-6 || Math.abs(credits.total-balanceRefund)>1e-6)
+    throw Object.assign(Error('Chek va to‘lov yozuvlari mos kelmadi. Amal bekor qilindi.'),{statusCode:409,code:'BILL_MISMATCH'});
+}
+
 export class BarLedgerService {
 
   /**
    * Seans yakunlanishidan oldin to'liq hisob-kitobni (O'yin vaqti + Bar buyurtmalari)
    * oldindan hisoblab chiqarish va ko'rsatish
    */
-  static getSessionCheckoutPreview(target, clubId = 1) {
+  static getSessionCheckoutPreview(target, clubId = 1, asOf = Date.now(), frozenPostpaid = null) {
     if (!target) {
       throw new Error('Seans ID yoki Kompyuter ID talab qilinadi.');
     }
@@ -48,7 +91,7 @@ export class BarLedgerService {
 
     const targetClubId = session.club_id || pc?.club_id || clubId || 1;
     const startedAt = new Date(session.started_at).getTime();
-    const now = session.status === 'COMPLETED' ? Date.parse(session.ends_at) : Date.now();
+    const now = session.status === 'COMPLETED' ? Date.parse(session.ends_at) : asOf;
     const playedMinutes = Math.max(1, Math.ceil((now - startedAt) / 60000));
     const playedHours = Number((playedMinutes / 60).toFixed(1));
     const isPostpaid = !isMemberSession(session) && isPostpaidSession(session);
@@ -60,7 +103,7 @@ export class BarLedgerService {
     // 1. O'yin vaqti narxi hisob-kitobi
     let gameBill = 0;
     if (session.status === 'COMPLETED') gameBill = Number(session.total_amount ?? session.paid_amount ?? 0);
-    else if (isPostpaid) gameBill = postpaidGameBill(session,now);
+    else if (isPostpaid) gameBill = frozenPostpaid ?? postpaidGameBill(session,now);
     else gameBill = Number(session.paid_amount || session.total_amount || 0);
     if (refund) gameBill = refund.usedAmount;
 
@@ -70,7 +113,11 @@ export class BarLedgerService {
 
     const pendingOrders = getSessionBarDebt(db, session, computerNum).orders;
     const fundingPending=hasBookingFunding(db,session.id)&&!db.prepare('SELECT 1 FROM session_funding_settlements WHERE session_id=?').get(session.id);
-    if (session.status === 'COMPLETED' && pendingOrders.length === 0 && !fundingPending)
+    if(session.status==='COMPLETED' && db.prepare("SELECT 1 FROM outage_checks WHERE session_id=? AND outcome='WAITING'").get(session.id))
+      throw Object.assign(Error('Avval Amallar tarixida kompyuter ham o‘chganini tasdiqlang.'),{statusCode:409});
+    const interruption=session.status==='COMPLETED' && db.prepare(
+      'SELECT * FROM session_interruptions WHERE session_id=? AND club_id=? AND settled_at IS NULL').get(session.id,clubId);
+    if (session.status === 'COMPLETED' && pendingOrders.length === 0 && !fundingPending && !interruption)
       throw new Error('Seans hisobi allaqachon yopilgan.');
 
     let barBill = 0;
@@ -109,7 +156,7 @@ export class BarLedgerService {
     const totalSessionCost = gameBill + barBill;
     const funding=bookingFundingPreview(db,session,gameBill,barBill);
     const gameAmountToCollect = funding?.gameAmountToCollect ?? (!isPostpaid ? 0 : session.status === 'ACTIVE' ? gameBill : Math.max(0,gameBill-Number(session.paid_amount || 0)));
-    const prepaidCredit = funding?.prepaidCredit ?? (cashPrepaid ? refund.amount : 0);
+    const prepaidCredit = funding?.prepaidCredit ?? (cashPrepaid ? refund.amount : interruption?.prepaid_credit ?? 0);
     const amountToCollect = funding?.amountToCollect ?? Math.max(0, gameAmountToCollect + barBill - prepaidCredit);
     const refundAmount = funding?.refundAmount ?? Math.max(0, prepaidCredit - barBill);
 
@@ -123,6 +170,7 @@ export class BarLedgerService {
       success: true,
       sessionId: session.id,
       sessionStatus: session.status,
+      interruptedAt: interruption?.ended_at || null,
       pendingOrderIds: pendingOrders.map(order => order.id),
       computerId: session.computer_id,
       computerName: session.computer_name || `PC-${session.pc_number || session.computer_id}`,
@@ -143,7 +191,8 @@ export class BarLedgerService {
       amountToCollect,
       prepaidCredit,
       refundAmount,
-      balanceRefund:funding?.balanceRefund||0,
+      cashRefund:refundAmount,
+      balanceRefund:funding?.balanceRefund ?? (member ? refund?.amount || 0 : 0),
       depositApplied:funding?.depositApplied||0,
       paidBefore:funding?.paidBefore??Number(session.paid_amount||0),
       barItems,
@@ -156,70 +205,75 @@ export class BarLedgerService {
   /**
    * Seansni to'liq yopish va to'lovlarni transactions jadvaliga ajratib yozish
    */
-  static executeSessionCheckout({ target, paymentMethod = 'CASH', cashierUserId, clubId = 1, broadcastUpdate = null, transaction = null }) {
-    let preview = this.getSessionCheckoutPreview(target, clubId);
+  static executeSessionCheckout({ target, paymentMethod = 'CASH', cashierUserId, clubId = 1, broadcastUpdate = null, transaction = null, validatePreview = null }) {
+    let preview;
     const validPayMethod = ['CARD', 'CLICK', 'PAYME'].includes(paymentMethod) ? 'CARD' : 'CASH';
 
-    if(!transaction)db.exec('BEGIN TRANSACTION;');
+    if(!transaction)db.exec('BEGIN IMMEDIATE');
     try {
-      const settlement = preview.sessionStatus === 'ACTIVE' ? settleMemberUsage(preview.sessionId,new Date(),true,true) : null;
       preview = this.getSessionCheckoutPreview(target, clubId);
+      validatePreview?.(preview);
+      const before=db.prepare('SELECT COALESCE((SELECT max(rowid) FROM transactions),0) cash, COALESCE((SELECT max(rowid) FROM client_transactions),0) wallet').get();
+      before.clubId=clubId;
+      const paidBefore=preview.paidBefore;
+      const settlement = preview.sessionStatus === 'ACTIVE' ? settleMemberUsage(preview.sessionId,new Date(),true,true) : null;
+      if(settlement)preview = this.getSessionCheckoutPreview(target, clubId);
+      if(settlement?.refundAmount){preview.balanceRefund=settlement.refundAmount;preview.paidBefore=paidBefore;}
       const targetClubId = clubId || 1;
       const fundingSettled=settleBookingFunding(db,db.prepare('SELECT * FROM sessions WHERE id=? AND club_id=?').get(preview.sessionId,targetClubId),preview,validPayMethod,cashierUserId);
       if(!fundingSettled){
-      const original = preview.prepaidCredit > 0
-        ? db.prepare("SELECT payment_method,payment_type FROM transactions WHERE session_id=? AND club_id=? AND amount>0 AND transaction_type!='BAR_SALE' ORDER BY created_at LIMIT 1").get(preview.sessionId,targetClubId)
-        : null;
-      const prepaidMethod = original?.payment_type || original?.payment_method || validPayMethod;
-      // Reverse unused prepaid game receipts, then record the full bar sale.
-      // Their net is the actual cash collected/refunded; reports retain game usage only.
-      if (preview.prepaidCredit > 0) {
-        db.prepare(`INSERT INTO transactions (id,club_id,session_id,amount,payment_type,payment_method,transaction_type,created_by,notes)
-          VALUES (?,?,?,?,?,?,'REFUND',?,'REFUND (Zdacha)')`).run(
-          'tx_refund_'+crypto.randomUUID(),targetClubId,preview.sessionId,-preview.prepaidCredit,prepaidMethod,prepaidMethod,String(cashierUserId || 'system'));
-      }
+        const credits=unusedPayments(preview.sessionId,targetClubId,preview.prepaidCredit,validPayMethod);
+        for(const {method,amount} of credits){
+          db.prepare(`INSERT INTO transactions (id,club_id,session_id,amount,payment_type,payment_method,transaction_type,created_by,notes)
+            VALUES (?,?,?,?,?,?,'REFUND',?,'REFUND (Zdacha)')`).run(
+            'tx_refund_'+crypto.randomUUID(),targetClubId,preview.sessionId,-amount,method,method,String(cashierUserId || 'system'));
+        }
 
-      // 1. O'yin vaqti tranzaksiyasi (agar Postpaid bo'lsa va to'lov olinayotgan bo'lsa)
-      if (preview.gameAmountToCollect > 0) {
-        db.prepare(`
-          INSERT INTO transactions (id, club_id, session_id, amount, payment_type, payment_method, transaction_type, created_by, notes)
-          VALUES (?, ?, ?, ?, ?, ?, 'POSTPAID_SETTLEMENT', ?, ?)
-        `).run(
-          `tx_game_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`,
-          targetClubId,
-          preview.sessionId,
-          preview.gameAmountToCollect,
-          validPayMethod,
-          validPayMethod,
-          String(cashierUserId || 'system'),
-          `GAME_TIME_SETTLEMENT: ${preview.playedHours}h`
-        );
-      }
+        // 1. O'yin vaqti tranzaksiyasi (agar Postpaid bo'lsa va to'lov olinayotgan bo'lsa)
+        if (preview.gameAmountToCollect > 0) {
+          db.prepare(`
+            INSERT INTO transactions (id, club_id, session_id, amount, payment_type, payment_method, transaction_type, created_by, notes)
+            VALUES (?, ?, ?, ?, ?, ?, 'POSTPAID_SETTLEMENT', ?, ?)
+          `).run(
+            'tx_game_'+crypto.randomUUID(),
+            targetClubId,
+            preview.sessionId,
+            preview.gameAmountToCollect,
+            validPayMethod,
+            validPayMethod,
+            String(cashierUserId || 'system'),
+            `GAME_TIME_SETTLEMENT: ${preview.playedHours}h`
+          );
+        }
 
-      // 2. Bar savdosi tranzaksiyasi (agar barda to'lanmagan buyurtmalar bo'lsa)
-      if (preview.barBill > 0) {
-        const prepaidBarAmount = Math.min(preview.barBill, preview.prepaidCredit);
-        const externalBarAmount = preview.barBill - prepaidBarAmount;
-        const insertBarSale = db.prepare(`
-          INSERT INTO transactions (id, club_id, session_id, amount, payment_type, payment_method, transaction_type, created_by, notes)
-          VALUES (?, ?, ?, ?, ?, ?, 'BAR_SALE', ?, ?)
-        `);
-        const recordBarPart = (amount, method, source) => {
-          if (amount <= 0) return;
-          insertBarSale.run(
-            `tx_bar_${crypto.randomUUID()}`, targetClubId, preview.sessionId, amount,
-            method, method, String(cashierUserId || 'system'),
-            `BAR_SALE_CHECKOUT_${source}: ${preview.barSummaryText}`);
-        };
-        recordBarPart(prepaidBarAmount, prepaidMethod, 'PREPAID_CREDIT');
-        recordBarPart(externalBarAmount, validPayMethod, 'COLLECTED');
-
-        // Barcha tegishli bar buyurtmalarini PAID holatiga o'tkazish
-        markBarOrdersPaid(db,targetClubId,preview.pendingOrderIds,[
-          {method:prepaidMethod,amount:prepaidBarAmount},{method:validPayMethod,amount:externalBarAmount}]);
-      }
+        // 2. Bar savdosi tranzaksiyasi (agar barda to'lanmagan buyurtmalar bo'lsa)
+        if (preview.barBill > 0) {
+          let externalBarAmount=preview.barBill;
+          const parts=[];
+          const insertBarSale = db.prepare(`
+            INSERT INTO transactions (id, club_id, session_id, amount, payment_type, payment_method, transaction_type, created_by, notes)
+            VALUES (?, ?, ?, ?, ?, ?, 'BAR_SALE', ?, ?)
+          `);
+          const recordBarPart = (amount, method, source) => {
+            if (amount <= 0) return;
+            insertBarSale.run(
+              `tx_bar_${crypto.randomUUID()}`, targetClubId, preview.sessionId, amount,
+              method, method, String(cashierUserId || 'system'),
+              `BAR_SALE_CHECKOUT_${source}: ${preview.barSummaryText}`);
+          };
+          for(const source of credits){
+            const amount=Math.min(source.amount,externalBarAmount);
+            recordBarPart(amount,source.method,'PREPAID_CREDIT');
+            parts.push({method:source.method,amount});
+            externalBarAmount-=amount;
+          }
+          recordBarPart(externalBarAmount,validPayMethod,'COLLECTED');
+          parts.push({method:validPayMethod,amount:externalBarAmount});
+          markBarOrdersPaid(db,targetClubId,preview.pendingOrderIds,parts);
+        }
 
       }
+      verifySettlement(preview,before);
       // 3. Sessiyani yakunlash (COMPLETED)
       db.prepare(`
         UPDATE sessions 
@@ -227,7 +281,12 @@ export class BarLedgerService {
           total_amount = ?, paid_amount = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ? AND status = 'ACTIVE'
       `).run(preview.gameBill, preview.gameBill, preview.sessionId);
-      if(preview.sessionStatus==='COMPLETED'&&(preview.gameAmountToCollect>0||fundingSettled))
+      if(preview.interruptedAt){
+        const posted=db.prepare("UPDATE session_interruptions SET settled_at=CURRENT_TIMESTAMP WHERE session_id=? AND club_id=? AND settled_at IS NULL")
+          .run(preview.sessionId,targetClubId);
+        if(posted.changes!==1)throw Error('Ushbu hisob avval yopilgan.');
+      }
+      if(preview.sessionStatus==='COMPLETED'&&(preview.interruptedAt||preview.gameAmountToCollect>0||fundingSettled))
         db.prepare("UPDATE sessions SET paid_amount=? WHERE id=? AND club_id=? AND status='COMPLETED'").run(preview.gameBill,preview.sessionId,targetClubId);
 
       // 4. Kompyuterni qulflash
@@ -299,6 +358,8 @@ export class BarLedgerService {
         amountCollected: preview.amountToCollect,
         paidBefore: preview.paidBefore,
         depositApplied: preview.depositApplied,
+        // Preserve the aggregate for legacy clients. Never pay a member credit out in cash.
+        cashRefund: preview.refundAmount,
         refundAmount: settlement?.refundAmount || preview.refundAmount || 0,
         balanceRefund:preview.balanceRefund||0,
         memberSummary,

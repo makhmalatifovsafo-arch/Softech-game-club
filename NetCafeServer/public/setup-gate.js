@@ -9,7 +9,7 @@
     PENDING_ACTIVATION:'Litsenziya hali tasdiqlanmagan.',CONFIG_ERROR:'Server sozlamalarida xatolik.',
     SUBSCRIPTION_EXPIRED:'Lokal obuna faol emas yoki eskirgan. Bulut bilan sinxronlang.',
     OFFLINE_LEASE_EXPIRED:'Bulut bilan aloqa muddati tugagan. Internetni tekshiring.',
-    HWID_MISMATCH:'Litsenziya boshqa qurilmaga tegishli.',INVALID_SIGNATURE:'Litsenziya imzosi yaroqsiz.'
+    HWID_MISMATCH:'Avvalgi qurilma tasdiqlanmadi. Tarmoq adapterini tekshiring.',DEVICE_CHECK:'Windows qurilma ma’lumotlari kutilmoqda.',LICENSE_RECOVERY:'Avvalgi klub litsenziyasi tiklanmoqda.',INVALID_SIGNATURE:'Litsenziya imzosi yaroqsiz.'
   };
   async function action(button,path,method,retry){
     const token=localStorage.getItem('softech_token'),id=epoch;

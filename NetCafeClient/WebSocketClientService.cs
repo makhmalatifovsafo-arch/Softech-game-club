@@ -19,10 +19,10 @@ namespace NetCafeClient;
 // ============================================================
 public class ConfigModel
 {
-    private string _pcNumberStr = "PC-01";
+    private string _pcNumberStr = "";
 
     [JsonPropertyName("serverUrl")]
-    public string ServerUrl { get; set; } = "ws://localhost:5000/ws";
+    public string ServerUrl { get; set; } = "";
 
     [JsonPropertyName("pcNumber")]
     public object? RawPcNumber
@@ -50,40 +50,20 @@ public class ConfigModel
 
     public static string NormalizePcNumber(object? val)
     {
-        if (val is JsonElement el)
-        {
-            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int n))
-                return $"PC-{n:D2}";
-            string str = el.GetString() ?? "PC-01";
-            return string.IsNullOrWhiteSpace(str) ? "PC-01" : str.Trim();
-        }
-        if (val != null)
-        {
-            string s = val.ToString() ?? "PC-01";
-            if (int.TryParse(s, out int n))
-                return $"PC-{n:D2}";
-            return string.IsNullOrWhiteSpace(s) ? "PC-01" : s.Trim();
-        }
-        return "PC-01";
+        var name = val?.ToString()?.Trim() ?? "";
+        return int.TryParse(name,out int n) ? $"PC-{n:D2}" : name;
     }
 
     [JsonIgnore]
-    public int NumericPcNumber
-    {
-        get
-        {
-            var match = System.Text.RegularExpressions.Regex.Match(_pcNumberStr, @"\d+");
-            return match.Success && int.TryParse(match.Value, out int n) ? n : 1;
-        }
-    }
+    public int NumericPcNumber => DeskRecovery.Number(_pcNumberStr);
 }
 
 // ============================================================
 // WebSocket Client Service  — "Temir Qulf" Communication Core
 // ============================================================
-public class WebSocketClientService
+public partial class WebSocketClientService
 {
-    private readonly ConfigModel             _config;
+    private volatile ConfigModel _config;
     private          ClientWebSocket?        _client;
     private          CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
@@ -110,9 +90,11 @@ public class WebSocketClientService
     public event Action<string, string>?                       OnEmergencyLockdown;  // reason, message (SaaS Remote Kill-Switch)
 
     // ---- Properties ----
-    public bool   IsConnected     => _client?.State == WebSocketState.Open;
+    public bool   IsConnected     => _confirmed && _client?.State == WebSocketState.Open;
     public event Action<MemberSessionSummary>? OnMemberSessionEnded;
     private TaskCompletionSource<bool>? _logoutResponse;
+    public event Action? OnDeviceLicenseRestored;
+    private volatile bool _waitingForDeviceLicense;
     private volatile string? _activeSessionId;
     private long _lastSessionAuthority;
     private TaskCompletionSource<JsonElement>? _accountResponse;
@@ -141,9 +123,14 @@ public class WebSocketClientService
     public string WorkstationName => _config.PcNumber;
     public string ServerUrl       => _config.ServerUrl;
 
-    public WebSocketClientService()
+    private readonly Func<DeskSnapshot,CancellationToken,Task<string?>> _discover;
+
+    public WebSocketClientService() : this(CashierDiscovery.Find) { }
+
+    internal WebSocketClientService(Func<DeskSnapshot,CancellationToken,Task<string?>> discover)
     {
-        _config = LoadConfig();
+        _discover=discover;
+        _config = DeskRecovery.Load(GetConfigFilePath(),_device,out _saved,out _issue);
     }
 
     public void UpdateConfig(string pcNumber, string serverUrl)
@@ -154,11 +141,9 @@ public class WebSocketClientService
             ServerUrl = Softech.Networking.ServerAddress.Normalize(serverUrl),
             HeartbeatIntervalSeconds = _config.HeartbeatIntervalSeconds
         };
-        if (!SaveConfigFile(next))
+        if (next.NumericPcNumber==0 || !SaveConfigFile(next))
             throw new ArgumentException("Sozlamalar saqlanmadi. config.json fayli va yozish ruxsatini tekshiring.");
-        _config.RawPcNumber = next.PcNumber;
-        _config.ServerUrl = next.ServerUrl;
-        ReconnectNow();
+        ReloadAfterEdit();
     }
 
     public void UpdateConfig(int pcNumber, string serverUrl, string? workstationName = null)
@@ -167,10 +152,7 @@ public class WebSocketClientService
     internal void Rebind(DeskBinding binding)
     {
         binding.Save(GetConfigFilePath());
-        _config.RawPcNumber = $"PC-{binding.Pc:D2}";
-        _config.ServerUrl = $"ws://{binding.Server}:5000/ws";
-        _config.HeartbeatIntervalSeconds = 5;
-        ReconnectNow();
+        ReloadAfterEdit();
     }
 
     public void ReconnectNow()
@@ -189,6 +171,7 @@ public class WebSocketClientService
         return Path.Combine(AppContext.BaseDirectory, "config.json");
     }
 
+    private long _handshakeDeadline;
     private readonly KioskPolicy _kiosk = new();
     public event Action? OnKioskPasswordChanged;
 
@@ -202,13 +185,12 @@ public class WebSocketClientService
                 ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path)) as System.Text.Json.Nodes.JsonObject
                 : null;
             payload ??= new System.Text.Json.Nodes.JsonObject();
-            payload["serverUrl"] = config.ServerUrl;
-            // Client Setup stores both aliases. The last one read wins on restart.
-            payload["pcNumber"] = config.PcNumber;
-            payload["workstationName"] = config.PcNumber;
-            payload["heartbeatIntervalSeconds"] = config.HeartbeatIntervalSeconds;
-            KioskPolicy.WriteAtomic(path, payload);
-            return true;
+            DeskRecovery.SetRoute(payload,config.PcNumber,config.ServerUrl,config.HeartbeatIntervalSeconds);
+            var saved = DeskRecovery.Read(path,DeskRecovery.DeviceId());
+            if (saved==null || saved.Name!=config.PcNumber || saved.Url!=config.ServerUrl)
+                DeskRecovery.Retire(path);
+            KioskPolicy.WriteAtomic(path,payload);
+            return System.Text.Json.Nodes.JsonNode.DeepEquals(payload,System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path)));
         }
         catch (Exception ex)
         {
@@ -248,40 +230,6 @@ public class WebSocketClientService
     // Config Loader (AppContext.BaseDirectory)
     // -----------------------------------------------------------------------
 
-    private ConfigModel LoadConfig()
-    {
-        string path = GetConfigFilePath();
-        try
-        {
-            if (File.Exists(path))
-            {
-                string json = File.ReadAllText(path);
-                var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-                var loaded = JsonSerializer.Deserialize<ConfigModel>(json, options);
-                if (loaded != null)
-                {
-                    return loaded;
-                }
-            }
-        }
-        catch { /* fallback to defaults */ }
-
-        // Defaults are for this process only when stored settings cannot be parsed.
-        var def = new ConfigModel
-        {
-            ServerUrl = "ws://localhost:5000/ws",
-            RawPcNumber = "PC-01",
-            HeartbeatIntervalSeconds = 5
-        };
-
-        if (!File.Exists(path)) SaveConfigFile(def);
-        return def;
-    }
-
-    // -----------------------------------------------------------------------
-    // Connection Loop (auto-reconnect with exponential back-off 2-5s)
-    // -----------------------------------------------------------------------
-
     private async Task ConnectionLoop()
     {
         int retryDelay = 2000;
@@ -290,25 +238,34 @@ public class WebSocketClientService
         {
             try
             {
+                _attempt = _config;
+                if (_attempt.NumericPcNumber==0)
+                {
+                    if (!await _retry.WaitAsync(TimeSpan.FromSeconds(15),_cts.Token))
+                    {
+                        lock (KioskPolicy.ConfigLock)
+                        {
+                            if (_attempt==_config)
+                                _config=DeskRecovery.Load(GetConfigFilePath(),_device,out _saved,out _issue);
+                        }
+                    }
+                    continue;
+                }
+                _endpoint = await ChooseEndpoint(_attempt);
+                if (_attempt!=_config || _cts.IsCancellationRequested) continue;
                 _client = new ClientWebSocket();
+                if (_endpoint!=_config.ServerUrl) _client.Options.Proxy = null;
                 _client.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
 
                 using (var connect = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
                 {
                     connect.CancelAfter(TimeSpan.FromSeconds(7));
-                    await _client.ConnectAsync(new Uri(_config.ServerUrl), connect.Token);
+                    await _client.ConnectAsync(new Uri(_endpoint), connect.Token);
                 }
                 _bookingStateAt = 0;
+                _handshakeDeadline = Environment.TickCount64 + 12000;
 
-                // Dispatch connection state
-                System.Windows.Application.Current?.Dispatcher.Invoke(() =>
-                {
-                    OnConnectionStatusChanged?.Invoke(true);
-                });
-
-                retryDelay = 2000; // reset back-off on success
-
-                // BUG 1: Immediately send handshake { "type": "CLIENT_HELLO", "pcNumber": "PC-01", "ip": "CLIENT_LOCAL_IP" }
+                if (_attempt!=_config) continue;
                 await SendHandshakeAsync();
 
                 using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
@@ -328,13 +285,12 @@ public class WebSocketClientService
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[WS] Xato: {ex.Message}");
-                System.Windows.Application.Current?.Dispatcher.Invoke(() =>
-                {
-                    OnConnectionStatusChanged?.Invoke(false);
-                });
             }
             finally
             {
+                if (_confirmed) { retryDelay=2000; _failed=0; }
+                else _failed++;
+                _confirmed=false;
                 System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                 {
                     OnConnectionStatusChanged?.Invoke(false);
@@ -345,7 +301,7 @@ public class WebSocketClientService
 
             try
             {
-                await Task.Delay(retryDelay, _cts.Token);
+                await _retry.WaitAsync(retryDelay, _cts.Token);
                 retryDelay = Math.Min(retryDelay * 2, 15000);
             }
             catch (OperationCanceledException) { break; }
@@ -358,7 +314,9 @@ public class WebSocketClientService
 
     private async Task SendHandshakeAsync()
     {
-        var (localIp, mac) = GetLanIdentity(new Uri(_config.ServerUrl));
+        var (localIp, mac) = GetLanIdentity(new Uri(_endpoint));
+        _challenge = CashierDiscovery.Challenge();
+        _mac = mac;
         var update = AutoUpdateService.Instance.GetReport();
         var helloMsg = new
         {
@@ -371,10 +329,14 @@ public class WebSocketClientService
             payload = new
             {
                 pcNumber = _config.PcNumber,
+                deviceId = _device,
+                deskChallenge = _challenge,
+                deskIssue = _issue,
                 kioskKey = _kiosk.ChannelKey,
                 bookingScreenVersion = 1,
                 sessionSyncVersion = 1,
                 activeSessionId = _activeSessionId,
+                deviceLicensePending = _waitingForDeviceLicense,
                 ipAddress = localIp,
                 mac = mac,
                 macAddress = mac,
@@ -415,6 +377,8 @@ public class WebSocketClientService
                         pcNumber = _config.PcNumber,
                         sessionSyncVersion = 1,
                         activeSessionId = _activeSessionId,
+                        deviceLicensePending = _waitingForDeviceLicense,
+                        deskIssue = _issue=="BACKUP_FAILED" ? _issue : null,
                         uptimeSeconds = Environment.TickCount64 / 1000,
                         agentVersion = update.CurrentVersion,
                         updateStatus = update.Status,
@@ -450,18 +414,23 @@ public class WebSocketClientService
                 // The server responds to each 5s heartbeat with BOOKING_STATE.
                 // Reconnect a silent LAN socket without waiting for TCP to time out.
                 using var receive = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
-                receive.CancelAfter(TimeSpan.FromSeconds(18));
+                receive.CancelAfter(TimeSpan.FromSeconds(_confirmed ? 18 : 10));
                 WebSocketReceiveResult result;
                 msgBuilder.Clear();
 
                 do
                 {
                     result = await _client.ReceiveAsync(new ArraySegment<byte>(buffer), receive.Token);
-                    if (result.MessageType == WebSocketMessageType.Close) return;
+                    if (result.MessageType == WebSocketMessageType.Close)
+                    {
+                        if (result.CloseStatusDescription=="Desk identity conflict") _issue="CONFLICT";
+                        return;
+                    }
                     msgBuilder.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
                 }
                 while (!result.EndOfMessage);
 
+                if (!_confirmed && Environment.TickCount64>=_handshakeDeadline) return;
                 ProcessServerMessage(msgBuilder.ToString());
             }
             catch (OperationCanceledException) { return; }
@@ -492,11 +461,28 @@ public class WebSocketClientService
             // Support nested payload or flat root
             JsonElement data = root.TryGetProperty("payload", out var p) && p.ValueKind == JsonValueKind.Object ? p : root;
 
+            if (_attempt!=_config) return;
+            if (!_confirmed && eventName=="DESK_READY") { ConfirmDesk(data); return; }
+            if (!_confirmed && eventName=="BOOKING_STATE" && data.TryGetProperty("pcNumber",out var number))
+            {
+                if (!number.TryGetInt32(out int desk) || desk!=PcNumber) { RejectDesk("CONFLICT"); return; }
+                ConfirmDesk(null); // Older cashiers send an explicit, numbered booking state.
+                if (!_confirmed) return;
+            }
+            if (!_confirmed && (_saved?.ServerKey!=null || _endpoint!=_config.ServerUrl) &&
+                eventName!="EMERGENCY_LOCKDOWN") return;
+            if (!_confirmed && eventName=="HANDSHAKE_ACK" && data.TryGetProperty("pcNumber",out var name)
+                && DeskRecovery.Number(name.ToString())==PcNumber) ConfirmDesk(null);
+            if (!_confirmed && eventName.ToUpperInvariant() is "START_SESSION" or "UNLOCK_SCREEN" or "POWER_COMMAND" or "UPDATE_TIME") return;
             switch (eventName.ToUpperInvariant())
             {
                 case "KIOSK_POLICY":
                 {
-                    var ack = _kiosk.Receive(data, GetConfigFilePath(), () => OnKioskPasswordChanged?.Invoke());
+                    var ack = _kiosk.Receive(data, GetConfigFilePath(), () =>
+                    {
+                        RefreshPolicyBackup();
+                        OnKioskPasswordChanged?.Invoke();
+                    });
                     if (ack != null) _ = SendRawAsync(new { type = "KIOSK_SAVED", payload = ack });
                     break;
                 }
@@ -540,12 +526,26 @@ public class WebSocketClientService
 
                     System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                     {
+                        _waitingForDeviceLicense = eventName == "EMERGENCY_LOCKDOWN" &&
+                            reason is "HWID_MISMATCH" or "DEVICE_CHECK" or "LICENSE_RECOVERY";
                         OnEmergencyLockdown?.Invoke(reason, msg);
                     });
                     break;
                 }
 
                 // ---- Ekran Qulflash ----
+                case "DEVICE_LICENSE_READY":
+                {
+                    // Return only to the kiosk login. Desktop access still requires START_SESSION.
+                    if (_confirmed && _waitingForDeviceLicense && string.IsNullOrEmpty(_activeSessionId) &&
+                        data.TryGetProperty("pcNumber", out var readyPc) && readyPc.TryGetInt32(out int deskNo) &&
+                        deskNo == PcNumber && data.TryGetProperty("idle", out var idle) && idle.ValueKind == JsonValueKind.True)
+                    {
+                        _waitingForDeviceLicense = false;
+                        System.Windows.Application.Current?.Dispatcher.Invoke(() => OnDeviceLicenseRestored?.Invoke());
+                    }
+                    break;
+                }
                 case "CLIENT_ACCOUNT_RESULT":
                     if (data.TryGetProperty("requestId", out var accountRequest) && accountRequest.GetString() == _accountRequestId)
                         _accountResponse?.TrySetResult(data.Clone());
@@ -601,6 +601,7 @@ public class WebSocketClientService
                             return;
                         }
                         _activeSessionId = sessionId;
+                        _waitingForDeviceLicense = false;
                         _lastSessionAuthority = authority;
                         CanSelfClose = data.TryGetProperty("canSelfClose", out var selfClose) && selfClose.ValueKind == JsonValueKind.True && remaining >= 0;
                         OnStartSession?.Invoke(sessionId, remaining, tariff, customer, clientBal);
@@ -628,6 +629,7 @@ public class WebSocketClientService
                     System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                     {
                         _activeSessionId = sessionId;
+                        _waitingForDeviceLicense = false;
                         _lastSessionAuthority = ReadSessionAuthority(data);
                         CanSelfClose = data.TryGetProperty("canSelfClose", out var selfClose) && selfClose.ValueKind == JsonValueKind.True;
                         OnMemberLoginSuccess?.Invoke(sessionId, balance, remaining, username);
@@ -799,6 +801,7 @@ public class WebSocketClientService
                         System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                         {
                             _activeSessionId = sId;
+                            _waitingForDeviceLicense = false;
                             OnStartSession?.Invoke(sId, rem, tr, cust, bal);
                         });
                     }

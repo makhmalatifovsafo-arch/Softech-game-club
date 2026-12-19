@@ -31,6 +31,7 @@ try {
   assert.equal(await page.locator('#checkoutMemberInfo').evaluate(el=>el.classList.contains('hidden')),false);
   const confirm=html.slice(html.indexOf('    async function confirmVipCheckout('),html.indexOf('    // --- TAB 2: TARIFFS'));
   await page.addScriptTag({content:`const messages=[];function showToast(message){messages.push(message)}function closeModal(){}function fetchData(){}const authToken='test';
+    window.postMoneyOperation=async()=> (await fetch()).json();
     window.fetch=async()=>({ok:true,json:async()=>({amountCollected:10000,paymentMethod:'CASH',memberSummary:{username:'gamer',refundAmount:3500,balance:46500}})});
     ${confirm}`});
   await page.evaluate(()=>confirmVipCheckout());

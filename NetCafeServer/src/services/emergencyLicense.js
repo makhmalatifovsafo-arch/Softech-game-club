@@ -15,7 +15,7 @@ export function verifyEmergencyLicense(root,now=Date.now()) {
     const expected=crypto.createHmac('sha256',MASTER).update(JSON.stringify(payload)).digest('hex');
     const a=Buffer.from(signed.signature),b=Buffer.from(expected);
     if(a.length!==b.length||!crypto.timingSafeEqual(a,b))throw Error('Litsenziya imzosi yaroqsiz.');
-    if(payload.hardwareFingerprint!==HwidService.getHardwareFingerprint())throw Error('Litsenziya ushbu serverga tegishli emas.');
+    if(!HwidService.matchesLicense(payload,root))throw Error('Litsenziya ushbu serverga tegishli emas.');
     payload=localLicenseTerms(payload);
     if(fs.existsSync(lockFile) && lockApplies(payload, JSON.parse(fs.readFileSync(lockFile,'utf8'))))
       return {ok:false,reason:'Litsenziya bloklangan.'};
