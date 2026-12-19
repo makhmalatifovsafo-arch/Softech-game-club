@@ -13,6 +13,7 @@ test('production menu binds only to Softech Play, preserves pending updates and 
   env.VERCEL_ENV='preview';
   let username='wrong',webhook='',menu={type:'default'};
   const writes=[];
+  let delayed=1;
   const fake=async(url,options)=>{
     const name=url.split('/').at(-1),payload=JSON.parse(options.body);
     if(name.startsWith('set'))writes.push(name);
@@ -23,6 +24,8 @@ test('production menu binds only to Softech Play, preserves pending updates and 
       assert.notEqual(payload.secret_token,env.SOFTECH_BOOKING_BOT_TOKEN);
       webhook=payload.url;
     }
+    if(name==='getChatMenuButton'&&menu.type==='web_app'&&delayed-->0)
+      return {ok:true,json:async()=>({ok:true,result:{type:'default'}})};
     const result={getMe:{username,is_bot:true},getWebhookInfo:{url:webhook},getChatMenuButton:menu}[name]??true;
     return {ok:true,json:async()=>({ok:true,result})};
   };
@@ -36,6 +39,7 @@ test('production menu binds only to Softech Play, preserves pending updates and 
   assert.equal(await configureBookingBot(fake),'verified');
   assert.deepEqual(writes,['setWebhook','setChatMenuButton']);
   assert.equal(menu.web_app.url,appUrl());
+  assert.equal(delayed,-1);
   assert.equal(webhook,'https://softech-game-club.vercel.app/api/mobile/booking-start');
   await assert.rejects(configureBookingBot(async url=>{throw Error(url);}),error=>!error.message.includes(env.SOFTECH_BOOKING_BOT_TOKEN));
   const db=new DatabaseSync(':memory:');

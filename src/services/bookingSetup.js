@@ -31,14 +31,33 @@ export async function configureBookingBot(fetcher=fetch){
  }
  const info=await api('getMe');
  if(!info?.is_bot||info.username?.toLowerCase()!==botName)throw Error('Booking bot username mismatch.');
+ const matches=(actual,expected)=>{
+   try{
+     const a=new URL(actual),b=new URL(expected);
+     return a.origin===b.origin&&!a.username&&!a.password&&!a.search&&!a.hash&&
+       a.pathname.replace(/\/$/,'')===b.pathname.replace(/\/$/,'');
+   }catch{return false;}
+ };
  const webhook=await api('getWebhookInfo');
- if(webhook.url&&webhook.url!==target)throw Error('Existing booking webhook was left unchanged.');
+ if(webhook.url&&!matches(webhook.url,target))throw Error('Existing booking webhook was left unchanged.');
  const menu=await api('getChatMenuButton');
- if(menu.type==='web_app'&&menu.web_app?.url!==appUrl())throw Error('Existing Mini App was left unchanged.');
- await api('setWebhook',{url:target,secret_token:secret,allowed_updates:['message'],drop_pending_updates:false});
- if(menu.type!=='web_app')await api('setChatMenuButton',{menu_button:{type:'web_app',text:'Bron qilish',web_app:{url:appUrl()}}});
- if((await api('getWebhookInfo')).url!==target||(await api('getChatMenuButton')).web_app?.url!==appUrl())
-   throw Error('Booking bot configuration was not confirmed.');
+ if(menu.type==='web_app'&&!matches(menu.web_app?.url,appUrl()))throw Error('Existing Mini App was left unchanged.');
+ if(await api('setWebhook',{url:target,secret_token:secret,allowed_updates:['message'],drop_pending_updates:false})!==true)
+   throw Error('Telegram did not accept the booking webhook.');
+ if(menu.type!=='web_app'&&await api('setChatMenuButton',{menu_button:{type:'web_app',text:'Bron qilish',web_app:{url:appUrl()}}})!==true)
+   throw Error('Telegram did not accept the booking menu.');
+ // Telegram may acknowledge a write before the default menu is readable.
+ // Retry reads only. Do not drop updates or write the menu in a loop.
+ let hookReady=false,menuReady=false;
+ for(const pause of [0,800,1800,3500,6000]){
+   if(pause)await new Promise(resolve=>setTimeout(resolve,pause));
+   const [hook,current]=await Promise.all([api('getWebhookInfo'),api('getChatMenuButton')]);
+   hookReady=matches(hook.url,target);
+   menuReady=current.type==='web_app'&&matches(current.web_app?.url,appUrl());
+   if(hookReady&&menuReady)break;
+ }
+ if(!hookReady)throw Error('Booking webhook verification failed after retries.');
+ if(!menuReady)throw Error('Booking menu verification failed after retries.');
  return 'verified';
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
