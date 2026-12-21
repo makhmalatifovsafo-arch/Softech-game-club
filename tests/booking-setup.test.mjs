@@ -42,6 +42,28 @@ test('production menu binds only to Softech Play, preserves pending updates and 
   assert.equal(delayed,-1);
   assert.equal(webhook,'https://softech-game-club.vercel.app/api/mobile/booking-start');
   await assert.rejects(configureBookingBot(async url=>{throw Error(url);}),error=>!error.message.includes(env.SOFTECH_BOOKING_BOT_TOKEN));
+  writes.length=0;
+  let throttled=true;
+  assert.equal(await configureBookingBot(async(url,opts)=>{
+    if(url.endsWith('/getChatMenuButton')&&throttled){
+      throttled=false;
+      return {status:429,ok:false,json:async()=>({error_code:429,parameters:{retry_after:1}})};
+    }
+    return fake(url,opts);
+  }),'verified');
+  assert.equal(throttled,false);
+  assert.deepEqual(writes,['setWebhook']);
+  let attempted=0;
+  await assert.rejects(configureBookingBot(async(url,opts)=>{
+    if(url.endsWith('/setWebhook')){attempted++;throw Error(url);}
+    return fake(url,opts);
+  }),/^Error: Booking bot failed at setWebhook \(network\)\.$/);
+  assert.equal(attempted,1);
+  let denied=0;
+  await assert.rejects(configureBookingBot(async()=>{
+    denied++;return {ok:false,status:401,json:async()=>({error_code:401})};
+  }),/getMe \(401\)/);
+  assert.equal(denied,1);
   const db=new DatabaseSync(':memory:');
   try{
     const answer=await bookingStart({db},bookingWebhookKey(),{message:{text:'/start',from:{id:17},date:Math.floor(Date.now()/1000),chat:{type:'private',id:17}}});
