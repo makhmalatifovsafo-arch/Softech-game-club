@@ -14,6 +14,17 @@ const now=Date.now(),start=(id,at=now)=>({message:{text:'/start test',date:Math.
 const raw=id=>initData(id,token);
 const result=()=>({setHeader(){},end(data){this.data=JSON.parse(data);}});
 
+test('poster starts accept only a public club number on the configured Mini App URL',async t=>{
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ for(const [text,expected] of [['/start club_22','22'],['/start@softechplay_bot club_27','27'],['/start',null],['/start club_0',null],['/start club_22&review=12',null],['/start club_9007199254740992',null]]){
+   const body=start(321);body.message.text=text;
+   const result=await bookingStart({db},secret,body);
+   const url=new URL(result.reply_markup.inline_keyboard[0][0].web_app.url);
+   assert.equal(url.searchParams.get('club'),expected);
+   assert.equal(url.searchParams.has('review'),false);
+ }
+});
+
 test('verified app visits, webhook duplicates, forged inputs and Tashkent day boundary',async t=>{
  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
  const mark=Date.parse('2030-01-01T19:00:00Z'),store={db};

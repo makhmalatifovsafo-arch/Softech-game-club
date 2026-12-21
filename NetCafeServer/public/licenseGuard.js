@@ -78,6 +78,50 @@
     return overlay;
   }
 
+  function diagnostic(info){
+    if(!info)return '';
+    const label={
+      WINDOWS_ID:'Windows qurilma raqamini o‘qib bo‘lmadi.',
+      BINDING_INVALID:'Saqlangan qurilma fayli o‘qilmadi yoki boshqa Windows tizimiga tegishli.',
+      CLUB_CONFLICT:'Qurilma bog‘lanishi va klub ma’lumotlari mos emas.',
+      NO_ADAPTER:'Windows tarmoq adapteri ma’lumotlarini bermadi.',
+      INCOMPLETE_WMI:'Windows ayrim qurilma ma’lumotlarini bermadi.',
+      LEGACY_MISMATCH:'Eski litsenziyaga mos qurilma topilmadi.',
+      CHECKING:'Windows javobi kutilmoqda.'
+    }[info.reason]||'';
+    return label+(Number.isInteger(info.adapters)?' Plata '+(info.board?'✓':'?')+' · CPU '+(info.cpu?'✓':'?')+' · Adapterlar '+info.adapters:'');
+  }
+  function bindRecovery(panel){
+    let ticket='',timer;
+    const show=panel.querySelector('button'),form=panel.querySelector('form'),msg=panel.querySelector('output');
+    const submit=form.querySelector('button');
+    const request=body=>localLicenseRequest('/api/license/recover-cashier',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    show.onclick=async()=>{
+      clearTimeout(timer);show.disabled=true;form.hidden=true;form.reset();msg.textContent='Tekshirilmoqda…';
+      try{
+        const info=await request({action:'begin'});
+        ticket=info.ticket;
+        panel.querySelector('strong').textContent='№'+info.clubId+' · '+ticket.match(/.{4}/g).join(' ');
+        form.hidden=false;form.elements.code.focus();
+        msg.textContent='So‘rov raqamini faqat Super Adminga ayting. 10 daqiqa amal qiladi.';
+        timer=setTimeout(()=>{form.hidden=true;form.reset();msg.textContent='So‘rov muddati tugadi. Yangi raqam oling.';},600000);
+      }catch(e){msg.textContent=e.message;}
+      finally{show.disabled=false;}
+    };
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if(submit.disabled)return;
+      const code=form.elements.code.value.replace(/\s/g,'');
+      if(!/^\d{16}$/.test(code)){msg.textContent='16 raqamli tasdiqlash kodini kiriting.';return;}
+      show.disabled=submit.disabled=true;msg.textContent='Tasdiq tekshirilmoqda…';
+      try{
+        await request({action:'confirm',code,ticket});
+        form.reset();clearTimeout(timer);msg.textContent='Kassa tasdiqlandi.';await checkLicenseStatus();
+      }catch(e){msg.textContent=e.message;}
+      finally{show.disabled=submit.disabled=false;}
+    };
+  }
+
   let lastDetail;
   function updateLicenseOverlay(status) {
     const overlay = ensureOverlayContainer();
@@ -92,8 +136,12 @@
     }
 
     overlay.style.display = 'flex';
-    const detail=JSON.stringify([status.lockReason,status.lockMessage,status.clubName,status.hwid]);
-    if (lastOverlayState === status.state && lastDetail===detail && overlay.innerHTML) return;
+    const detail=JSON.stringify([status.lockReason,status.lockMessage,status.clubName,status.hwid,status.canRecoverCashier]);
+    if (lastOverlayState === status.state && lastDetail===detail && overlay.innerHTML){
+      const diag=document.getElementById('deviceDiagnostic');
+      if(diag)diag.textContent=diagnostic(status.deviceCheck);
+      return;
+    }
     lastDetail=detail;
     const escape=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
     status={...status,lockMessage:escape(status.lockMessage),clubName:escape(status.clubName),hwid:escape(status.hwid),supportPhone:escape(status.supportPhone)};
@@ -107,19 +155,35 @@
       VERIFICATION_REQUIRED:'Sana, vaqt va internetni tekshiring'
     }[status.lockReason || status.state];
     if(recovery){
-      overlay.innerHTML=`<div style="max-width:480px;width:92%;padding:28px;border-radius:20px;background:#18181b;border:1px solid #f59e0b;text-align:center">
+      overlay.innerHTML=`<div style="max-width:480px;width:92%;max-height:95vh;overflow:auto;box-sizing:border-box;padding:24px;border-radius:20px;background:#18181b;border:1px solid #f59e0b;text-align:center">
         <h2 style="color:#fbbf24">${recovery}</h2>
         <p style="line-height:1.6">${status.lockMessage}</p>
         <p style="line-height:1.6">Tekshiruv avtomatik takrorlanadi. Yangi ariza yuborish shart emas.</p>
         ${status.hwid ? `<p>${['DEVICE_CHECK','HWID_MISMATCH'].includes(status.state)?'Avvalgi HWID':'Qurilma'} · ${status.hwid}</p>` : ''}
         <button onclick="window.checkLicenseNow()" style="padding:12px 20px;border:0;border-radius:10px;background:#38bdf8;color:#09090b;font-weight:bold;cursor:pointer">Qayta tekshirish</button>
         <p id="activationStatusText" role="status"></p>
+        <p id="deviceDiagnostic" style="font-size:13px;color:#cbd5e1"></p>
+        <div id="cashierRecovery" hidden style="border-top:1px solid #3f3f46;padding-top:12px">
+          <button type="button" style="background:none;border:0;color:#7dd3fc;padding:10px;cursor:pointer">Super Admin uchun so‘rov raqami olish</button>
+          <form hidden>
+            <strong style="display:block;font-size:18px;letter-spacing:1px;margin-bottom:12px"></strong>
+            <input name="code" aria-label="Super Admin kodi" placeholder="16 raqamli kod" maxlength="22" inputmode="numeric" autocomplete="off" style="width:180px;background:#09090b;color:white;border:1px solid #52525b;padding:12px;border-radius:10px">
+            <button type="submit" style="padding:12px;background:#38bdf8;color:#09090b;border:0;border-radius:10px;cursor:pointer">Tasdiqlash</button>
+          </form>
+          <output aria-live="polite" style="display:block;font-size:13px;line-height:1.5;margin-top:8px"></output>
+        </div>
         <p>Yordam · ${status.supportPhone}</p>
       </div>`;
+      const diag=document.getElementById('deviceDiagnostic');
+      if(diag)diag.textContent=diagnostic(status.deviceCheck);
+      const panel=document.getElementById('cashierRecovery');
+      if(panel&&status.canRecoverCashier&&['localhost','127.0.0.1','[::1]'].includes(location.hostname)){
+        panel.hidden=false;bindRecovery(panel);
+      }
       return;
     }
     if (status.state === 'CONFIG_ERROR') {
-      overlay.innerHTML = `<div style="max-width:480px;width:92%;padding:28px;border-radius:20px;background:#18181b;border:1px solid #f59e0b;text-align:center">
+      overlay.innerHTML = `<div style="max-width:480px;width:92%;max-height:95vh;overflow:auto;box-sizing:border-box;padding:24px;border-radius:20px;background:#18181b;border:1px solid #f59e0b;text-align:center">
         <h2 style="color:#fbbf24">Sozlamalarni tiklash kerak</h2>
         <p style="line-height:1.6">Dastur sozlamalar yozilgan faylni o‘qiy olmadi. Hisoblar va mijozlar ma’lumotlari o‘chirilmagan.</p>
         <p style="line-height:1.6">Softech xizmatiga murojaat qiling. Sozlamalar tuzatilgach, dastur ularni avtomatik qayta tekshiradi.</p>

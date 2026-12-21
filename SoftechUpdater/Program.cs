@@ -121,6 +121,7 @@ public static class Program
             if(plan.Kind=="server") {
                 if(!Uri.TryCreate(plan.HealthUrl,UriKind.Absolute,out var healthUri)||!healthUri.IsLoopback||healthUri.Scheme!="http")throw new InvalidDataException("Server health URL must be local HTTP.");
                 journal.Port=healthUri.Port;
+                LicensePreflight.Verify(source,target,package);
             }
             foreach (string relative in files)
             {

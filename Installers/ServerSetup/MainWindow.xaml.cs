@@ -72,6 +72,12 @@ namespace ServerSetup
                     }
 
                     ServiceInstallation.EnsureEmergencySessionsClosed();
+                    if (Softech.Updates.LicensePreflight.Required(targetDir))
+                    {
+                        using var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")
+                            ?? throw new InvalidDataException("Server paketi topilmadi.");
+                        Softech.Updates.LicensePreflight.CheckInstaller(payload,targetDir);
+                    }
                     Softech.Updates.ServerService.StopAndWait(targetDir);
                     // Close only this installation's legacy launcher before its backend.
                     foreach(var cockpit in Process.GetProcessesByName("SoftechCockpit"))using(cockpit) {

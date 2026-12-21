@@ -1,6 +1,6 @@
 import {createHash,createCipheriv,createPublicKey,diffieHellman,generateKeyPairSync,randomBytes,verify,timingSafeEqual} from 'node:crypto';
 
-const pinned='MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEz8TX7zib8PMOIQCCp6NWgTTm1WYy6qCFRwohpw0GJmh1nkviGRlsPQwI9MGqnVRJWcmJxwMhHs0O7bfb6kO2Iw==';
+export const pinned='MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEz8TX7zib8PMOIQCCp6NWgTTm1WYy6qCFRwohpw0GJmh1nkviGRlsPQwI9MGqnVRJWcmJxwMhHs0O7bfb6kO2Iw==';
 const valid32=s=>typeof s==='string'&&/^[A-Za-z0-9+/]{43}=$/.test(s);
 const tables=new WeakSet();
 function init(db){

@@ -1,4 +1,5 @@
 import {createHash,createHmac,randomInt} from 'node:crypto';
+import {issueCashierRecovery,redeemCashierRecovery} from './cashierRecovery.js';
 import {isIPv4} from 'node:net';
 import {MobileDashboard} from './mobileDashboard.js';
 import {kioskKey,signKioskPolicy} from './kioskSigning.js';
@@ -82,8 +83,9 @@ export async function redeemRebind(storage,{code,nonce,devices},source){
 
 export async function handleRebind(req,res,storage,authorize){
   const path=new URL(req.url,'http://localhost').pathname;
-  const issue=path.match(/^\/api\/clubs\/(\d+)\/kiosk-rebind$/);
-  if(req.method!=='POST'||(!issue&&path!=='/api/kiosk/rebind'))return false;
+  const issue=path.match(/^\/api\/clubs\/(\d+)\/(kiosk-rebind|cashier-recovery)$/);
+  const cashier=issue?.[2]==='cashier-recovery'||path==='/api/cashier/recovery';
+  if(req.method!=='POST'||(!issue&&!cashier&&path!=='/api/kiosk/rebind'))return false;
   if(issue&&!authorize(req,res))return true;
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Content-Type','application/json; charset=utf-8');
@@ -92,8 +94,8 @@ export async function handleRebind(req,res,storage,authorize){
     if(body===undefined){body='';for await(const part of req){body+=part;if(body.length>4096)throw fail('So‘rov juda katta.',413);}}
     if(typeof body==='string')body=JSON.parse(body);
     if(!body||typeof body!=='object'||JSON.stringify(body).length>4096)throw fail('So‘rov noto‘g‘ri.');
-    const result=issue?await issueRebind(storage,Number(issue[1]),body):
-      await redeemRebind(storage,body,String(req.headers['x-forwarded-for']||req.socket?.remoteAddress||'unknown').split(',')[0]);
+    const result=issue?await (cashier?issueCashierRecovery:issueRebind)(storage,Number(issue[1]),body):
+      await (cashier?redeemCashierRecovery:redeemRebind)(storage,body,String(req.headers['x-forwarded-for']||req.socket?.remoteAddress||'unknown').split(',')[0]);
     res.statusCode=200;res.end(JSON.stringify(result));
   }catch(e){
     res.statusCode=e.statusCode||503;

@@ -140,11 +140,44 @@ function bindKioskForm(form,id){
   refresh();
 }
 
+function bindCashierRecovery(form,id){
+  const status=form.querySelector('[role=status]'),button=form.querySelector('button');
+  let timer;
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(button.disabled||Number(remoteControlState.activeClubId)!==id)return;
+    const ticket=form.elements.ticket.value.toUpperCase().replace(/[\s-]/g,'');
+    if(!/^[A-F0-9]{16}$/.test(ticket)){status.textContent='Kassadagi 16 belgili so‘rov raqamini kiriting.';return;}
+    if(!confirm('№'+id+' klub · '+ticket.match(/.{4}/g).join(' ')+'\nAynan shu kassani tekshirdingizmi? Avvalgi tiklash kodi bekor bo‘ladi.'))return;
+    button.disabled=true;clearTimeout(timer);status.textContent='Klub holati tekshirilmoqda…';
+    try{
+      const response=await fetch('/api/clubs/'+id+'/cashier-recovery',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(15000),
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('softech_access_token')},
+        body:JSON.stringify({clubId:id,ticket})});
+      const result=await response.json();
+      if(!response.ok||!/^\d{16}$/.test(result.code))throw Error(result.error||'Kod olinmadi.');
+      if(!form.isConnected||Number(remoteControlState.activeClubId)!==id)return;
+      status.textContent=result.code.match(/.{4}/g).join(' ')+'\nFaqat shu kassada kiriting. Kod va kassa so‘rovi 10 daqiqadan amal qiladi.';
+      timer=setTimeout(()=>{status.textContent='Kod muddati tugadi.';},600000);
+    }catch(e){status.textContent=e.message;}
+    finally{button.disabled=false;}
+  };
+}
+
 function renderLicenseDialog() {
   const id=Number(remoteControlState.activeClubId);
   return `<div class="space-y-3 text-xs text-zinc-300">
     <p>Faqat «Muddatni uzaytirish» obuna sanasini o‘zgartiradi. Tiklash blokni bekor qilmaydi.</p>
     ${recoveryButtons(id)}
+    <details class="rounded-xl border border-sky-500/30 p-3">
+      <summary class="cursor-pointer font-semibold text-sky-300">Kassa qurilmasini tasdiqlash</summary>
+      <form id="cashierRecoveryForm" class="space-y-3 pt-3">
+        <p class="leading-5">Faqat yangilanishdan keyin eski litsenziyani tanimagan asl kassa uchun. Klub egasi bilan qurilmani tekshiring. Boshqa kompyuterga ko‘chirish uchun kod bermang.</p>
+        <label class="block">Kassadagi so‘rov raqami<input name="ticket" autocomplete="off" spellcheck="false" dir="ltr" maxlength="24" required class="mt-1 w-full rounded-xl bg-zinc-900 p-3 font-mono text-base text-white"></label>
+        <button type="submit" class="w-full rounded-xl bg-sky-400 py-3 text-sm font-bold text-black">Kassa uchun bir martalik kod olish</button>
+        <p role="status" class="whitespace-pre-line text-sm leading-6 text-sky-200"></p>
+      </form>
+    </details>
     <div class="grid grid-cols-2 gap-2">
       <button type="button" class="rounded-xl bg-emerald-500/10 text-emerald-300 py-3" onclick="clubAction(this,${id},'ACTIVATE')">Faollashtirish</button>
       <button type="button" class="rounded-xl bg-sky-500/10 text-sky-300 py-3" onclick="clubAction(this,${id},'UNLOCK')">Blokdan chiqarish</button>
@@ -447,6 +480,8 @@ export function renderRemoteControlModalContent() {
   `;
   const form=modal.querySelector('#kioskPasswordForm');
   if(form)bindKioskForm(form,Number(remoteControlState.activeClubId));
+  const recovery=modal.querySelector('#cashierRecoveryForm');
+  if(recovery)bindCashierRecovery(recovery,Number(remoteControlState.activeClubId));
   const rebind=modal.querySelector('#rebindForm');
   if(rebind)bindRebindForm(rebind,Number(remoteControlState.activeClubId));
 }

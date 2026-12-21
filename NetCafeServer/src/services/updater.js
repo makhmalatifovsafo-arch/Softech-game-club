@@ -177,6 +177,8 @@ export class ServerUpdater {
     let reason = '';
     try { reason = fs.readFileSync(plan.ReadyFile + '.error', 'utf8'); } catch {}
     // Raw Windows errors may contain local paths. Keep them out of the public status API.
+    if (/LICENSE_PREFLIGHT/.test(reason))
+      return 'Yangi versiya bu kassaning litsenziyasini tasdiqlay olmadi. Eski versiya saqlandi. Qurilma tekshiruvini bajaring.';
     if (/diskda bo.sh joy|disk full|not enough space/i.test(reason) || spawnError?.code === 'ENOSPC')
       return 'Diskda bo‘sh joy yetarli emas. Joy bo‘shatib qayta urinib ko‘ring.';
     if (['EACCES','EPERM'].includes(spawnError?.code) || /access .*denied|отказано в доступе/i.test(reason))

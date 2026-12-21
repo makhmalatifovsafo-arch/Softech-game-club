@@ -8,12 +8,18 @@ import {recoveryCard,safeText,perpetualSubscription} from './remoteControlModal.
 import {renderServerDiagnostics} from './serverDiagnostics.js';
 const fleetEsc=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const semver=value=>/^\d+\.\d+\.\d+$/.test(String(value||''))?String(value):null;
-function fleetStatus(pc){
+export function fleetStatus(pc){
   const labels={IDLE:'Yangilanish kutilmayapti',REQUESTED:'Buyruq qabul qilindi',CHECKING:'Versiya tekshirilmoqda',DOWNLOADING:'Yuklanmoqda',READY:'O‘rnatishga tayyor',WAITING_FOR_SESSION:'Seans tugashi kutilmoqda',INSTALLING:'O‘rnatilmoqda',VERIFYING:'Yangi versiya tekshirilmoqda',INSTALLED:'O‘rnatildi',ERROR:'Xatolik'};
   const status=String(pc.updateStatus||'IDLE').toUpperCase(),client=semver(pc.clientVersion),server=semver(pc.serverVersion);
   let compatibility='Versiya aniqlanmadi',tone='text-zinc-400';
   if(client&&server){const [cm,cn]=client.split('.').map(Number),[sm,sn]=server.split('.').map(Number);if(cm!==sm){compatibility='Server bilan mos emas';tone='text-rose-400';}else if(cm===sm&&cn<sn){compatibility='Client eski — yangilang';tone='text-amber-400';}else if(client!==server){compatibility='Versiyalar farqli';tone='text-amber-300';}else{compatibility='Server bilan mos';tone='text-emerald-400';}}
-  return {status,label:labels[status]||status,client,server,compatibility,tone};
+  const offline=pc.status==='OFFLINE';
+  const canceled=status==='ERROR'&&client&&client===semver(pc.updateTargetVersion)&&pc.updateError==='A task was canceled.';
+  const previous=offline&&status==='WAITING_FOR_SESSION';
+  const label=canceled?'Versiya mos · oxirgi urinish bekor qilingan':
+    previous?'Oflayn · oxirgi holat — seans tugashi kutilgan':labels[status]||status;
+  const color=canceled||previous?'text-amber-300':status==='ERROR'?'text-rose-400':'text-violet-300';
+  return {status,label,client,server,compatibility,tone,color};
 }
 // Global Inspector State
 export const clubInspectorState = {
@@ -487,7 +493,7 @@ function renderWorkstationsMatrix(workstations) {
               <div class="w-full mt-1 pt-1 border-t border-white/10 flex items-center justify-center">
                 <span class="text-[8px] font-mono uppercase tracking-wider text-zinc-400">${pc.zoneName || 'STD'} • v${fleet.client||'?'}</span>
               </div>
-              ${!['IDLE','INSTALLED'].includes(fleet.status)?`<div class="text-[8px] mt-1 ${fleet.status==='ERROR'?'text-rose-400':'text-violet-300'}">${fleetEsc(fleet.label)}</div>`:''}
+              ${!['IDLE','INSTALLED'].includes(fleet.status)?`<div class="text-[8px] mt-1 ${fleet.color}">${fleetEsc(fleet.label)}</div>`:''}
             </div>
           `;
         }).join('')}
@@ -532,12 +538,12 @@ function renderWorkstationSessionModal() {
         </div>
 
         <div class="p-3.5 rounded-2xl bg-zinc-900/80 border border-zinc-800 text-xs space-y-2">
-          <div class="flex justify-between"><span class="text-zinc-400">Client versiyasi:</span><span class="font-mono font-bold text-white">${fleet.client?`v${fleet.client}`:'Aniqlanmadi'}</span></div>
+          <div class="flex justify-between"><span class="text-zinc-400">${pc.status==='OFFLINE'?'Oxirgi ma’lum versiya':'Client versiyasi'}:</span><span class="font-mono font-bold text-white">${fleet.client?`v${fleet.client}`:'Aniqlanmadi'}</span></div>
           <div class="flex justify-between"><span class="text-zinc-400">Server versiyasi:</span><span class="font-mono text-zinc-200">${fleet.server?`v${fleet.server}`:'Aniqlanmadi'}</span></div>
           <div class="flex justify-between gap-3"><span class="text-zinc-400">Moslik:</span><span class="font-bold text-right ${fleet.tone}">${fleet.compatibility}</span></div>
-          <div class="flex justify-between gap-3"><span class="text-zinc-400">Yangilanish:</span><span class="font-bold text-right ${fleet.status==='ERROR'?'text-rose-400':'text-violet-300'}">${fleetEsc(fleet.label)}</span></div>
+          <div class="flex justify-between gap-3"><span class="text-zinc-400">Yangilanish:</span><span class="font-bold text-right ${fleet.color}">${fleetEsc(fleet.label)}</span></div>
           ${pc.updateTargetVersion?`<div class="flex justify-between"><span class="text-zinc-400">Maqsad:</span><span class="font-mono">v${fleetEsc(pc.updateTargetVersion)}</span></div>`:''}
-          ${pc.updateReceiptId?`<div class="text-[10px] text-emerald-400 break-all">Tasdiq receipt: ${fleetEsc(pc.updateReceiptId)}</div>`:''}
+          ${pc.updateReceiptId?`<div class="text-[10px] text-emerald-400 break-all">${fleet.status==='INSTALLED'?'Tasdiq receipt':'Urinish ID'}: ${fleetEsc(pc.updateReceiptId)}</div>`:''}
           ${pc.updateError?`<div class="p-2 rounded-lg bg-rose-950/40 border border-rose-500/30 text-[10px] text-rose-300">${fleetEsc(pc.updateError)}</div>`:''}
           <button type="button" onclick="updateSingleClient('${fleetEsc(pc.pcNumber)}')" ${pc.status==='OFFLINE'?'disabled':''}
             class="w-full py-2 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white font-bold text-xs">

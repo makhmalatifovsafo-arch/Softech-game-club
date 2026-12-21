@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { hasPerpetualLicense, localLicenseTerms, lockApplies } from './offlinePolicy.js';
+import { CashierRecovery } from './cashierRecovery.js';
 import { HwidService } from './hwidService.js';
 import { resolveCloudUrl } from './cloudUrl.js';
 import { requestCloudJson } from './cloudConnection.js';
@@ -38,7 +39,31 @@ function installedVersion() {
   catch { return 'unknown'; }
 }
 
+const adminRecovery=Symbol('verified cashier recovery');
 export class LicenseManager {
+  static recovery=new CashierRecovery();
+  static canRecoverCashier(){
+    if(this.state!=='HWID_MISMATCH'||!this.installation||!HwidService.getKey()||HwidService.hasBinding()||fs.existsSync(LOCK_FILE))return false;
+    const signed=this.getSignedLicense(),p=signed?.payload;
+    return !!p&&p.status==='ACTIVE'&&Number(p.clubId)===this.installation.clubId&&p.hardwareFingerprint===this.installation.hwid&&
+      signed.signature===crypto.createHmac('sha256',CLOUD_MASTER_KEY).update(JSON.stringify(p)).digest('hex');
+  }
+
+  static async recoverCashier(body){
+    if(!this.canRecoverCashier()||this.recoveryRunning)throw Error('Tiklash uchun klub va asl litsenziyani tekshiring.');
+    if(body.action==='begin')return this.recovery.begin(this.installation,HwidService.getKey());
+    if(body.action!=='confirm')throw Error('So‘rov noto‘g‘ri.');
+    this.recoveryRunning=true;
+    const generation=this.lockGeneration;
+    try{
+      const signed=await this.recovery.redeem(this.cloudUrl,body,this.installation,HwidService.getKey());
+      if(generation!==this.lockGeneration||!this.canRecoverCashier())throw Error('Klub holati o‘zgardi. Qayta tekshiring.');
+      this.saveSignedLicense(signed,adminRecovery);
+      if(!this.isOperational()||!HwidService.savedIdentity())throw Error('Kassa bog‘lanishi saqlanmadi.');
+      if(!this.cloudWs)this.connectCloudWebSocket();
+      return {success:true};
+    }finally{this.recoveryRunning=false;}
+  }
   static state = 'PENDING_ACTIVATION'; // 'ACTIVE' | 'PENDING_ACTIVATION' | 'LOCKED_BY_ADMIN' | 'EXPIRED' | 'HWID_MISMATCH' | 'CLOCK_TAMPERED'
   static licenseData = null;
   static lockReason = '';
@@ -579,13 +604,13 @@ export class LicenseManager {
   /**
    * 7. Imzolangan litsenziyani saqlash
    */
-  static saveSignedLicense(signedLicenseObj) {
+  static saveSignedLicense(signedLicenseObj,approval) {
     const payload = signedLicenseObj?.payload;
     if (!payload || typeof signedLicenseObj.signature !== 'string') throw new Error('Bulut imzolangan litsenziyani qaytarmadi.');
     const signature = crypto.createHmac('sha256', CLOUD_MASTER_KEY).update(JSON.stringify(payload)).digest('hex');
     if (signature !== signedLicenseObj.signature) throw new Error('Litsenziya imzosi mos emas. SOFTECH_CLOUD_KEY sozlamalarini tekshiring.');
     if (!payload.hardwareFingerprint || payload.hardwareFingerprint==='HWID-UNAVAILABLE' ||
-        payload.hardwareFingerprint !== HwidService.getHardwareFingerprint()) throw new Error('Litsenziya boshqa kompyuter uchun.');
+        payload.hardwareFingerprint !== (approval===adminRecovery?this.installation.hwid:HwidService.getHardwareFingerprint())) throw new Error('Litsenziya boshqa kompyuter uchun.');
     if (payload.status !== 'ACTIVE' || !Number.isFinite(Date.parse(payload.expiresAt)) || Date.parse(payload.expiresAt) <= Date.now()) throw new Error('Litsenziya faol emas yoki muddati tugagan.');
     if (!Number.isInteger(Number(payload.clubId)) || Number(payload.clubId) <= 0) throw new Error('Klub ID noto\'g\'ri.');
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -604,6 +629,10 @@ export class LicenseManager {
     if(HwidService.hasBinding() && !HwidService.matchesLicense(payload))
       throw Error('Saqlangan qurilma yoki klub raqami mos kelmadi.');
     this.validateBinding?.(payload,true);
+    if(approval===adminRecovery){
+      if(!this.canRecoverCashier())throw Error('Kassa holati o‘zgardi.');
+      HwidService.rememberVerified(payload);
+    }
     const changedClub = config.clubId !== payload.clubId;
     // A late device recovery may have already started sync before config.json
     // catches up with the signed local club. Updating that file isn't a second activation.
@@ -661,6 +690,7 @@ export class LicenseManager {
       activationStatus: this.lastApprovalStatus || null,
       activationError: this.lastApprovalError || null,
       serverVersion: installedVersion(),
+      deviceCheck: this.requiresDeviceCheck()?HwidService.deviceReport():null,
       cloudUrl: this.cloudUrl,
       state: this.state,
       isOperational: this.isOperational(),

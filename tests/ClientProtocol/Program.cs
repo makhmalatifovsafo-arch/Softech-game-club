@@ -202,6 +202,22 @@ class ClientProtocolAudit
     if(await updateFixture.CheckForUpdatesAsync())throw new Exception("Invalid update was accepted");
     if(Directory.EnumerateFileSystemEntries(Path.Combine(updateRoot,"updates","staging")).Any())throw new Exception("Failed download accumulated staging files");
    }
+   var reportField=updaterType.GetField("updateReport",flags)!;
+   var receipt=Guid.NewGuid().ToString("N");
+   var cancellation=new NetCafeClient.Services.ClientUpdateReport("ERROR",updateFixture.CurrentVersion,
+       "99.0.0",37,"A task was canceled.",receipt,DateTimeOffset.UtcNow);
+   reportField.SetValue(updateFixture,cancellation);
+   updateFixture.ConfirmInstalled();
+   if(updateFixture.GetReport().Status!="ERROR")throw new Exception("Old build acknowledged a future version");
+   reportField.SetValue(updateFixture,cancellation with {TargetVersion=updateFixture.CurrentVersion,Error="Invalid archive"});
+   updateFixture.ConfirmInstalled();
+   if(updateFixture.GetReport().Status!="ERROR")throw new Exception("Real download failure masked");
+   reportField.SetValue(updateFixture,cancellation with {TargetVersion=updateFixture.CurrentVersion});
+   updateFixture.ConfirmInstalled();
+   var confirmed=updateFixture.GetReport();
+   if(confirmed.Status!="INSTALLED"||confirmed.CommandId!=37||confirmed.ReceiptId!=receipt||confirmed.Error!=null)
+      throw new Exception("Healthy updated client kept a stale cancellation");
+   Console.WriteLine("PASS client handover cancellation reconciles only after healthy matching startup");
    updateFixture.Stop();
    Console.WriteLine("PASS client starts with unavailable update storage; six failed downloads/extractions leave no staging files");
    var service=new WebSocketClientService();var done=new TaskCompletionSource();int adminMessages=0;

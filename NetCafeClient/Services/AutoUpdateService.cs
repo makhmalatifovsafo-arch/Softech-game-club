@@ -63,10 +63,15 @@ public sealed class AutoUpdateService
         lock (stateLock) return updateReport;
     }
 
+    // Called only after the updater health handshake and the startup grace period.
     public void ConfirmInstalled()
     {
         var report=GetReport();
-        if (report.Status == "VERIFYING" && report.TargetVersion == CurrentVersion)
+        // Old builds sometimes persisted a canceled dispatcher invocation after
+        // committing the handover. Reconcile only the exact build that booted.
+        bool canceledHandover = report.Status == "ERROR" && report.ReceiptId != null &&
+            report.Error == "A task was canceled." && !IsFailedVersion(CurrentVersion);
+        if ((report.Status == "VERIFYING" || canceledHandover) && report.TargetVersion == CurrentVersion)
             SetReport("INSTALLED", CurrentVersion, report.CommandId, null, report.ReceiptId);
     }
 
@@ -327,6 +332,7 @@ public sealed class AutoUpdateService
         if (staged == null || stagedVersion == null || DateTime.UtcNow < nextApplyAttempt ||
             IsChecking || IsDownloading || !await applyLock.WaitAsync(0)) return;
         string? cancel = null;
+        bool committed = false;
         try
         {
             // Third-party kiosk shells (RunPad and similar) intentionally stay
@@ -375,10 +381,14 @@ public sealed class AutoUpdateService
                 WatchdogService.PrepareForUpdate();
                 SetReport("INSTALLING", stagedVersion);
                 File.WriteAllText(plan.CommitFile, stagedVersion);
+                committed = true;
                 cancel = null;
                 app.Shutdown(0);
             });
         }
+        // WPF can cancel Dispatcher.Invoke while Shutdown is already in progress.
+        // From commit onward only the new client or rollback can report the outcome.
+        catch (OperationCanceledException) when (committed) { }
         catch (Exception ex) { nextApplyAttempt = DateTime.UtcNow.AddSeconds(60); SetReport("ERROR", stagedVersion, null, ex.Message); Log(ex.Message); }
         finally
         {

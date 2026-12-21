@@ -6,6 +6,8 @@ import { ClubSetupDrafts, evaluateSetupDraft, setupLiveClients } from './service
 import { roomTariffState, saveRoomTariffs } from './services/roomTariffs.js';
 import { clubSetupContext } from './services/clubSetupContext.js';
 import { clubSetupStatus, finalizeClubSetup } from './services/clubSetupFinalize.js';
+import { localRecoveryRequest } from './services/cashierRecovery.js';
+import { checkUpgradeLicense } from './services/licensePreflight.js';
 import { UpdateProbation } from './services/updateProbation.js';
 import { stopService } from './services/serviceLifecycle.js';
 import { readServerConfig, recoverServerConfig } from './services/serverConfig.js';
@@ -97,6 +99,10 @@ if(updateProbation.pending){
 
 // 1. Bazani initsializatsiya qilish
 initDatabase();
+if(updateProbation.pending){
+  // Never advertise health for a candidate which cannot reopen the installed club.
+  await checkUpgradeLicense(path.resolve(__dirname,'..'),{db});
+}
 const setupDrafts = new ClubSetupDrafts(db);
 const analyticsCache=new AnalyticsCache(path.join(ROOT_DIR,'netcafe.db'));
 
@@ -170,6 +176,17 @@ function handleRequest(req, res) {
     return;
   }
 
+  if(url.pathname==='/api/license/recover-cashier'&&req.method==='POST'){
+    res.removeHeader('Access-Control-Allow-Origin');
+    res.setHeader('Cache-Control','no-store');
+    if(!localRecoveryRequest(req)||CloudLicenseService.isBlocked())return sendJson(res,403,{error:'Faqat kassa oynasida tiklash mumkin.'});
+    readBody(req,async body=>{
+      try{sendJson(res,200,await LicenseManager.recoverCashier(body));}
+      catch(e){sendJson(res,409,{error:e.message?.startsWith('Kod qabul')?e.message:'Kassa tasdiqlanmadi. Internet, litsenziya va so‘rov muddatini tekshiring.'});}
+    });
+    return;
+  }
+
   // 1. GET /api/license/status (Joriy litsenziya va HWID holati)
   if (url.pathname === '/api/license/status' && req.method === 'GET') {
     // Retrying a repaired settings file must not require reinstalling or resetting data.
@@ -183,6 +200,7 @@ function handleRequest(req, res) {
       report.lockReason = CloudLicenseService.getLockReason();
       report.lockMessage = CloudLicenseService.lockMessage;
     }
+    report.canRecoverCashier=LicenseManager.canRecoverCashier()&&!CloudLicenseService.isBlocked();
     report.cloudStatus = CloudLicenseService.getStatus();
     report.isCloudBlocked = CloudLicenseService.isBlocked();
     res.setHeader('Cache-Control', 'no-store');

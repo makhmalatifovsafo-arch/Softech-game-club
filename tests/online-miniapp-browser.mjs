@@ -104,6 +104,15 @@ try{
  await shot(staff,'staff-profile');
  await staff.click('[data-do=manage]');
  await staff.getByText('Navbat bo‘sh').waitFor();
+ const qr=await page(555,'/play/?club=1');
+ await qr.waitForSelector('[data-do=seat]');
+ assert.match(await qr.innerText('#app'),/Arena One/);
+ await qr.goto(base+'/play/?club=4');
+ await qr.getByText(/№4 klub hozir/).waitFor();
+ assert.equal(await qr.locator('[data-do=seat]').count(),0);
+ assert.equal(await qr.locator('[data-do=club][data-id="4"]').count(),0);
+ await qr.close();
+ console.log('PASS QR opens only a listed club and never selects a substitute.');
  const p=await page(555,'/play/');
  await p.waitForSelector('[data-do=club]');
  assert.equal(await p.locator('[data-do=club]').count(),3);

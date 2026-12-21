@@ -60,6 +60,14 @@ const adapters=argumentsFor([
   '| ForEach-Object { @{name=$_.Name;address=$_.GetPhysicalAddress().ToString()} })',
   '; @{cards=$cards} | ConvertTo-Json -Compress'
 ].join(' '));
+// Isolate the old WMI provider from slow NetAdapter/CIM enumeration. A timeout
+// in either process must not discard the other provider's result.
+const wmi=argumentsFor([
+  '$ErrorActionPreference="SilentlyContinue"',
+  '$board=(Get-WmiObject Win32_ComputerSystemProduct | Select-Object -First 1).UUID',
+  '$cpu=(Get-WmiObject Win32_Processor | Select-Object -First 1).ProcessorId',
+  '@{board=$board;cpu=$cpu} | ConvertTo-Json -Compress'
+].join(';'));
 const inventory=argumentsFor([
   '$ErrorActionPreference="SilentlyContinue"',
   '$board=(Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1).UUID',
@@ -130,8 +138,13 @@ export class HwidService {
   static readLegacyHardware=legacyHardware;
   static async readLegacyHardwareAsync(){
     const [native,firmware]=await Promise.all([
-      queryWindowsAsync(adapters,3000),queryWindowsAsync(inventory,6000)
+      queryWindowsAsync(adapters,5000),queryWindowsAsync(inventory,8500)
     ]);
+    if(windows&&(!firmware.board||!firmware.cpu)){
+      const alternate=await queryWindowsAsync(wmi,5500);
+      firmware.board ||= alternate.board;
+      firmware.cpu ||= alternate.cpu;
+    }
     return legacyHardware(native,firmware);
   }
   static _key=null;
@@ -181,11 +194,27 @@ export class HwidService {
     }
     if(current===expected)return true;
     if(!validId(expected) || !this.getKey())return false;
-    return matchesLegacy(expected,hardware??this.readLegacyHardware());
+    const inventory=hardware??this.readLegacyHardware();
+    this.observation={board:!!inventory.board,cpu:!!inventory.cpu,adapters:inventory.addresses.length};
+    return matchesLegacy(expected,inventory);
+  }
+
+  static deviceReport(){
+    if(!this.getKey())return {reason:'WINDOWS_ID'};
+    if(this.hasBinding())return {reason:this.savedIdentity()?'CLUB_CONFLICT':'BINDING_INVALID'};
+    const info=this.observation;
+    if(!info)return {reason:'CHECKING'};
+    return {...info,reason:!info.adapters?'NO_ADAPTER':!info.board||!info.cpu?'INCOMPLETE_WMI':'LEGACY_MISMATCH'};
   }
 
   static async retryHardware(){
-    if(this.hasBinding() || !this.getKey())return;
+    if(!this.getKey())return;
+    if(this.hasBinding()){
+      // Discard the provisional ID. Only a valid binding for this Windows
+      // installation can now supply an ID. A conflicting one stays blocked.
+      this._identity=null;
+      return;
+    }
     return this.readLegacyHardwareAsync();
   }
 

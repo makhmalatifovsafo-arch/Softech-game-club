@@ -15,7 +15,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(check,timeout=20000){const end=Date.now()+timeout;while(Date.now()<end){const value=await check();if(value)return value;await pause(50);}throw Error('Fixture timed out');}
 const hash=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 fs.mkdirSync('.test-output',{recursive:true});
-for(const scenario of ['success','rollback','interrupted','restart']){
+for(const scenario of ['device-mismatch','missing-license','success','rollback','interrupted','restart']){
   const root=fs.mkdtempSync(path.resolve('.test-output/server-ota-'+scenario+'-')),target=path.join(root,'target'),source=path.join(root,'source');
   fs.mkdirSync(target);fs.mkdirSync(source);
   for(const name of ['src','public','schema.sql','package.json'])for(const folder of [target,source])fs.cpSync(path.join('NetCafeServer',name),path.join(folder,name),{recursive:true});
@@ -23,11 +23,18 @@ for(const scenario of ['success','rollback','interrupted','restart']){
   fs.writeFileSync(path.join(source,'package.json'),JSON.stringify({type:'module',version:'9.0.0'}));
   fs.writeFileSync(path.join(source,'SoftechUpdater.exe'),'fixture companion only');
   fs.mkdirSync(path.join(target,'runtime'));fs.copyFileSync(process.execPath,path.join(target,'runtime','node.exe'));
-  if(scenario==='interrupted'){fs.mkdirSync(path.join(source,'runtime'));fs.copyFileSync(process.execPath,path.join(source,'runtime','node.exe'));}
+  if(scenario==='device-mismatch'){
+    fs.mkdirSync(path.join(target,'data'));
+    fs.writeFileSync(path.join(target,'data','machine-binding.json'),JSON.stringify({version:2,clubId:35,hwid:'HWID-ABCD-1234-ABCD-1234',proof:'other-machine'}));
+    fs.writeFileSync(path.join(target,'data','softech_license.sig'),'unchanged');
+  }
+  fs.mkdirSync(path.join(source,'runtime'));fs.copyFileSync(process.execPath,path.join(source,'runtime','node.exe'));
   fs.writeFileSync(path.join(target,'config.json'),'{}');
   const preload=path.join(target,'fixture-pid.mjs');
   fs.writeFileSync(preload,"import fs from 'node:fs';if(process.argv[1]?.endsWith('server.js'))fs.writeFileSync('fixture-server.pid',String(process.pid));");
-  const database=path.join(target,'netcafe.db'),seed=new DatabaseSync(database);seed.exec('CREATE TABLE saved_balance(amount);INSERT INTO saved_balance VALUES(5320)');seed.close();
+  const database=path.join(target,'netcafe.db'),seed=new DatabaseSync(database);seed.exec('CREATE TABLE saved_balance(amount);INSERT INTO saved_balance VALUES(5320)');
+  if(scenario==='missing-license')seed.exec("CREATE TABLE installation_binding(local_id INTEGER,cloud_id INTEGER,hwid TEXT);INSERT INTO installation_binding VALUES(1,35,'HWID-ABCD-1234-ABCD-1234')");
+  seed.close();
   if(scenario==='rollback')fs.writeFileSync(path.join(source,'src/server.js'),"import {DatabaseSync} from 'node:sqlite';const db=new DatabaseSync('netcafe.db');db.exec('UPDATE saved_balance SET amount=999');db.close();process.exit(42);");
   // Include an equal-length edit and an identical file to exercise actual byte comparison.
   for(const folder of [target,source]){
@@ -50,6 +57,18 @@ for(const scenario of ['success','rollback','interrupted','restart']){
   let replacement;
   const health=async()=>{try{return await(await fetch(plan.HealthUrl,{signal:AbortSignal.timeout(500)})).json();}catch{return null;}};
   try{
+    if(['device-mismatch','missing-license'].includes(scenario)){
+      await until(()=>updater.exitCode!==null,40000);
+      assert.equal(updater.exitCode,4);assert.equal(parent.exitCode,null);
+      assert.equal(fs.existsSync(plan.ReadyFile),false);
+      assert.match(fs.readFileSync(plan.ReadyFile+'.error','utf8'),scenario==='device-mismatch'?/LICENSE_PREFLIGHT_BINDING/:/LICENSE_PREFLIGHT_MISSING/);
+      assert.equal(fs.readFileSync(path.join(target,'repair.txt'),'utf8'),'old');
+      if(scenario==='device-mismatch')assert.equal(fs.readFileSync(path.join(target,'data','softech_license.sig'),'utf8'),'unchanged');
+      const check=new DatabaseSync(database,{readOnly:true});
+      assert.equal(check.prepare('SELECT amount FROM saved_balance').get().amount,5320);check.close();
+      console.log('PASS '+scenario+': updater refused handover, parent and balance intact');
+      continue;
+    }
     await until(()=>fs.existsSync(plan.ReadyFile)||updater.exitCode!==null);assert.ok(fs.existsSync(plan.ReadyFile));
     if(scenario!=='restart'){
       const ota=path.join(target,'.ota');

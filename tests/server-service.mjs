@@ -44,7 +44,7 @@ try {
   launchHost();await pause(2000);assert.equal((await health()).processId,second.processId,'Replacement host must adopt, not duplicate Node');
   console.log('PASS backend crash recovery, WAL money, host crash/adoption and single-owner guard');
   const source=path.join(root,'fixture-package');fs.mkdirSync(source);
-  for(const name of ['src','public','schema.sql','package.json'])fs.cpSync(path.join(root,name),path.join(source,name),{recursive:true});
+  for(const name of ['src','public','schema.sql','package.json','runtime'])fs.cpSync(path.join(root,name),path.join(source,name),{recursive:true});
   fs.writeFileSync(path.join(source,'package.json'),JSON.stringify({type:'module',version:'9.0.0'}));fs.writeFileSync(path.join(source,'SoftechUpdater.exe'),'fixture');
   const files={};for(const name of fs.readdirSync(source,{recursive:true})){const file=path.join(source,name);if(fs.statSync(file).isFile())files[name.replaceAll('\\','/')]=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
   fs.writeFileSync(path.join(source,'update-package.json'),JSON.stringify({kind:'server',version:'9.0.0',files}));

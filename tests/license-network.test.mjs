@@ -31,8 +31,26 @@ async function fixture(){
   boot();
   const file=name=>path.join(root,'data',name);
   const save=signed=>fs.writeFileSync(file('softech_license.sig'),JSON.stringify(signed));
-  return {L,H,boot,file,save,emergency:()=>verifyEmergencyLicense(root)};
+  return {L,H,boot,file,save,root,emergency:()=>verifyEmergencyLicense(root)};
 }
+
+test('a verified binding appearing during a failed legacy upgrade is picked up without restart',async()=>{
+  const {L,H,boot,save,root}=await fixture();
+  const original=legacy(hardware.board,hardware.cpu,ethernet);
+  const signed=grant(original);
+  L.installation={clubId:35,hwid:original};
+  save(signed);boot('till-1',{...hardware,addresses:[wifi]});
+  assert.equal(L.restoreIdentity(),false);
+  assert.equal(L.state,'HWID_MISMATCH');
+  const helper=(await import(pathToFileURL(path.join(root,'src/services/hwidService.js'))+'?helper')).HwidService;
+  helper.readMachineKey=()=> 'till-1';
+  assert.ok(helper.matchesLicense(signed.payload,root,hardware));
+  helper.rememberVerified(signed.payload,root);
+  await H.retryHardware();
+  assert.equal(L.restoreIdentity(),true);
+  assert.equal(H.getHardwareFingerprint(),original);
+  boot('other');assert.equal(L.restoreIdentity(),false);
+});
 
 test('new identity survives Ethernet, Wi-Fi, MAC randomization and boot without a network',async()=>{
   const {L,H,boot,save,emergency}=await fixture();

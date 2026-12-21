@@ -37,6 +37,21 @@ test('fleet telemetry persists version, progress, errors and a post-health recei
   assert.match(ui,/Server bilan mos emas/);assert.match(ui,/Client eski/);
 });
 
+test('fleet distinguishes canceled checks on current builds and cached offline session reports',async t=>{
+  t.mock.method(globalThis,'setInterval',()=>0);
+  const original=globalThis.window;
+  globalThis.window={};
+  t.after(()=>{if(original===undefined)delete globalThis.window;else globalThis.window=original;});
+  const {fleetStatus}=await import('../public/views/clubDetail.js');
+  const row={status:'AVAILABLE',clientVersion:'1.3.24',serverVersion:'1.3.24',updateStatus:'ERROR',updateTargetVersion:'1.3.24',updateError:'A task was canceled.'};
+  assert.match(fleetStatus(row).label,/Versiya mos/);
+  assert.equal(fleetStatus(row).status,'ERROR');
+  assert.equal(fleetStatus({...row,clientVersion:'1.3.20'}).label,'Xatolik');
+  assert.equal(fleetStatus({...row,updateError:'Invalid signature'}).label,'Xatolik');
+  assert.match(fleetStatus({...row,status:'OFFLINE',updateStatus:'WAITING_FOR_SESSION'}).label,/Oflayn/);
+  assert.doesNotMatch(fleetStatus({...row,status:'OCCUPIED',updateStatus:'WAITING_FOR_SESSION'}).label,/Oflayn/);
+});
+
 test('locked kiosk updates are no longer blocked forever by a third-party shell', () => {
   const updater = fs.readFileSync('NetCafeClient/Services/AutoUpdateService.cs', 'utf8');
   assert.doesNotMatch(updater, /HasUserPrograms\(root\)/);

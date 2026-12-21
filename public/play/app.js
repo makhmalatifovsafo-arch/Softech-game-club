@@ -74,8 +74,8 @@ async function directory(){
  $('#q').oninput=e=>{query=e.target.value;list();};list();
 }
 function list(){
- const items=clubs.filter(c=>(!city||c.city===city)&&(c.name+' '+c.city).toLowerCase().includes(query.toLowerCase().trim()));
- $('#list').innerHTML=`<div class="line"><h2>Ochiq klublar</h2><small>${items.length} ta klub</small></div>`+(items.map((c,i)=>button('club',`<span class="avatar t${c.id%4}">${esc(c.name.trim().slice(0,2).toUpperCase())}</span><span class="text"><b>${esc(c.name)}</b><small>${icon('pin',14)}${esc(c.city)}</small></span><span class="dot">Ochiq</span><span class="arrow">${icon('arrow',17)}</span>`,'item',c.id)).join('')||empty(clubs.length?'Klub topilmadi':'Ochiq klub yo‘q',clubs.length?'Qidiruv yoki shaharni o‘zgartiring.':'Klublar onlayn bronni yoqqanda bu yerda ko‘rinadi.'));
+ const items=clubs.filter(c=>(!city||c.city===city)&&(c.name+' '+c.city+' №'+c.id).toLowerCase().includes(query.toLowerCase().trim()));
+ $('#list').innerHTML=`<div class="line"><h2>Ochiq klublar</h2><small>${items.length} ta klub</small></div>`+(items.map((c,i)=>button('club',`<span class="avatar t${c.id%4}">${esc(c.name.trim().slice(0,2).toUpperCase())}</span><span class="text"><b>${esc(c.name)}</b><small>№${Number(c.id)} · ${icon('pin',14)}${esc(c.city)}</small></span><span class="dot">Ochiq</span><span class="arrow">${icon('arrow',17)}</span>`,'item',c.id)).join('')||empty(clubs.length?'Klub topilmadi':'Ochiq klub yo‘q',clubs.length?'Qidiruv yoki shaharni o‘zgartiring.':'Klublar onlayn bronni yoqqanda bu yerda ko‘rinadi.'));
 }
 const end=()=>start+duration*60000;
 const interval=()=>({start:new Date(start).toISOString(),...(duration===0?{vip:true}:{end:new Date(end()).toISOString()})});
@@ -120,7 +120,7 @@ function details(){
  const deposit=slots.deposit*picked.length;
  const total=picked.some(p=>p.estimate==null)?null:picked.reduce((n,p)=>n+p.estimate,0);
  const times=Array.from({length:96},(_,i)=>Date.parse(date(start)+'T00:00:00+05:00')+i*900000).filter(v=>v>now()+300000&&v<=now()+604800000);
- show('details',`<div class="flow"><div>${button('clubs',icon('back',16)+'Klublar','link back')}<h1>${esc(club.name)}</h1><p>${esc(club.city)} · Toshkent vaqti</p></div>
+ show('details',`<div class="flow"><div>${button('clubs',icon('back',16)+'Klublar','link back')}<h1>${esc(club.name)}</h1><p>№${Number(club.id)} · ${esc(club.city)} · Toshkent vaqti</p></div>
  <div class="rail days">${Array.from({length:8},(_,i)=>{
  const t=now()+i*86400000;
  return button('day',`<span>${i===0?'Bugun':i===1?'Ertaga':['Yak','Du','Se','Cho','Pa','Ju','Sha'][new Date(t+18000000).getUTCDay()]}</span><b class="n">${short(t).slice(0,2)}</b>`,date(t)===date(start)?'on':'',date(t));}).join('')}</div>
@@ -300,4 +300,15 @@ loadProfile().then(()=>{if(screen==='profile'&&!working&&!$('#linkStaff input:fo
 run(async()=>{
  if(tg?.initData&&qs.has('review')){club={id:Number(qs.get('review'))};return review();}
  await directory();
+ // A QR is a shortcut into the current public inventory. Never bypass its
+ // online, licensing or booking checks or silently pick another club.
+ const requested=qs.get('club');
+ if(tg?.initData&&/^[1-9]\d{0,15}$/.test(requested)&&Number.isSafeInteger(Number(requested))){
+   const selectedClub=clubs.find(c=>String(c.id)===requested);
+   if(selectedClub)return choose(selectedClub);
+   const hint=document.createElement('p');
+   hint.className='hint warn';hint.setAttribute('role','status');
+   hint.textContent='№'+requested+' klub hozir onlayn bron qabul qilmayapti. Keyinroq qayta urinib ko‘ring.';
+   $('#list').before(hint);
+ }
 });
