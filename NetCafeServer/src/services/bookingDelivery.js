@@ -27,6 +27,8 @@ export function initDelivery(db){
       if(!/^[1-9]\d{0,16}$/.test(row.chat)||!staff(db,'actor_id',row.actor_id))continue;
       db.prepare('UPDATE online_booking_settings SET legacy_open=1 WHERE club_id=1').run();
       db.prepare('UPDATE online_booking_staff SET legacy_link=1 WHERE club_id=1 AND actor_id=?').run(row.actor_id);
+      // Only on the v1.3.25 schema transition. A restart reuses the same pending job.
+      testDelivery(db,row.actor_id,Date.now());
     }
   }
 }

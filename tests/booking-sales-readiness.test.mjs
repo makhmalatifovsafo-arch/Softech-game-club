@@ -59,6 +59,14 @@ test('v1.3.25 published club keeps its payment queue and same pairing during upg
  assert.equal(onlineSettings(db,1).accepting,true);
  assert.equal(onlineSettings(db,1).recipients,0);
  assert.equal(onlineQueue(db,1,now,owner).requests.length,1);
+ migrate(db);
+ const probe=nextBookingAlert(db,Date.now());
+ assert.equal(probe.kind,'test');assert.equal(probe.chat,'987654');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM online_booking_delivery').get().n,1);
+ acknowledgeBookingAlert(db,probe.id,Date.now());
+ migrate(db);
+ assert.equal(onlineSettings(db,1).recipients,1);
+ assert.equal(onlineSettings(db,1).accepting,true);
  const job=nextBookingAlert(db,now);
  assert.equal(job.request,pending);
  acknowledgeBookingAlert(db,job.id,now);

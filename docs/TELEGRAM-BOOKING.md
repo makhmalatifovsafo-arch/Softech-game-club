@@ -12,7 +12,7 @@ Softech Play har bir klubda dastlab o‘chiq. Mijoz bir yoki bir nechta PC uchun
 
 ## v1.3.25 dan yangilash
 
-Oldin bronni yoqqan va Telegramga vakolatli xodimni ulagan kassalar avvalgi ulanish bilan bron qabul qilishda davom etadi. Yangilash mavjud to‘lov so‘rovlarini saqlaydi. Kassada **Sinov xabarini yuborish** orqali Telegramni tekshiring, klub telefoni va manzilini kiriting. Xodim almashsa, yangi ulanish tekshiruvdan o‘tishi kerak. Yangi klubni e’lon qilish uchun aloqa ma’lumotlari va tekshirilgan Telegram hisobi zarur.
+Oldin bronni yoqqan va Telegramga vakolatli xodimni ulagan kassalar avvalgi ulanish bilan bron qabul qilishda davom etadi. Yangilash mavjud to‘lov so‘rovlarini saqlaydi. Kassa birinchi marta yangilanganda ulangan vakolatli xodimlarga avtomatik sinov xabari yuboriladi. Qayta ishga tushirish yangi sinov yaratmaydi. Klub telefoni va manzilini keyin kiriting. Xodim almashsa, yangi ulanish tekshiruvdan o‘tishi kerak. Yangi klubni e’lon qilish uchun aloqa ma’lumotlari va tekshirilgan Telegram hisobi zarur.
 
 ## Bot va klubni ulash
 
