@@ -78,3 +78,16 @@ node --test tests/booking-sales-readiness.test.mjs tests/booking-audience.test.m
 node tests/online-miniapp-browser.mjs
 node tests/booking-ui-browser.mjs
 ```
+
+## Softech Play umumiy xabarlari
+
+Faqat `SOFTECH_BOOKING_STATS_ADMIN_ID` egasi botning shaxsiy chatida tarqatishni boshqaradi. Klub administratorlariga bu huquq berilmaydi.
+
+1. `/xabar` yuboring. Keyin matn, bitta rasm yoki video yuboring. Rasm yoki video izohi saqlanadi. Albom qo‘llanmaydi.
+2. Bot qaytargan nusxani va oluvchilar sonini tekshiring. Nusxani tarqatish tugaguncha o‘chirmang.
+3. 15 daqiqa ichida bot bergan bir martalik `/yubor_…` buyrug‘ini bosing. Tasdiqlashdan oldin `/bekor` bilan to‘xtatish mumkin.
+4. `/natija` natijani ko‘rsatadi va uzilib qolgan tarqatishni davom ettiradi. Telegram qabul qilgani xabar o‘qilganini anglatmaydi. Natijasi noma’lum xabarlar takror yuborilmaydi.
+
+Yangi oluvchilar `/start` bosganda qo‘shiladi. Ilgari bosganlar tasdiqlangan Mini App orqali qayta kirsa ham qo‘shiladi. `/stop` manzilni olib tashlaydi. Faqat yangi `/start` orqali qayta obuna bo‘lish mumkin. Bron bildirishnomalari alohida ishlaydi.
+
+Avval `migrations/20261226_booking_broadcast.sql` ni qo‘llang. Telegram manzili shifrlanadi. Xabar matni va media fayllari bazaga yozilmaydi. `SOFTECH_BOOKING_STATS_KEY` belgilanmagan bo‘lsa, bot tokeni ishlatiladi. Kalitni almashtirishdan oldin qayta shifrlashni rejalashtiring. Sinov uchun `node --test tests/booking-broadcast.test.mjs` ishlating.

@@ -12,7 +12,11 @@ try{
  INSERT INTO mobile_agents VALUES(1,'{"onlineBooking":true}',to_timestamp(0.020));
  GRANT SELECT ON clubs,mobile_agents TO service_role;`);
  await db.exec(sql);await db.exec(sql);
+ const broadcasts=fs.readFileSync('migrations/20261226_booking_broadcast.sql','utf8');
+ await db.exec(broadcasts);await db.exec(broadcasts);
  await db.exec('set role service_role;');
+ await db.exec("insert into booking_subscribers values ('visitor','encrypted',1,1,1,gen_random_uuid());update booking_subscribers set box=null where visitor='visitor';");
+ await db.exec("insert into booking_broadcast values ('current',gen_random_uuid(),'{}');update booking_broadcast set job='{}' where id='current';");
  await db.exec("select softech_booking_visit('a',10,0,null,null);select softech_booking_visit('a',20,1,1,'aa');select softech_booking_visit('a',15,1,2,'ab');select softech_booking_visit('b',16,1,1,'bb');select softech_booking_roles(1,'{\"aa\":\"administrator\"}');select softech_booking_roles(2,'{\"ab\":\"club_owner\"}');");
  await db.exec('reset role');await db.exec(names);await db.exec(names);await db.exec('set role service_role');
  const people=async(offset=0)=>(await db.query('select * from softech_booking_people($1)',[offset])).rows;
@@ -41,6 +45,8 @@ try{
    await assert.rejects(dashboard,/permission denied/);
    await assert.rejects(()=>db.exec("select softech_booking_named_visit('c',20,0,null,null,'Alias')"),/permission denied/);
    await assert.rejects(()=>db.exec('select * from booking_audience'),/permission denied/);
+   await assert.rejects(()=>db.exec('select * from booking_subscribers'),/permission denied/);
+   await assert.rejects(()=>db.exec("update booking_broadcast set job='{}'"),/permission denied/);
    await assert.rejects(()=>db.exec("select softech_booking_roles(1,'{}')"),/permission denied/);
  }
  console.log('OK PostgreSQL migration twice, roles, totals, time windows, revocation, restricted execution');

@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import {cleanHandle,statCommand} from './bookingStatCommand.js';
 import {bookingWebhookKey as webhookKey,appUrl} from './bookingSetup.js';
 import {telegramPlayer} from './playerDirectory.js';
+import {subscribe,recoverStarter} from './bookingSubscribers.js';
+import {broadcastCommand,resumeBroadcast} from './bookingBroadcast.js';
 
 const initialized=new WeakSet();
 function schema(db){
@@ -88,6 +90,8 @@ export async function visit(storage,initData,club=null,identity=null,history=fal
    recent.set(key,at);return;
  }
  await record(storage,visitor,at,1,username);
+ // A subscriber registry outage must not block a booking.
+ await recoverStarter(storage,visitor,user.chat).catch(()=>console.warn('Booking subscriber recovery unavailable.'));
  const links=storage.db?storage.db.prepare('SELECT club_id,staff_role FROM booking_membership WHERE visitor=? AND staff_role IS NOT NULL ORDER BY club_id').all(visitor)
    :await remote(storage.client.from('booking_membership').select('club_id,staff_role').eq('visitor',visitor).not('staff_role','is',null).order('club_id'));
  const profileData={staff:links.map(r=>({club:Number(r.club_id),role:r.staff_role}))};
@@ -119,14 +123,17 @@ export async function bookingStart(storage,header,body,now=Date.now()){
  if(!enabled()||typeof header!=='string'||Buffer.byteLength(header)!==Buffer.byteLength(key)||
    !crypto.timingSafeEqual(Buffer.from(header),Buffer.from(key)))
    throw Object.assign(Error('Ruxsat berilmagan.'),{statusCode:403});
+ if(typeof body?.broadcastResume==='string')return resumeBroadcast(storage,body.broadcastResume);
  const message=body?.message,uid=message?.from?.id,at=message?.date*1000;
  if(message?.chat?.type==='private'&&Number.isSafeInteger(uid)&&uid>0&&!message.from.is_bot&&
-   message.chat.id===uid&&typeof message.text==='string'&&
+   message.chat.id===uid&&!message.sender_chat&&!message.via_bot&&!message.business_connection_id&&!message.forward_origin&&
    Number.isSafeInteger(at)&&at<=now+30000&&at>=now-86400000)
  {
    if(/^\/stat(?:@softechplay_bot)?(?:\s|$)/i.test(message.text))return statCommand(storage,message,bookingStats,now);
-   if(!/^\/start(?:@\w+)?(?:\s|$)/i.test(message.text))return {ok:true};
-   await record(storage,fingerprint(String(uid)),at,0,cleanHandle(message.from.username));
+   const visitor=fingerprint(String(uid));
+   if(!/^\/start(?:@softechplay_bot)?(?:\s|$)/i.test(message.text))return broadcastCommand(storage,message,visitor,now);
+   await record(storage,visitor,at,0,cleanHandle(message.from.username));
+   await subscribe(storage,visitor,uid,at,message.message_id||0,now);
    // A printed QR carries a public club number, never an authorization token.
    const match=/^\/start(?:@softechplay_bot)?\s+club_([1-9]\d{0,15})$/i.exec(message.text.trim());
    const clubId=Number(match?.[1]);
@@ -134,8 +141,9 @@ export async function bookingStart(storage,header,body,now=Date.now()){
    const direct=Number.isSafeInteger(clubId);
    if(direct)target.searchParams.set('club',String(clubId));
    return {method:'sendMessage',chat_id:uid,
-     text:direct?'Klub №'+clubId+' · Bron qilish\nVaqt va kompyuterni tanlash uchun shu xabar ostidagi tugmani bosing.':
-       'Softech Play’ga xush kelibsiz! Klub, vaqt va PC tanlang. Depozitni klub tasdiqlagach bron kuchga kiradi.',
+     text:(direct?'Klub №'+clubId+' · Bron qilish\nVaqt va kompyuterni tanlash uchun shu xabar ostidagi tugmani bosing.':
+       'Softech Play’ga xush kelibsiz! Klub, vaqt va PC tanlang. Depozitni klub tasdiqlagach bron kuchga kiradi.')+
+       '\n\nUmumiy xabarlarni o‘chirish uchun /stop yuboring.',
      reply_markup:{inline_keyboard:[[{text:direct?'№'+clubId+' · Bron qilish':'Bron qilish',web_app:{url:target.href}}]]}};
  }
  return {ok:true};

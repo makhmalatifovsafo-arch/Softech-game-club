@@ -23,6 +23,7 @@
   "license": "UNLICENSED",
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",
+    "@vercel/functions": "4.0.8",
     "ws": "^8.22.0"
   }
 }
