@@ -49,5 +49,29 @@ server.on('connection',socket=>{const index=++connections;socket.on('message',ra
  send('UPDATE_TIME',{sessionId:'paid-session',remainingSeconds:600,authoritativeAt:now+110});
  });});
 const child=spawn(process.env.DOTNET_EXE || path.resolve('.tools/dotnet/dotnet.exe'),['tests/ClientProtocol/bin/Debug/net8.0-windows/ClientProtocol.dll','ws://127.0.0.1:'+server.address().port+'/ws','http://127.0.0.1:'+assets.address().port],{windowsHide:true,stdio:['ignore','pipe','pipe']});
-let output='';child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);const timer=setTimeout(()=>child.kill(),35000);
-try{const [code]=await once(child,'exit');assert.equal(code,0,output);assert.equal(failure,undefined);assert.ok(hellos>=2);assert.ok(messageAcks>=2);console.log(output.trim());}finally{clearTimeout(timer);for(const s of server.clients)s.terminate();await new Promise(r=>server.close(r));assets.closeAllConnections();await new Promise(r=>assets.close(r));}
+// Cold WPF/font initialization, the 8.5s notice test and update fixtures all
+// precede the independent 25s protocol deadline in ClientProtocol/Program.cs.
+const started=Date.now(),limit=150000;
+let output='',timedOut=false;
+function trace(data){
+ const line='['+(Date.now()-started)+'ms] '+data;
+ output+=line;
+ process.stdout.write(line);
+}
+child.stdout.on('data',trace);
+child.stderr.on('data',trace);
+const timer=setTimeout(()=>{timedOut=true;child.kill();},limit);
+try{
+ const [code,signal]=await once(child,'close');
+ assert.ok(!timedOut,'Client audit exceeded '+limit+'ms including WPF startup. Connections='+connections+', hellos='+hellos+', acknowledgements='+messageAcks);
+ assert.equal(code,0,'Client audit failed. Signal='+signal+'\n'+output);
+ assert.equal(failure,undefined);
+ assert.ok(hellos>=2);
+ assert.ok(messageAcks>=2);
+}finally{
+ clearTimeout(timer);
+ for(const s of server.clients)s.terminate();
+ await new Promise(r=>server.close(r));
+ assets.closeAllConnections();
+ await new Promise(r=>assets.close(r));
+}
