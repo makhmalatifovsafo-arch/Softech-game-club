@@ -2101,7 +2101,30 @@ function formatAuditLogEvent(log) {
   const compId = d.computerId || d.fromComputerId || d.pcNumber;
   if (compId) targetPc = formatPcLabel(compId);
 
-  switch (log.eventType) {
+  const type=log.eventType||log.actionType||'';
+  const actor=log.actorUsername||d.actorUsername;
+  const channels={CLIENT_BALANCE:'Shaxsiy balans',BALANCE:'Balans',CARD:'Karta',CASH:'Naqd',ON_PC_SESSION:'Seans hisobiga'};
+  const money=n=>Number(n||0).toLocaleString('uz-UZ')+' so‘m';
+  if(/^(ONLINE_)?BOOKING_/.test(type)){
+    category='BOOKINGS';icon='📅';badgeColor='bg-violet-500/20 text-violet-300';
+    badgeText={BOOKING_CREATED:'Bron yaratildi',BOOKING_CHECKED_IN:'Brondan seans ochildi',BOOKING_COMPLETED:'Bron yakunlandi',
+      BOOKING_CANCELLED:'Bron bekor qilindi',BOOKING_NO_SHOW:'Mijoz kelmadi',BOOKING_MOVED:'Bron ko‘chirildi',
+      BOOKING_SETTINGS_CHANGED:'Bron sozlamalari',ONLINE_BOOKING_SETTINGS:'Telegram bron sozlamalari',
+      ONLINE_BOOKING_REQUESTED:'Telegram bron so‘rovi',ONLINE_BOOKING_CLAIMED:'Mijoz to‘lovni bildirdi · tekshirilmagan',
+      ONLINE_BOOKING_WITHDRAWN:'Mijoz so‘rovni bekor qildi',ONLINE_BOOKING_APPROVED:'Telegram broni tasdiqlandi',ONLINE_BOOKING_REJECTED:'Telegram broni rad etildi',
+      ONLINE_BOOKING_RETURNED:'Telegram to‘lovi qaytarildi',BOOKING_GROUP_CHECKOUT:'Guruh hisobi yopildi',
+      BOOKING_FUNDS_CAPTURE:'Depozit olindi',BOOKING_FUNDS_APPLY:'Depozit seansga o‘tkazildi',BOOKING_FUNDS_REFUND:'Depozit qaytarildi'}[type]||'Bron amali';
+    const date=t=>new Date(t).toLocaleString('uz-UZ',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+    narrative=escapeHtml([d.bookingId?'Bron #'+d.bookingId:null,d.request?'Telegram #'+d.request:null,
+      d.pcs?.map(formatPcLabel).join(', '),d.startTime?date(d.startTime)+(d.endTime?' – '+date(d.endTime):' · VIP'):null,
+      d.from?formatPcLabel(d.from)+' → '+formatPcLabel(d.to):null,d.depositApplied?'Depozit '+money(d.depositApplied):null,
+      d.additionalPayment?'Qo‘shimcha '+money(d.additionalPayment):null,channels[d.channel],d.reason,
+      d.sessionIds?d.sessionIds.length+' ta seans':null,d.amountToCollect!=null?'Olinadi '+money(d.amountToCollect):null,
+      d.refundAmount!=null?'Qaytim '+money(d.refundAmount):null,d.enabled!=null?(d.enabled?'Yoqildi':'O‘chirildi'):null,
+      d.after?d.after.graceMinutes+' daqiqa':null,actor].filter(Boolean).join(' · '));
+    const amount=d.depositAmount??d.amount??d.deposit;
+    if(amount>0)amountStr=money(amount);
+  } else switch (log.eventType) {
     case 'SESSION_START': {
       category = 'SESSIONS';
       icon = '🟢';
@@ -2365,6 +2388,8 @@ function updateHistoryCounters() {
   setTxt('filterCountAll', total);
   setTxt('filterCountSessions', sessionsCount);
   setTxt('filterCountBar', barCount);
+  setTxt('filterCountBookings',auditLogsData.filter(l=>historyMatchesCategory(l,'BOOKINGS')).length);
+  setTxt('filterCountCancelled',auditLogsData.filter(l=>historyMatchesCategory(l,'CANCELLED')).length);
   setTxt('filterCountFinance', refundCount);
   setTxt('filterCountSystem', systemCount);
 }
@@ -2550,7 +2575,9 @@ function handleLiveAuditLog(newLog) {
  */
 function historyMatchesCategory(log, category) {
   const type = log.eventType || log.actionType;
-  const group = ['SESSION_START','START_SESSION','SESSION_STOP','STOP_SESSION','SESSION_INTERRUPTED','SESSION_EXTEND','PC_SWAP'].includes(type) ? 'SESSIONS'
+  if(category==='CANCELLED')return ['BOOKING_CANCELLED','ONLINE_BOOKING_WITHDRAWN','ONLINE_BOOKING_REJECTED','BOOKING_NO_SHOW'].includes(type);
+  if(category==='FINANCE'&&['BOOKING_FUNDS_CAPTURE','BOOKING_FUNDS_REFUND','ONLINE_BOOKING_RETURNED'].includes(type))return true;
+  const group = /^(ONLINE_)?BOOKING_/.test(type)?'BOOKINGS':['SESSION_START','START_SESSION','SESSION_STOP','STOP_SESSION','SESSION_INTERRUPTED','SESSION_EXTEND','PC_SWAP'].includes(type) ? 'SESSIONS'
     : ['BAR_SALE','BAR_ORDER','NEW_BAR_ORDER'].includes(type) ? 'BAR'
     : ['REFUND','STOP_EARLY_REFUND'].includes(type) ? 'FINANCE' : 'SYSTEM';
   return category === 'ALL' || category === group;
@@ -2575,6 +2602,8 @@ function filterHistoryCategory(cat) {
     const matches = (cat === 'ALL' && text.includes('Barchasi'))
       || (cat === 'SESSIONS' && text.includes('Seanslar'))
       || (cat === 'BAR' && text.includes('Bar'))
+      || (cat === 'BOOKINGS' && text.includes('Bronlar'))
+      || (cat === 'CANCELLED' && text.includes('Bekor qilingan'))
       || (cat === 'FINANCE' && text.includes('Kassa'))
       || (cat === 'SYSTEM' && text.includes('Tizim'));
 

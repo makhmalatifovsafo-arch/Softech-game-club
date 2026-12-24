@@ -63,10 +63,17 @@ export function formatAuditEntry(row) {
   let summary = '';
 
   // 1. SESSION Actions
-  if (['BOOKING_FUNDS_CAPTURE','BOOKING_FUNDS_APPLY','BOOKING_FUNDS_REFUND'].includes(action)) {
+  if(action==='BOOKING_MOVED'||action.startsWith('ONLINE_BOOKING_')){
+    title={BOOKING_MOVED:'Bron ko‘chirildi',ONLINE_BOOKING_APPROVED:'Telegram broni tasdiqlandi',ONLINE_BOOKING_REJECTED:'Telegram broni rad etildi',
+      ONLINE_BOOKING_REQUESTED:'Telegram bron so‘rovi',ONLINE_BOOKING_CLAIMED:'To‘lov haqida xabar · tekshirilmagan',
+      ONLINE_BOOKING_WITHDRAWN:'Mijoz so‘rovni bekor qildi',ONLINE_BOOKING_RETURNED:'To‘lov qaytarildi',ONLINE_BOOKING_SETTINGS:'Onlayn bron sozlamalari'}[action]||'Onlayn bron';
+    summary=[parsedDetails.bookingId?'Bron #'+parsedDetails.bookingId:null,parsedDetails.request?'Telegram #'+parsedDetails.request:null,
+      parsedDetails.amount?formatMoney(parsedDetails.amount):null,parsedDetails.from?'PC-'+parsedDetails.from+' → PC-'+parsedDetails.to:null].filter(Boolean).join(' • ');
+    badgeColor='purple';
+  } else if (['BOOKING_FUNDS_CAPTURE','BOOKING_FUNDS_APPLY','BOOKING_FUNDS_REFUND'].includes(action)) {
     title={BOOKING_FUNDS_CAPTURE:'Bron depoziti olindi',BOOKING_FUNDS_APPLY:'Depozit seansga o‘tkazildi',BOOKING_FUNDS_REFUND:'Bron depoziti qaytarildi'}[action];
     badgeColor='purple';
-    summary=`Bron #${parsedDetails.bookingId} • ${formatMoney(parsedDetails.amount)} • ${parsedDetails.channel==='BALANCE'?'Mijoz balansi':'Naqd'}`;
+    summary=`Bron #${parsedDetails.bookingId} • ${formatMoney(parsedDetails.amount)} • ${parsedDetails.channel==='BALANCE'?'Mijoz balansi':parsedDetails.channel==='CARD'?'Karta':'Naqd'}`;
   } else if(action==='BOOKING_GROUP_CHECKOUT') {
     title='Guruh broni hisobi yopildi';badgeColor='blue';
     summary=`${parsedDetails.sessionIds?.length||0} ta seans • Olinadi: ${formatMoney(parsedDetails.amountToCollect||0)} • Qaytim: ${formatMoney(parsedDetails.refundAmount||0)}`;

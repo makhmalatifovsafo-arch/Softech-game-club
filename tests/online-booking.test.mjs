@@ -23,6 +23,20 @@ function claim(db,input=order(),user=player){
 function setup(t){
   const db=fixture();t.after(()=>db.close());publish(db,now);return db;
 }
+test('cashier history distinguishes a reported transfer from confirmation, without private details or duplicate retries',t=>{
+  const db=setup(t),input=order(),id=claim(db,input);
+  const events=()=>db.prepare("SELECT action_type,details FROM audit_logs WHERE json_extract(details,'$.request')=? ORDER BY id").all(id);
+  assert.deepEqual(events().map(e=>e.action_type),['ONLINE_BOOKING_REQUESTED','ONLINE_BOOKING_CLAIMED']);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM booking_funds').get().n,0);
+  const approve=decision(id);
+  reviewOnlineBooking(db,owner,approve,now);reviewOnlineBooking(db,owner,approve,now);
+  assert.deepEqual(events().map(e=>e.action_type),['ONLINE_BOOKING_REQUESTED','ONLINE_BOOKING_CLAIMED','ONLINE_BOOKING_APPROVED']);
+  for(const event of events())assert.doesNotMatch(event.details,/4567|998900000000|BANK-111|Aziz/);
+  const second=send(db,{...order(),pc:'pc-b'});
+  const withdraw={id:second.id,action:'withdraw'};
+  send(db,withdraw);send(db,withdraw);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action_type='ONLINE_BOOKING_WITHDRAWN'").get().n,1);
+});
 test('idle locked kiosks use the map rate, hidden PCs and unresolved outages are excluded',t=>{
   const db=setup(t);
   db.exec(`UPDATE computers SET status='LOCKED';
@@ -63,6 +77,8 @@ test('only linked staff can review, bot and cashier race produces one CARD recei
   const bot=(input)=>handleBookingBot(db,staff,input,{now});
   assert.throws(()=>bot({action:'queue'}));
   assert.ok(bot(pair).paired);assert.throws(()=>bot(pair));
+  const probe=nextBookingAlert(db,now);assert.equal(probe.kind,'test');
+  acknowledgeBookingAlert(db,probe.id,now);
   const id=claim(db),a=nextBookingAlert(db,now);
   assert.equal(nextBookingAlert(db,now),undefined);
   assert.equal(nextBookingAlert(db,now+16000).id,a.id);

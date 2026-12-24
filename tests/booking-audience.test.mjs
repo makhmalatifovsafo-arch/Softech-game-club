@@ -21,6 +21,8 @@ test('poster starts accept only a public club number on the configured Mini App 
    const result=await bookingStart({db},secret,body);
    const url=new URL(result.reply_markup.inline_keyboard[0][0].web_app.url);
    assert.equal(url.searchParams.get('club'),expected);
+   assert.equal(result.reply_markup.inline_keyboard[0][0].text,expected?'№'+expected+' · Bron qilish':'Bron qilish');
+   if(expected)assert.ok(result.text.includes('№'+expected));
    assert.equal(url.searchParams.has('review'),false);
  }
 });

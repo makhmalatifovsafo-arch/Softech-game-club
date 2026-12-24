@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {initDelivery,readyStaff} from './bookingDelivery.js';
 import { assertBookingAvailability, bookingError, bookingInterval } from './bookingAvailability.js';
 
 export function initializeOnlineBooking(db) {
@@ -27,6 +28,7 @@ export function initializeOnlineBooking(db) {
       WHERE NOT EXISTS(SELECT 1 FROM online_booking_seats s WHERE s.request_id=r.id);
     CREATE INDEX IF NOT EXISTS idx_online_pending ON online_booking_requests(club_id,state,starts);
     CREATE INDEX IF NOT EXISTS idx_online_owner ON online_booking_requests(club_id,player,id);`);
+  initDelivery(db);
   if(!db.prepare('PRAGMA table_info(online_booking_staff)').all().some(c=>c.name==='player_key'))
     db.exec('ALTER TABLE online_booking_staff ADD COLUMN player_key TEXT');
   for(const table of ['bookings','online_booking_requests']){
@@ -38,8 +40,11 @@ export function initializeOnlineBooking(db) {
 export function onlineSettings(db,clubId) {
   const config=db.prepare('SELECT * FROM online_booking_settings WHERE club_id=?').get(clubId);
   const enabled=config?.enabled===1;
-  const accepting=enabled && db.prepare('SELECT creation_enabled FROM booking_settings WHERE club_id=?').get(clubId)?.creation_enabled!==0;
-  return {enabled,accepting,deposit:config?.deposit,recipient:config?.recipient,last4:config?.card.slice(-4)};
+  const recipients=readyStaff(db,clubId).length;
+  const eligible=config?.legacy_open===1?readyStaff(db,clubId,true).length>0:
+    !!config?.contact && !!config.address && recipients>0;
+  const accepting=enabled && eligible && db.prepare('SELECT creation_enabled FROM booking_settings WHERE club_id=?').get(clubId)?.creation_enabled!==0;
+  return {enabled,accepting,recipients,contact:config?.contact,address:config?.address,deposit:config?.deposit,recipient:config?.recipient,last4:config?.card.slice(-4)};
 }
 
 // Closing a session leaves an idle kiosk LOCKED. Use the same room fallback
@@ -82,12 +87,22 @@ function summary(db,row,now) {
     bookingId:row.booking_id,noShowAt:first?.deadline??null};
 }
 export function onlineQueue(db,clubId,now=Date.now(),actor={}){
-  const rows=db.prepare("SELECT * FROM online_booking_requests WHERE club_id=? AND state='WAITING' ORDER BY starts,id LIMIT 101").all(clubId);
-  const linked=!!db.prepare('SELECT chat FROM online_booking_staff WHERE club_id=? AND actor_id=?').get(clubId,actor.id??-1)?.chat;
-  return {...onlineSettings(db,clubId),linked,canConfigure:['club_owner','superadmin'].includes(actor.role),
+  const rows=db.prepare("SELECT * FROM online_booking_requests WHERE club_id=? AND state='WAITING' ORDER BY (starts<=?),starts,id LIMIT 101").all(clubId,new Date(now).toISOString());
+  const account=db.prepare('SELECT chat,verified_at FROM online_booking_staff WHERE club_id=? AND actor_id=?').get(clubId,actor.id??-1);
+  const linked=!!account?.chat,verified=linked&&!!account.verified_at;
+  const testing=linked&&!!db.prepare('SELECT 1 FROM online_booking_delivery WHERE actor_id=?').get(actor.id);
+  return {...onlineSettings(db,clubId),linked,verified,testing,canConfigure:['club_owner','superadmin'].includes(actor.role),
     more:rows.length>100,requests:rows.slice(0,100).map(r=>({...summary(db,r,now),name:r.name,phone:r.phone,
       sender:r.sender,claimedAt:r.claimed_at,expired:Date.parse(r.starts)<=now,
       notified:!!db.prepare('SELECT 1 FROM online_booking_alerts WHERE request_id=? AND delivered=1').get(r.id)}))};
+}
+
+function logPlayerStep(db,request,step,now){
+  const seats=db.prepare('SELECT pc_number FROM online_booking_seats WHERE request_id=? ORDER BY pc_number').all(request.id);
+  db.prepare(`INSERT INTO audit_logs(club_id,actor_username,category,action_type,details,created_at)
+    VALUES(?,'Telegram mijoz','SYSTEM',?,?,?)`).run(request.club_id,'ONLINE_BOOKING_'+step,
+    JSON.stringify({request:request.id,depositAmount:request.deposit,startTime:request.starts,
+      endTime:request.is_vip?null:request.ends,pcs:seats.map(s=>s.pc_number)}),new Date(now).toISOString());
 }
 
 export function playerBooking(db,player,input,options){
@@ -100,7 +115,7 @@ export function playerBooking(db,player,input,options){
   }catch(error){db.exec('ROLLBACK');throw error;}
 }
 
-function processBooking(db,player,input,{now=Date.now(),price,vipRate,notify}={}){
+function processBooking(db,player,input,{now=Date.now(),price,vipRate,notify,verifiedChat}={}){
   // Each cashier owns one local tenant. No tenant, role, price or payment
   // fields are accepted from a customer.
   const clubId=1;
@@ -109,10 +124,13 @@ function processBooking(db,player,input,{now=Date.now(),price,vipRate,notify}={}
   const owner=(id)=>db.prepare('SELECT * FROM online_booking_requests WHERE club_id=? AND player=? AND id=?')
     .get(clubId,player,Number.isSafeInteger(id)?id:-1);
   function receipt(row){
-    const result=summary(db,row,now);
+    const config=db.prepare('SELECT contact,address FROM online_booking_settings WHERE club_id=?').get(clubId);
+    const result={...summary(db,row,now),...config};
     if(result.state==='PAYMENT'){
+      if(!onlineSettings(db,clubId).accepting)return {...result,paymentPaused:true};
       const config=db.prepare('SELECT card,recipient FROM online_booking_settings WHERE club_id=?').get(clubId);
       if(config?.card.slice(-4)===row.card_suffix)return {...result,...config};
+      return {...result,paymentPaused:true};
     }
     return result;
   }
@@ -129,9 +147,11 @@ function processBooking(db,player,input,{now=Date.now(),price,vipRate,notify}={}
       throw bookingError('Yuboruvchi kartaning oxirgi 4 raqamini va summani tekshiring.');
     db.exec('BEGIN IMMEDIATE');
     try{
-      if(!db.prepare("UPDATE online_booking_requests SET state='WAITING',sender=?,claimed_at=? WHERE id=? AND state='PAYMENT' AND player=?")
-        .run(String(input.sender),now,row.id,player).changes)throw bookingError('So‘rov o‘zgargan.',409);
-      db.prepare('INSERT INTO online_booking_alerts(request_id,actor_id) SELECT ?,actor_id FROM online_booking_staff WHERE club_id=? AND chat IS NOT NULL').run(row.id,clubId);
+      if(!db.prepare("UPDATE online_booking_requests SET state='WAITING',sender=?,claimed_at=?,customer_chat=? WHERE id=? AND state='PAYMENT' AND player=?")
+        .run(String(input.sender),now,verifiedChat??null,row.id,player).changes)throw bookingError('So‘rov o‘zgargan.',409);
+      const alert=db.prepare('INSERT INTO online_booking_alerts(request_id,actor_id) VALUES(?,?)');
+      for(const receiver of readyStaff(db,clubId,true))alert.run(row.id,receiver.actor_id);
+      logPlayerStep(db,row,'CLAIMED',now);
       db.exec('COMMIT');
     }catch(error){db.exec('ROLLBACK');throw error;}
     notify?.();return receipt(owner(row.id));
@@ -140,9 +160,14 @@ function processBooking(db,player,input,{now=Date.now(),price,vipRate,notify}={}
     const row=owner(input.id);
     if(!row)throw bookingError('So‘rov topilmadi.',404);
     if(row.state==='WITHDRAWN')return summary(db,row,now);
-    if(!db.prepare("UPDATE online_booking_requests SET state='WITHDRAWN' WHERE id=? AND player=? AND club_id=? AND state='PAYMENT'")
-      .run(row.id,player,clubId).changes)
-      throw bookingError('Holat o‘zgargan. Bronlaringizni yangilang.',409);
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      if(!db.prepare("UPDATE online_booking_requests SET state='WITHDRAWN' WHERE id=? AND player=? AND club_id=? AND state='PAYMENT'")
+        .run(row.id,player,clubId).changes)
+        throw bookingError('Holat o‘zgargan. Bronlaringizni yangilang.',409);
+      logPlayerStep(db,row,'WITHDRAWN',now);
+      db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');throw error;}
     notify?.();return summary(db,owner(row.id),now);
   }
   if(!['slots','submit'].includes(action))throw bookingError('Noma’lum amal.',403);
@@ -187,8 +212,8 @@ function processBooking(db,player,input,{now=Date.now(),price,vipRate,notify}={}
   // A payment window excludes other online applicants, not staff or active games.
   // Recheck actual sessions and bookings at the time of approval.
   const held=new Set(db.prepare(`SELECT s.pc FROM online_booking_requests r JOIN online_booking_seats s ON r.id=s.request_id WHERE r.club_id=? AND (?=1 OR starts<?) AND (is_vip=1 OR ends>?)
-    AND ((state='PAYMENT' AND deadline>?) OR (state='WAITING' AND claimed_at<deadline))`)
-    .all(clubId,Number(vip),slot.end,slot.start,now).map(r=>r.pc));
+    AND ((state='PAYMENT' AND deadline>?) OR (state='WAITING' AND claimed_at<deadline AND starts>?))`)
+    .all(clubId,Number(vip),slot.end,slot.start,now,new Date(now).toISOString()).map(r=>r.pc));
   const check=pc=>{
     if(held.has(pc.id))throw bookingError('Bu vaqtga boshqa so‘rov bor.',409);
     assertBookingAvailability(db,{clubId,computerId:pc.id,start:slot.start,end:slot.end,openEnded:vip});
@@ -200,7 +225,7 @@ function processBooking(db,player,input,{now=Date.now(),price,vipRate,notify}={}
       const total=estimate(pc);
       return {id:pc.id,number:pc.pc_number,room:pc.room,x:pc.posX,y:pc.posY,free:free&&slot.startMs>=now+300000&&((!vip&&!price)||total!==null),estimate:total};
     });
-    return {pcs,now,deposit:settings.deposit,graceMinutes,vip,multi:true};
+    return {pcs,now,contact:settings.contact,address:settings.address,deposit:settings.deposit,graceMinutes,vip,multi:true};
   }
   const selected=ids.map(id=>checkOnlineDesk(db,clubId,id)).sort((a,b)=>a.pc_number-b.pc_number);
   for(const pc of selected){
@@ -223,5 +248,7 @@ function processBooking(db,player,input,{now=Date.now(),price,vipRate,notify}={}
       deposit,Math.min(now+600000,slot.startMs),settings.last4,Number(vip));
   const add=db.prepare('INSERT INTO online_booking_seats(request_id,pc,pc_number,room,deposit) VALUES(?,?,?,?,?)');
   for(const p of selected)add.run(result.lastInsertRowid,p.id,p.pc_number,p.room,settings.deposit);
-  return receipt(owner(Number(result.lastInsertRowid)));
+  const created=owner(Number(result.lastInsertRowid));
+  logPlayerStep(db,created,'REQUESTED',now);
+  return receipt(created);
 }

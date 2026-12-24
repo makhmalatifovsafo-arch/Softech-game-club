@@ -66,7 +66,7 @@ ON CONFLICT(visitor) DO UPDATE SET
 // Polling an existing ticket reuses the same signed Telegram launch.
 // Suppress duplicate database writes while a warm function handles that launch.
 const recorded=new WeakMap();
-export async function visit(storage,initData,club=null,identity=null){
+export async function visit(storage,initData,club=null,identity=null,history=false){
  const user=identity||telegramPlayer(initData,club??1);
  const visitor=fingerprint(user.chat);
  // Signed opening time, not server polling frequency or a client-provided clock.
@@ -90,7 +90,17 @@ export async function visit(storage,initData,club=null,identity=null){
  await record(storage,visitor,at,1,username);
  const links=storage.db?storage.db.prepare('SELECT club_id,staff_role FROM booking_membership WHERE visitor=? AND staff_role IS NOT NULL ORDER BY club_id').all(visitor)
    :await remote(storage.client.from('booking_membership').select('club_id,staff_role').eq('visitor',visitor).not('staff_role','is',null).order('club_id'));
- return {staff:links.map(r=>({club:Number(r.club_id),role:r.staff_role}))};
+ const profileData={staff:links.map(r=>({club:Number(r.club_id),role:r.staff_role}))};
+ if(history){
+   // Never accept a visitor identifier from the client. Old memberships also
+   // work even if the club has stopped listing new seats.
+   const rows=storage.db?storage.db.prepare('SELECT club_id FROM booking_membership WHERE visitor=? ORDER BY last_visit DESC,club_id LIMIT 100').all(visitor)
+     :await remote(storage.client.from('booking_membership').select('club_id').eq('visitor',visitor)
+       .order('last_visit',{ascending:false,nullsFirst:false}).order('club_id').limit(100));
+   profileData.clubs=[...new Set(rows.map(r=>Number(r.club_id)).filter(n=>Number.isSafeInteger(n)&&n>0))];
+   profileData.scope=crypto.createHmac('sha256',env()).update('booking-display:'+user.chat).digest('hex');
+ }
+ return profileData;
 }
 export async function reportStaff({db,client},club,staff){
  if(!staff||Array.isArray(staff)||typeof staff!=='object'||Object.keys(staff).length>1000||
@@ -121,10 +131,12 @@ export async function bookingStart(storage,header,body,now=Date.now()){
    const match=/^\/start(?:@softechplay_bot)?\s+club_([1-9]\d{0,15})$/i.exec(message.text.trim());
    const clubId=Number(match?.[1]);
    const target=new URL(appUrl());
-   if(Number.isSafeInteger(clubId))target.searchParams.set('club',String(clubId));
+   const direct=Number.isSafeInteger(clubId);
+   if(direct)target.searchParams.set('club',String(clubId));
    return {method:'sendMessage',chat_id:uid,
-     text:'Softech Play’ga xush kelibsiz! Klub, vaqt va PC tanlang. Depozitni klub tasdiqlagach bron kuchga kiradi.',
-     reply_markup:{inline_keyboard:[[{text:'Bron qilish',web_app:{url:target.href}}]]}};
+     text:direct?'Klub №'+clubId+' · Bron qilish\nVaqt va kompyuterni tanlash uchun shu xabar ostidagi tugmani bosing.':
+       'Softech Play’ga xush kelibsiz! Klub, vaqt va PC tanlang. Depozitni klub tasdiqlagach bron kuchga kiradi.',
+     reply_markup:{inline_keyboard:[[{text:direct?'№'+clubId+' · Bron qilish':'Bron qilish',web_app:{url:target.href}}]]}};
  }
  return {ok:true};
 }

@@ -1,3 +1,4 @@
+import {queueDecision,readyStaff} from './bookingDelivery.js';
 import { runMoneyOperation } from './moneyOperations.js';
 import { onlineSettings, checkOnlineDesk, requestSeats } from './onlineBooking.js';
 import crypto from 'node:crypto';
@@ -126,13 +127,19 @@ export function reviewOnlineBooking(db,actor,input,now=Date.now(),vipRate){
       const card=String(input.card||old?.card||'').replace(/ /g,'');
       const recipient=String(input.recipient??old?.recipient??'').trim();
       const deposit=input.deposit??old?.deposit;
+      const contact=String(input.contact??old?.contact??'').replace(/[ ()-]/g,'');
+      const address=String(input.address??old?.address??'').trim().replace(/\s+/g,' ');
+      if((input.enabled||contact)&&!/^\+998\d{9}$/.test(contact))throw bookingError('Klub telefonini +998 bilan kiriting.');
+      if((input.enabled||address)&&(address.length<3||address.length>160||/[\p{C}]/u.test(address)))throw bookingError('Klub manzilini kiriting.');
+      if(input.enabled&&!readyStaff(db,clubId).length)throw bookingError('Avval Telegram xodimini ulang va sinov xabari yetkazilishini tekshiring.',409);
       if(!/^\d{16}$/.test(card)||recipient.length<2||recipient.length>70||!Number.isSafeInteger(deposit)||deposit<1||deposit>100000000)
         throw bookingError('16 raqamli karta, egasi va musbat depozit summasini kiriting.');
       if(old&&card!==old.card&&db.prepare("SELECT 1 FROM online_booking_requests WHERE club_id=? AND ((state='PAYMENT' AND deadline>?) OR state='WAITING')").get(clubId,now))
         throw bookingError('Avval kutayotgan o‘tkazmalarni yakunlang.',409);
-      db.prepare(`INSERT INTO online_booking_settings(club_id,enabled,card,recipient,deposit) VALUES(?,?,?,?,?)
-        ON CONFLICT(club_id) DO UPDATE SET enabled=excluded.enabled,card=excluded.card,recipient=excluded.recipient,deposit=excluded.deposit`)
-        .run(clubId,Number(input.enabled),card,recipient,deposit);
+      db.prepare(`INSERT INTO online_booking_settings(club_id,enabled,card,recipient,deposit,contact,address) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(club_id) DO UPDATE SET legacy_open=0,enabled=excluded.enabled,card=excluded.card,recipient=excluded.recipient,deposit=excluded.deposit,contact=excluded.contact,address=excluded.address`)
+        .run(clubId,Number(input.enabled),card,recipient,deposit,contact,address);
+      db.prepare('UPDATE online_booking_staff SET legacy_link=0 WHERE club_id=? AND legacy_link=1').run(clubId);
       audit(db,actor,'ONLINE_BOOKING_SETTINGS',{enabled:input.enabled},now);
       return {status:200,body:{success:true,...onlineSettings(db,clubId)}};
     }
@@ -165,6 +172,7 @@ export function reviewOnlineBooking(db,actor,input,now=Date.now(),vipRate){
     }
     const state=reservation?'APPROVED':input.action==='returned'?'RETURNED':'REJECTED',bookingId=reservation?.id??null;
     db.prepare('UPDATE online_booking_requests SET state=?,booking_id=?,bank_ref=? WHERE id=? AND club_id=?').run(state,bookingId,ref,row.id,clubId);
+    queueDecision(db,row,now);
     audit(db,actor,'ONLINE_BOOKING_'+state,{request:row.id,bookingId,amount:row.deposit},now);
     return {status:200,body:{success:true,state,bookingId}};
   });

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import fs from 'node:fs';
+import {seedReceiver} from './online-fixture.mjs';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -17,7 +18,7 @@ test('group deposits, 16:28 relocation, partial starts, pricing, atomic failure 
  const {playerBooking:play,onlineQueue}=await load('services/onlineBooking');
  const {reviewOnlineBooking:review,createFreeReservation:create}=await load('services/bookingFoundation');
  const {startCashierSession:start,prepareCashierSession:quote}=await load('services/cashierSessionStart');
- const {pairCashier,nextBookingAlert,handleBookingBot}=await load('services/bookingBot');
+ const {pairCashier,nextBookingAlert,acknowledgeBookingAlert,handleBookingBot}=await load('services/bookingBot');
  const real=Date.now;
  const at=t=>Date.parse('2030-01-15T'+t+':00+05:00'),iso=t=>new Date(at(t)).toISOString();
  let clock=at('15:30');Date.now=()=>clock;
@@ -30,9 +31,11 @@ test('group deposits, 16:28 relocation, partial starts, pricing, atomic failure 
      db.prepare("INSERT INTO tariffs(id,club_id,zone_id,name,price_per_hour,start_time,end_time) VALUES(?,1,?,'Rate',?,'00:00','00:00')").run('r'+zone,zone,price);
    }
    for(let n=1;n<=12;n++)db.prepare("INSERT INTO computers(id,club_id,pc_number,name,zone_id) VALUES(?,1,?,?,?)").run('desk'+n,800+n,'PC-0'+n,n<3||n>5?401:n===5?403:402);
-   review(db,{...actor,role:'club_owner'},{action:'publish',enabled:true,deposit:20000,card:'0000000000000000',recipient:'Demo',requestId:key()});
+   seedReceiver(db,actor.id);
+   review(db,{...actor,role:'club_owner'},{action:'publish',enabled:true,contact:'+998900000001',address:'Test manzil',deposit:20000,card:'0000000000000000',recipient:'Demo',requestId:key()});
    const identity={chat:'98765',player:'b'.repeat(64)};
    handleBookingBot(db,identity,{action:'pair',...pairCashier(db,actor,'pair')});
+   acknowledgeBookingAlert(db,nextBookingAlert(db).id);
    const user='a'.repeat(64);
    const order={action:'submit',start:iso('17:00'),end:iso('19:00'),pcs:['desk1','desk2'],deposit:40000,name:'Aziz',phone:'+998900000000',requestId:key()};
    const customer=body=>play(db,user,body,{price:()=>20000});

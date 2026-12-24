@@ -10,11 +10,21 @@ import {MobileAgent} from '../NetCafeServer/src/services/mobileAgent.js';
 import {onlineQueue,onlineSettings} from '../NetCafeServer/src/services/onlineBooking.js';
 import {reviewOnlineBooking} from '../NetCafeServer/src/services/bookingFoundation.js';
 import {bookingStats} from '../src/services/bookingAudience.js';
-import {bookingStaff,pairCashier,handleBookingBot} from '../NetCafeServer/src/services/bookingBot.js';
+import {bookingStaff,pairCashier,handleBookingBot,nextBookingAlert,acknowledgeBookingAlert} from '../NetCafeServer/src/services/bookingBot.js';
 
 process.env.SOFTECH_LIVE_NOTIFY_URL='';
 process.env.SOFTECH_BOOKING_BOT_TOKEN=crypto.randomUUID();
-process.env.SOFTECH_BOOKING_APP_URL='';
+process.env.SOFTECH_BOOKING_APP_URL='https://example.invalid/play/';
+// Run the full cashier -> authenticated agent -> cloud -> acknowledgement
+// pipeline. Intercept only the final HTTP call in this isolated test process.
+const messages=[],realFetch=globalThis.fetch;
+let allowTest=false;
+globalThis.fetch=async(url,options)=>{
+ const target=new URL(url);
+ if(target.hostname==='127.0.0.1')return realFetch(url,options);
+ if(target.hostname!=='api.telegram.org'||!target.pathname.endsWith('/sendMessage'))throw Error('External call blocked');
+ messages.push(JSON.parse(options.body));return Response.json({ok:true});
+};
 process.env.SOFTECH_CLOUD_KEY=crypto.randomUUID();
 const local=fixture(),db=new DatabaseSync(':memory:');
 db.exec(`CREATE TABLE clubs(id INTEGER PRIMARY KEY,name TEXT,city TEXT,status TEXT,license_expires_at TEXT,hardware_fingerprint TEXT);
@@ -55,11 +65,13 @@ const server=http.createServer(async(req,res)=>{
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const base='http://127.0.0.1:'+server.address().port;
 const agent=new MobileAgent({db:local,getLicense:()=>signedLicense,getCloudUrl:()=>base,isOperational:()=>true,
+ nextBookingAlert:()=>allowTest?nextBookingAlert(local):undefined,
+ acknowledgeBookingAlert:id=>acknowledgeBookingAlert(local,id),
  fetcher:fetch,bookingStaff:()=>bookingStaff(local),onlineBooking:()=>onlineSettings(local,1).accepting,
  playerBooking:(identity,body)=>handleBookingBot(local,identity,body,{price:()=>15000,vipRate:()=>20000})});
 let timer,browser;
 const errors=[];
-async function page(id,url){
+async function page(id,url,startParam){
  const p=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  p.setDefaultTimeout(7000);
  p.on('dialog',d=>d.accept());
@@ -69,7 +81,7 @@ async function page(id,url){
    if(u.startsWith(base+'/'))return route.continue();
    if(!u.startsWith('https://telegram.org/js/'))return route.abort();
    if(!id)return route.fulfill({contentType:'text/javascript',body:''});
-   return route.fulfill({contentType:'text/javascript',body:`window.Telegram={WebApp:{initData:${JSON.stringify(initData(id,process.env.SOFTECH_BOOKING_BOT_TOKEN))},ready(){},expand(){}}}`});
+   return route.fulfill({contentType:'text/javascript',body:`window.Telegram={WebApp:{initData:${JSON.stringify(initData(id,process.env.SOFTECH_BOOKING_BOT_TOKEN,Date.now(),startParam))},ready(){},expand(){}}}`});
  });
  await p.goto(base+url);return p;
 }
@@ -89,6 +101,8 @@ try{
  const guest=await page(0,'/play/');
  await guest.locator('a.open-bot').waitFor();
  assert.equal(await guest.locator('a.open-bot').getAttribute('href'),'https://t.me/softechplay_bot');
+ await guest.goto(base+'/play/?club=22');
+ assert.equal(await guest.locator('a.open-bot').getAttribute('href'),'https://t.me/softechplay_bot?startapp=club_22');
  await guest.close();
  const cash=await page(1,'/cash');
  await cash.click('summary');await cash.click('[data-act=pair]');
@@ -98,6 +112,14 @@ try{
  await staff.click('[data-do=profile]');await staff.click('summary');
  await staff.fill('#linkStaff [name=club]','1');await staff.fill('[name=code]',code);
  await staff.click('#linkStaff button');await staff.getByText('Navbat bo‘sh').waitFor();
+ assert.equal(onlineSettings(local,1).accepting,false);
+ allowTest=true;
+ for(let i=0;i<40&&!onlineSettings(local,1).accepting;i++)await new Promise(resolve=>setTimeout(resolve,100));
+ assert.equal(onlineSettings(local,1).accepting,true);
+ assert.equal(messages[0].chat_id,'123');
+ assert.match(messages[0].text,/Sinov xabari/);
+ await cash.click('[data-act=refresh]');
+ await cash.getByText(/Sizning Telegram hisobingiz tasdiqlangan/).waitFor();
  await staff.reload();
  await staff.click('[data-do=profile]');
  await staff.getByText('№1 · Klub egasi · To‘lovlar').waitFor();
@@ -107,10 +129,28 @@ try{
  const qr=await page(555,'/play/?club=1');
  await qr.waitForSelector('[data-do=seat]');
  assert.match(await qr.innerText('#app'),/Arena One/);
+ await qr.goto(base+'/play/?tgWebAppStartParam=club_1');
+ await qr.waitForSelector('[data-do=seat]');
+ await qr.click('[data-do=clubs]');
+ await qr.waitForSelector('[data-do=club]');
+ const launch=await page(555,'/play/?tgWebAppStartParam=club_4','club_1');
+ await launch.waitForSelector('[data-do=seat]');
+ assert.match(await launch.innerText('#app'),/Arena One/);
+ await launch.close();
+ for(const bad of ['tgWebAppStartParam=club_0','tgWebAppStartParam=club_1%26review%3D2','club=1&club=2','club=9007199254740992']){
+   await qr.goto(base+'/play/?'+bad);
+   await qr.getByText('Klub havolasi yaroqsiz').waitFor();
+   assert.equal(await qr.locator('[data-do=seat]').count(),0);
+ }
  await qr.goto(base+'/play/?club=4');
  await qr.getByText(/№4 klub hozir/).waitFor();
  assert.equal(await qr.locator('[data-do=seat]').count(),0);
  assert.equal(await qr.locator('[data-do=club][data-id="4"]').count(),0);
+ assert.equal(await qr.locator('[data-do=club]').count(),0);
+ await qr.click('[data-do=qr-retry]');
+ await qr.getByText(/№4 klub hozir/).waitFor();
+ await qr.click('[data-do=clubs]');
+ await qr.waitForSelector('[data-do=club]');
  await qr.close();
  console.log('PASS QR opens only a listed club and never selects a substitute.');
  const p=await page(555,'/play/');
@@ -139,7 +179,9 @@ try{
  await p.click('#refresh');await p.getByText('Tasdiqlandi',{exact:true}).waitFor();
  await shot(p,'confirmed');
  await p.click('#home');await order('pc-b');
- await cash.click('[data-act=refresh]');await cash.fill('[name=ref]','BANK-222');
+ await cash.click('[data-act=refresh]');
+ await cash.getByRole('alert').waitFor();
+ await cash.fill('[name=ref]','BANK-222');
  await cash.click('[value=approve]');await cash.getByText(/Bron №2 tasdiqlandi/).waitFor();
  assert.equal(local.prepare("SELECT sum(amount) n FROM booking_funds WHERE channel='CARD'").get().n,20000);
  assert.equal(local.prepare('SELECT is_vip FROM bookings WHERE id=2').get().is_vip,1);
@@ -167,6 +209,20 @@ try{
  await p.click('#refresh');await p.getByText('Tasdiqlandi',{exact:true}).waitFor();
  assert.equal(local.prepare("SELECT COUNT(*) n FROM bookings WHERE group_id IS NOT NULL").get().n,2);
  assert.equal(local.prepare("SELECT SUM(amount) n FROM booking_funds WHERE channel='CARD'").get().n,40000);
+ const customer=messages.filter(m=>m.chat_id==='555'),reviews=messages.filter(m=>m.chat_id==='123'&&m.text.includes('bankdan'));
+ assert.equal(reviews.length,3);
+ assert.equal(customer.length,3);
+ assert.match(customer[2].text,/PC-03, PC-04/);
+ assert.equal(local.prepare('SELECT count(*) n FROM online_booking_delivery').get().n,0);
+ // Another visited but currently disconnected club must not hide three real orders.
+ const member=db.prepare('SELECT visitor FROM booking_membership WHERE club_id=1 AND staff_role IS NULL').get();
+ db.prepare('INSERT INTO booking_membership(visitor,club_id,player,last_visit) VALUES(?,2,?,?)')
+   .run(member.visitor,'f'.repeat(64),Date.now()+1000);
+ db.prepare('UPDATE mobile_agents SET last_seen=? WHERE club_id=2').run(new Date(Date.now()-120000).toISOString());
+ const fresh=await page(555,'/play/');
+ await fresh.click('nav [data-do=mine]');
+ await fresh.waitForSelector('[data-do=ticket]');
+ assert.equal(await fresh.locator('[data-do=ticket]').count(),3);
  const audience=await bookingStats({db},30);
  assert.equal(audience.total,2);assert.equal(audience.owners,1);assert.equal(audience.customers,1);
  const analytics=await page(1,'/analytics');
@@ -177,6 +233,46 @@ try{
  assert.equal(await card.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
  assert.match(await card.innerText(),/Mijozlar\s*1/);
  await card.screenshot({path:'.test-output/telegram-audience.png'});
+ clearInterval(timer);
+ await new Promise(resolve=>setTimeout(resolve,350));
+ db.prepare("UPDATE mobile_agents SET last_seen=? WHERE club_id=1").run(new Date(Date.now()-120000).toISOString());
+ await fresh.click('#refresh');
+ await fresh.getByText('Bronlar yuklanmadi').waitFor();
+ assert.equal(await fresh.getByText(/Oxirgi ma’lumot/).count(),3);
+ assert.match(await fresh.innerText('#app'),/Test manzil/);
+ assert.equal(await fresh.locator('form').count(),0);
+ const saved=await fresh.evaluate(()=>JSON.stringify(localStorage));
+ assert.doesNotMatch(saved,/0000000000000000|BANK-333|998900000000|Aziz/);
+ await fresh.unroute('**/*');
+ await fresh.route('**/*',route=>{
+   if(route.request().url().startsWith(base+'/'))return route.continue();
+   if(!route.request().url().startsWith('https://telegram.org/js/'))return route.abort();
+   return route.fulfill({contentType:'text/javascript',body:`window.Telegram={WebApp:{initData:${JSON.stringify(initData(999,process.env.SOFTECH_BOOKING_BOT_TOKEN))},ready(){},expand(){}}}`});
+ });
+ await fresh.goto(base+'/play/?history=1');
+ await fresh.getByText('Hozircha bron yo‘q').waitFor();
+ assert.doesNotMatch(await fresh.innerText('#app'),/Test manzil|PC-03|Oxirgi ma’lumot/);
+ console.log('PASS private history on second device, three decision messages, read-only cached bookings during outage');
+ // Reuse the isolated test cashier at the printed public ID. No production traffic.
+ db.exec("INSERT INTO clubs VALUES(22,'Yangi Game Club','Toshkent','ACTIVE','2099-01-01','demo22')");
+ const qrPayload={...payload,clubId:22,hardwareFingerprint:'demo22'};
+ const qrLicense={payload:qrPayload,signature:crypto.createHmac('sha256',process.env.SOFTECH_CLOUD_KEY).update(JSON.stringify(qrPayload)).digest('hex')};
+ const qrAgent=new MobileAgent({db:local,getLicense:()=>qrLicense,getCloudUrl:()=>base,isOperational:()=>true,
+   fetcher:fetch,onlineBooking:()=>onlineSettings(local,1).accepting,
+   playerBooking:(identity,body)=>handleBookingBot(local,identity,body,{price:()=>15000,vipRate:()=>20000})});
+ const poster=await page(555,'/play/?tgWebAppStartParam=club_22','club_22');
+ await poster.getByText(/№22 klub hozir/).waitFor();
+ await qrAgent.tick();
+ timer=setInterval(()=>qrAgent.tick(),150);
+ await poster.click('[data-do=qr-retry]');
+ await poster.waitForSelector('[data-do=seat]');
+ await poster.reload();
+ await poster.waitForSelector('[data-do=seat]');
+ assert.equal(await poster.innerText('#app h1'),'Iskaloto');
+ assert.match(await poster.innerText('#app'),/№22/);
+ assert.equal(await poster.locator('[data-do=club]').count(),0);
+ await shot(poster,'qr-iskaloto-local');
+ console.log('PASS club_22 poster, offline retry, direct launch and Iskaloto seats');
  assert.deepEqual(errors,[]);
  console.log('OK: directory, encrypted relay, pairing, deposit, cashier and Telegram approvals, two adjacent seats and one group transfer');
 }catch(error){
@@ -186,5 +282,5 @@ try{
  }
  throw error;
 }finally{
- clearInterval(timer);await browser?.close();server.close();local.close();db.close();
+ clearInterval(timer);await browser?.close();globalThis.fetch=realFetch;server.close();local.close();db.close();
 }

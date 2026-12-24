@@ -3155,7 +3155,7 @@ function handleRequest(req, res) {
       reminders:upcomingReminders(db,actor.clubId),cloudId:Number(LicenseManager.licenseData?.clubId)||null});
     readBody(req,body=>{
       try{
-        if(['pair','unlink'].includes(body.action))return sendJson(res,200,pairCashier(db,actor,body.action));
+        if(['pair','unlink','test'].includes(body.action))return sendJson(res,200,pairCashier(db,actor,body.action));
         const result=reviewOnlineBooking(db,actor,body,Date.now(),onlineVipRate);
         if(!result.replayed)broadcastAdminUpdate();
         sendJson(res,result.status,result.body);

@@ -8,5 +8,8 @@
 #onlineBooking button,#onlineBooking summary{cursor:pointer;color:#94d6ff;font-weight:650}
 #onlineBooking button.ok{background:#036958;color:white}
 #onlineBooking p{color:#c2cee0;margin:5px 0}
+.web-booking-alert{position:fixed;z-index:9500;bottom:24px;right:24px;max-width:80vw;background:#153458;border:1px solid #609ad9;color:white;padding:14px 18px;border-radius:12px;box-shadow:0 6px 24px #0005;pointer-events:none}
+#onlineBooking [hidden]{display:none}
+#onlineBooking p.web-warning{color:#ffcc7a}
 #onlineBooking [role=status]{color:#ffc761;font-weight:650}
 #onlineCount:not([hidden]){display:inline-grid;place-items:center;padding:3px 7px;border-radius:20px;color:#fff;background:#285bf5}

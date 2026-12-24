@@ -131,7 +131,8 @@ export function writeCashierSession(db,plan,actor,now) {
         .run(sessionId,plan.booking.id,actor.clubId);
       db.prepare(`INSERT INTO audit_logs(club_id,actor_user_id,actor_username,category,action_type,details,created_at)
         VALUES(?,?,?,'SESSION','BOOKING_CHECKED_IN',?,?)`).run(actor.clubId,actor.id,actor.username || String(actor.id),
-        JSON.stringify({bookingId,sessionId,computerId:plan.pc.id,mode:plan.mode,amount:plan.amount}),new Date(now).toISOString());
+        JSON.stringify({bookingId,sessionId,computerId:plan.pc.id,mode:plan.mode,amount:plan.amount,
+          depositApplied:plan.funding?.depositApplied||0,additionalPayment:plan.funding?.additionalPayment??plan.amount}),new Date(now).toISOString());
     }
     return {success:true,sessionId,bookingId,computerId:plan.pc.id,mode:plan.mode,durationMinutes:plan.durationMinutes,amount:plan.amount,isPostpaid:plan.isPostpaid,
       depositApplied:plan.funding?.depositApplied||0,additionalPayment:plan.funding?.additionalPayment??plan.amount,

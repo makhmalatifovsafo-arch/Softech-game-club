@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {seedReceiver} from './online-fixture.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -224,7 +225,9 @@ test('booking deposits use ordinary pricing/checkout: holds, sources, refund con
     now=Math.ceil(now/900000)*900000;
     for(const deposit of [4000,16000]){
       const when=now-900000,player='a'.repeat(64);
-      reviewOnlineBooking(db,{...actor,role:'club_owner'},{action:'publish',enabled:true,deposit,
+      db.prepare('UPDATE users SET permissions=? WHERE id=?').run('["session:manage"]',actor.id);
+      seedReceiver(db,actor.id);
+      reviewOnlineBooking(db,{...actor,role:'club_owner'},{action:'publish',enabled:true,contact:'+998900000001',address:'Test manzil',deposit,
         requestId:'online-settings-'+deposit,card:'0000000000000000',recipient:'Test'},when);
       const r=playerBooking(db,player,{action:'submit',pc:pc(),start:iso(now),end:iso(now+3600000),deposit,
         requestId:crypto.randomUUID(),name:'Guest',phone:'+998900000000'},{now:when});
@@ -284,5 +287,6 @@ test('booking deposits use ordinary pricing/checkout: holds, sources, refund con
     assert.equal(closedVip.refundAmount,11000);
     assert.equal(closedVip.amountCollected,0);
     assert.equal(later().status,'CONFIRMED');
+
   }finally{Date.now=realNow;db.close();}
 });

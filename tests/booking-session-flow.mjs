@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {seedReceiver} from './online-fixture.mjs';
 import {DatabaseSync} from 'node:sqlite';
 
 // Runs only against startup.test's copied server and disposable database.
@@ -10,8 +11,12 @@ export async function checkBookingSessionFlow({api,databasePath}) {
     assert.equal(config.status,200);
     assert.equal(config.body.accepting,false);
     assert.ok(config.body.cloudId>0);
-    const published=await api(online,'POST',{requestId:'online-setup-test',action:'publish',enabled:true,
-      card:'0000000000000000',recipient:'Test',deposit:15000});
+    const offer={action:'publish',enabled:true,contact:'+998900000001',address:'Test manzil',
+      card:'0000000000000000',recipient:'Test',deposit:15000};
+    assert.equal((await api(online,'POST',{...offer,requestId:'online-no-staff-test'})).status,409);
+    const receiver=db.prepare("INSERT INTO users(club_id,username,password_hash,role,permissions) VALUES(1,'telegram_fixture','test','administrator','[\"session:manage\"]')").run();
+    seedReceiver(db,receiver.lastInsertRowid);
+    const published=await api(online,'POST',{...offer,requestId:'online-setup-test'});
     assert.equal(published.status,200,JSON.stringify(published.body));
     assert.equal(published.body.accepting,true);
     assert.equal(published.body.last4,'0000');

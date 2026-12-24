@@ -57,7 +57,7 @@ export async function handleMobileRoute(req,res,storage){const url=new URL(req.u
  else if(url.pathname==='/api/mobile/booking-start'&&req.method==='POST')
    result=await bookingStart(storage,req.headers['x-telegram-bot-api-secret-token'],body);
  else if(url.pathname==='/api/mobile/booking-visit'&&req.method==='POST')
-   result=await visit(storage,body.initData);
+   result=await visit(storage,body.initData,null,null,body.history===true);
  else if(url.pathname==='/api/mobile/player'&&req.method==='POST'){
    const player=telegramPlayer(body.initData,body.clubId);
    result=await relay.enqueue(body,String(req.headers['x-forwarded-for']||req.socket?.remoteAddress||'unknown').split(',')[0],player);

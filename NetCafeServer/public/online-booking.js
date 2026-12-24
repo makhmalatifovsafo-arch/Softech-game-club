@@ -12,13 +12,55 @@
      ...(body?{body:JSON.stringify({requestId:uuid(),...body})}:{}),cache:'no-store'});
    const data=await r.json();if(!r.ok)throw Error(data.error||'So‘rov bajarilmadi.');return data;
  }
+ let visibleIds=new Set(),sound,popup;
+ document.addEventListener('pointerdown',()=>{
+   try{sound??=new AudioContext();if(sound.state==='suspended')sound.resume().catch(()=>{});}catch{}
+ },{passive:true});
+ function alertCashier(requests){
+   const added=requests.filter(r=>!visibleIds.has(r.id));
+   visibleIds=new Set(requests.map(r=>r.id));
+   if(!requests.length)popup?.remove();
+   if(!added.length)return;
+   popup?.remove();
+   const msg=popup=document.createElement('div');
+   msg.className='web-booking-alert';msg.setAttribute('role','alert');
+   msg.textContent='Telegram bronlari · '+requests.length+' ta to‘lovni tekshiring';
+   document.body.append(msg);setTimeout(()=>msg.remove(),8000);
+   if(sound?.state!=='running')return;
+   try{
+     const wave=sound.createOscillator(),gain=sound.createGain(),t=sound.currentTime;
+     wave.frequency.value=740;gain.gain.setValueAtTime(0.07,t);gain.gain.exponentialRampToValueAtTime(0.001,t+0.32);
+     wave.connect(gain).connect(sound.destination);wave.start(t);wave.stop(t+0.33);
+   }catch{}
+ }
+ function readiness(data){
+   const status=host.querySelector('[data-readiness]');
+   if(!status)return;
+   status.textContent=[
+     data.recipients?'Telegram xabarlarini oladi · '+data.recipients+' xodim':
+       data.accepting?'Avvalgi Telegram ulanishi saqlandi. Sinov xabarini yuborib tekshiring.':
+       'Tasdiqlangan xodim yo‘q. Telegramni ulang va sinov xabarini tekshiring.',
+     data.testing?'Sinov xabari yuborilmoqda.':data.verified?'Sizning Telegram hisobingiz tasdiqlangan.':'',
+     data.enabled&&(!data.contact||!data.address)?'Klub telefoni va manzilini saqlang.':''
+   ].filter(Boolean).join(' ');
+   status.classList.toggle('web-warning',!data.recipients||data.enabled&&!data.accepting);
+   const state=host.querySelector('[data-online-state]');
+   state.textContent=data.accepting?'Onlayn bron ochiq':data.enabled?'Yangi bronlar to‘xtatilgan':'Onlayn bron yopiq';
+   for(const el of host.querySelectorAll('[data-act=test],[data-act=unlink]'))el.hidden=!data.linked;
+   host.querySelector('[data-act=pair]').textContent=data.linked?'Qayta ulash':'Ulash kodi olish';
+ }
  function render(data){
-   host.innerHTML=`<div class="web-bar"><b>Telegram bronlari · ${data.requests.length}${data.more?'+':''}</b><span>${data.accepting?'Onlayn bron ochiq':data.enabled?'Yangi bronlar to‘xtatilgan':'Onlayn bron yopiq'}</span>
+   host.innerHTML=`<div class="web-bar"><b>Telegram bronlari · ${data.requests.length}${data.more?'+':''}</b><span data-online-state></span>
    ${data.deposit?`<span>${money(data.deposit)} · •••• ${esc(data.last4)}</span>`:''}<button data-act="refresh">Yangilash</button></div>
+   <p data-readiness aria-live="polite"></p>
    <details><summary>Telegramni ulash va to‘lov sozlamalari</summary>
    <p>${data.cloudId?'Klub №'+esc(data.cloudId)+' · ':''}Telegram’da <b>@softechplay_bot</b> ni ochib Start bosing. Bron qilish → Profil → Klub xodimi sifatida ulanish bo‘limiga klub raqami va 10 daqiqalik kodni kiriting. Kodni boshqalarga bermang.</p>
-   <button data-act="pair">${data.linked?'Qayta ulash':'Ulash kodi olish'}</button>${data.linked?' <button data-act="unlink">Telegramni uzish</button>':''}
+   <button data-act="pair"></button>
+   <button data-act="test">Sinov xabarini yuborish</button>
+   <button data-act="unlink">Telegramni uzish</button>
    ${data.canConfigure?`<form id="paySettings" class="web-bar">
+   <label>Klub telefoni<input name="contact" type="tel" maxlength="22" placeholder="+998901234567" value="${esc(data.contact)}"></label>
+   <label>Klub manzili<input name="address" maxlength="160" placeholder="Shahar, ko‘cha, uy" value="${esc(data.address)}"></label>
    <label>Har bir PC uchun depozit, so‘m<input name="deposit" type="number" required min="1" max="100000000" step="1" value="${data.deposit||''}"></label>
    <label>Karta egasi<input required maxlength="70" name="recipient" value="${esc(data.recipient)}"></label>
    <label>Qabul qiluvchi karta<input name="card" inputmode="numeric" maxlength="19" autocomplete="off" ${data.last4?'':'required'} placeholder="${data.last4?'Saqlangan •••• '+esc(data.last4):'16 raqam'}"></label>
@@ -30,14 +72,16 @@
    <div><b>${money(r.deposit)} · •••• ${esc(r.sender)} → •••• ${esc(r.last4)}</b>
    <p>Mijoz xabar berdi. Bank tarixini tekshiring.</p>
    <input name="ref" placeholder="Bank operatsiyasi ID" autocomplete="off" maxlength="64"></div>
-   <div class="web-bar">${r.expired?'<p>Vaqt o‘tgan</p>':'<button value="approve" class="ok">Pul tushdi, bron qilish</button>'}
+   <div class="web-bar">${r.expired?'<p class="web-warning">Vaqt o‘tgan. Joy bo‘shatildi. To‘lovni tekshiring.</p>':'<button value="approve" class="ok">Pul tushdi, bron qilish</button>'}
    <button value="returned">Pulni qaytardim</button><button value="reject">Pul tushmagan</button></div></form>`).join('')}`;
+   readiness(data);
    host.onsubmit=e=>{
      e.preventDefault();
      const form=e.target,f=form.elements;
      if(form.id==='paySettings'){
-       if(confirm('To‘lov rekvizitlari va klub ko‘rinishini saqlaysizmi?'))
-         update({action:'publish',enabled:f.enabled.checked,deposit:Number(f.deposit.value),recipient:f.recipient.value,card:f.card.value});
+       const suffix=f.card.value.replace(/ /g,'').slice(-4)||data.last4;
+       if(confirm(f.enabled.checked?`Qabul qiluvchi · ${f.recipient.value} · •••• ${suffix}\nHar bir PC uchun ${money(f.deposit.value)}\nKarta egasi bank ilovasidagi ismga mosligini tekshirdingizmi? Klub ro‘yxatga chiqadi.`:'Yangi bronlarni to‘xtatib, sozlamalarni saqlaysizmi?'))
+         update({action:'publish',enabled:f.enabled.checked,deposit:Number(f.deposit.value),recipient:f.recipient.value,card:f.card.value,contact:f.contact.value,address:f.address.value});
        return;
      }
      const row=data.requests.find(x=>x.id===Number(form.dataset.id)),action=e.submitter?.value;
@@ -58,6 +102,7 @@
        setTimeout(()=>{if(host.querySelector('[role=status]')?.textContent.includes(data.code))notice('Kod muddati tugadi.');},600000);
        return;
      }
+     if(data.pending){notice('Sinov xabari navbatga qo‘shildi.');setTimeout(()=>load(),1500);return;}
      await load(true);
      if(data.bookingId){
        const date=document.getElementById('bookingDate');
@@ -67,13 +112,14 @@
    }catch(e){notice(e.message);}finally{busy=false;}
  }
  async function load(force=false){
-   if(token!==authToken){window.BookingReminders?.clear();token=authToken;last='';host.replaceChildren();badge.hidden=true;}
+   if(token!==authToken){window.BookingReminders?.clear();token=authToken;last='';visibleIds.clear();popup?.remove();host.replaceChildren();badge.hidden=true;}
    if(loading||!token||document.hidden||(busy&&!force))return;
    loading=true;const session=token;
    try{
      const {reminders,...data}=await api();if(authToken!==session)return;
      if(reminders)window.BookingReminders?.sync(reminders);
      badge.textContent=data.requests.length+(data.more?'+':'');badge.hidden=!data.requests.length;
+     alertCashier(data.requests);readiness(data);
      const content=JSON.stringify(data);
      if(!force&&(content===last||host.querySelector('details[open]')||host.contains(document.activeElement)||[...host.querySelectorAll('input[name=ref]')].some(el=>el.value)))return;
      render(data);last=content;
@@ -83,7 +129,7 @@
  host.onclick=e=>{
    const action=e.target.closest('[data-act]')?.dataset.act;
    if(action==='refresh')load(true);
-   if(action==='pair'||(action==='unlink'&&confirm('Telegram aloqasi uzilsinmi?')))update({action});
+   if(action==='test'||action==='pair'||(action==='unlink'&&confirm('Telegram aloqasi uzilsinmi?')))update({action});
  };
  window.refreshOnlineBookings=()=>load();
  setInterval(()=>load(),15000);

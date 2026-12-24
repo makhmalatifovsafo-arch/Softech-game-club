@@ -48,6 +48,8 @@ export async function configureBookingBot(fetcher=fetch){
  }
  const info=await api('getMe');
  if(!info?.is_bot||info.username?.toLowerCase()!==botName)throw Error('Booking bot username mismatch.');
+ if(info.has_main_web_app!==true)
+   console.warn('Direct QR links need Main Mini App enabled in @BotFather for @softechplay_bot. Verify its URL before printing posters.');
  const matches=(actual,expected)=>{
    try{
      const a=new URL(actual),b=new URL(expected);

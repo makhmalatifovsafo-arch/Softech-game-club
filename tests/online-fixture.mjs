@@ -26,12 +26,17 @@ function fixture(old=false){
   if(!old)migrate(db);
   return db;
 }
-function publish(db,now=Date.now(),settings={}){
-  return reviewOnlineBooking(db,owner,{action:'publish',enabled:true,card:'0000000000000000',recipient:'Test',deposit:10000,requestId:crypto.randomUUID(),...settings},now);
+export function seedReceiver(db,actorId=7){
+  db.prepare("INSERT OR IGNORE INTO online_booking_staff(club_id,actor_id,chat,verified_at) VALUES(1,?,'987654',?)").run(actorId,Date.now());
 }
-function initData(id,token,now=Date.now()){
+function publish(db,now=Date.now(),settings={}){
+  seedReceiver(db);
+  return reviewOnlineBooking(db,owner,{action:'publish',enabled:true,card:'0000000000000000',recipient:'Test',contact:'+998900000001',address:'Test manzil',deposit:10000,requestId:crypto.randomUUID(),...settings},now);
+}
+function initData(id,token,now=Date.now(),startParam){
   const fields=new URLSearchParams({auth_date:String(Math.floor(now/1000)),user:JSON.stringify({id,first_name:'Aziz'})});
   const secret=crypto.createHmac('sha256','WebAppData').update(token).digest();
+  if(startParam!==undefined){fields.set('start_param',startParam);fields.sort();}
   fields.set('hash',crypto.createHmac('sha256',secret).update([...fields].map(pair=>pair.join('=')).join('\n')).digest('hex'));
   return fields.toString();
 }

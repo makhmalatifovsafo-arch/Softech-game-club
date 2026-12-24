@@ -21,8 +21,10 @@ export function telegramPlayer(raw,clubId,token=process.env.SOFTECH_BOOKING_BOT_
   let id;
   try{id=JSON.parse(data.get('user')).id;}catch{throw unauthorized();}
   if(!Number.isSafeInteger(id)||id<1)throw unauthorized();
-  const player=crypto.createHmac('sha256',token).update('online-booking:'+clubId+':'+id).digest('hex');
-  return {player,chat:String(id)};
+  return {player:playerKey(clubId,id,token),chat:String(id)};
+}
+export function playerKey(clubId,id,token){
+  return crypto.createHmac('sha256',token).update('online-booking:'+clubId+':'+id).digest('hex');
 }
 
 export async function openClubs(relay,now=Date.now()){

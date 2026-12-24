@@ -6,6 +6,16 @@ const money=n=>n==null?'Kassada aniqlanadi':Number(n).toLocaleString('ru-RU')+' 
 const icons={reload:'M20 11a8 8 0 1 0-2 6M20 4v7h-7',pin:'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0',search:'M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0',pc:'M3 4h18v13H3zM12 17v4M8 21h8',list:'M3 5h18v16H3zM7 3v5M17 3v5M3 10h18M8 15l3 3 5-5',back:'m14 6-6 6 6 6',arrow:'m9 6 6 6-6 6',user:'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-2a8 6 0 0 1 16 0v2',copy:'M9 9h12v12H9zM5 15H3V3h12v2'};
 const icon=(k,n=21)=>`<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k]}"/></svg>`;
 const qs=new URLSearchParams(location.search);
+// QR data selects a public listing only. The relay still validates Telegram initData.
+function launchClub(){
+ const init=new URLSearchParams(tg?.initData||'');
+ const param=init.get('start_param')||tg?.initDataUnsafe?.start_param||qs.get('tgWebAppStartParam');
+ if(init.getAll('start_param').length>1||qs.getAll('tgWebAppStartParam').length>1||qs.getAll('club').length>1)return null;
+ const raw=param?String(param).match(/^club_([1-9]\d{0,15})$/)?.[1]:qs.get('club');
+ if(!param&&!qs.has('club'))return '';
+ return /^[1-9]\d{0,15}$/.test(raw)&&Number.isSafeInteger(Number(raw))?raw:null;
+}
+const qrClub=launchClub();
 const time=t=>new Date(+new Date(t)+18000000).toISOString().slice(11,16);
 const date=t=>new Date(+new Date(t)+18000000).toISOString().slice(0,10);
 const short=t=>date(t).slice(5).split('-').reverse().join('.');
@@ -14,12 +24,49 @@ const pc=n=>'PC-'+String(n).padStart(2,'0');
 const statuses={PARTIAL:'Turli holatlar',PAYMENT:'To‘lov kutilmoqda',WAITING:'Tekshiruvda',CONFIRMED:'Tasdiqlandi',APPROVED:'Tasdiqlandi',REJECTED:'Pul topilmadi',CANCELLED:'Bekor qilindi',EXPIRED:'Vaqt tugadi',WITHDRAWN:'Qaytarib olindi',RETURNED:'Pul qaytarildi',ACTIVE:'Seans boshlandi',COMPLETED:'Yakunlandi',NO_SHOW:'Mijoz kelmadi'};
 let screen='clubs',clubs=[],club,nowOffset=0,query='',city='',start,duration=60,room='',picked=[],party=2,slots,requestId,toastTimer,selected,working=false;
 const now=()=>Date.now()+nowOffset;
-let historyClubs=[];
-try{const saved=JSON.parse(localStorage.getItem('play-clubs')||'[]');if(Array.isArray(saved))historyClubs=saved.filter(c=>Number.isSafeInteger(c?.id));}catch{}
-const recent=()=>historyClubs;
+// Use only the signed account's history. The legacy global play-clubs list
+// cannot prove ownership and is intentionally never read.
+let historyClubs=[],scope='',profileLoaded=false,profileRequest;
+const fallbackName=id=>'Klub №'+id;
+const recent=()=>historyClubs.map(c=>clubs.find(row=>row.id===c.id)||c);
 function remember(c){
- historyClubs=[c,...recent().filter(x=>x.id!==c.id)].slice(0,30);
- try{localStorage.setItem('play-clubs',JSON.stringify(historyClubs));}catch{}
+ historyClubs=[{id:c.id,name:c.name||fallbackName(c.id)},...historyClubs.filter(x=>x.id!==c.id)].slice(0,100);
+}
+function contact(r){
+ return [r.address?'<span>'+esc(r.address)+'</span>':'',/^\+998\d{9}$/.test(r.contact)?'<a href="tel:'+r.contact+'">'+r.contact+'</a>':''].filter(Boolean).join(' · ');
+}
+// Only compact, read-only confirmation details. No payer, card, staff or
+// payment form fields. Recover the cache only after a signed profile lookup.
+function lastProof(id){
+ if(!scope)return [];
+ try{
+  const data=JSON.parse(localStorage.getItem('play-proof-'+scope)||'{}');
+  return (data[id]||[]).filter(r=>Number.isFinite(r.saved)&&now()-r.saved<7*86400000);
+ }catch{return [];}
+}
+function saveProof(id,rows,replace=false){
+ if(!scope)return;
+ try{
+  const key='play-proof-'+scope;
+  const saved=JSON.parse(localStorage.getItem(key)||'{}');
+  const current=replace?[]:lastProof(id).filter(r=>!rows.some(row=>row.id===r.id));
+  for(const r of rows){
+    if(!['CONFIRMED','WAITING','PARTIAL','ACTIVE'].includes(r.state))continue;
+    current.push({id:r.id,bookingId:r.bookingId,start:r.start,end:r.end,vip:r.vip,deposit:r.deposit,state:r.state,
+      pcs:seatNames(r),contact:r.contact,address:r.address,saved:now()});
+  }
+  saved[id]=current.slice(-30);
+  const active=Object.entries(saved).map(([k,list])=>[k,list.filter(r=>now()-r.saved<7*86400000)])
+    .filter(([,list])=>list.length).sort((a,b)=>b[1].at(-1).saved-a[1].at(-1).saved).slice(0,30);
+  localStorage.setItem(key,JSON.stringify(Object.fromEntries(active)));
+ }catch{} // Storage quota must not affect live bookings.
+}
+function proofView(id){
+ const proof=lastProof(id);
+ return '<p class="hint warn">Klub bilan aloqa uzildi. Qayta pul yubormang. Telegramdagi tasdiqni tekshiring.</p>'+
+ proof.map(r=>`<section class="box flow"><small>Oxirgi ma’lumot · ${esc(short(r.saved))} ${esc(time(r.saved))}</small>
+ <b>${r.bookingId?'Bron №'+Number(r.bookingId):'So‘rov №'+Number(r.id)} · ${esc(statuses[r.state]||'')}</b><span>${esc(r.pcs)}</span>
+ <span>${esc(span(r))}</span><span>Depozit · ${money(r.deposit)}</span>${contact(r)}</section>`).join('');
 }
 function toast(text){$('#notice').textContent=text;$('#notice').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#notice').hidden=true,5000);}
 const button=(action,title,cls='primary',value='')=>`<button type="button" class="${cls}" data-do="${action}" data-id="${esc(value)}">${title}</button>`;
@@ -59,6 +106,34 @@ function show(page,html){
  nav.innerHTML=[['clubs','pc','Klublar'],['mine','list','Bronlarim'],['profile','user','Profil']].map(([key,i,t])=>button(key,icon(i)+t,(page==='details'?'clubs':page==='ticket'?'mine':page==='review'?'profile':page)===key?'active':'')).join('');
  if(['details','ticket','review'].includes(page))tg?.BackButton?.show();else tg?.BackButton?.hide();
 }
+async function fetchClubs(){
+ const data=await api('clubs');
+ clubs=data.clubs.map(c=>Number(c.id)===22&&c.name?.trim()==='Yangi Game Club'?{...c,name:'Iskaloto'}:c);
+ nowOffset=data.now-Date.now();
+}
+async function openQrClub(){
+ if(!qrClub){
+   show('qr',empty('Klub havolasi yaroqsiz','QR kodni qayta skanerlang yoki klubni ro‘yxatdan tanlang.')+button('clubs','Barcha klublar'));
+   return;
+ }
+ if(!tg?.initData){
+   show('qr',`<section class="box flow"><h1>Klub №${qrClub}</h1><p>Bo‘sh kompyuter va vaqt tanlash uchun Telegram’da davom eting.</p>
+     <a class="primary open-bot" href="https://t.me/softechplay_bot?startapp=club_${qrClub}" rel="noopener">Telegram’da ochish ${icon('arrow',18)}</a></section>`);
+   nav.hidden=true;return;
+ }
+ show('qr',empty('Klub №'+qrClub,'Bo‘sh kompyuterlar tekshirilmoqda…'));
+ try{
+   await fetchClubs();
+   const target=clubs.find(c=>String(c.id)===qrClub);
+   if(target)return await choose(target);
+   show('qr',empty('№'+qrClub+' klub hozir onlayn bron qabul qilmayapti','Keyinroq aynan shu klubni qayta tekshiring.')+qrActions());
+ }catch{
+   show('qr',empty('Klub №'+qrClub+' bilan aloqa o‘rnatilmadi','Internetni tekshirib, qayta urinib ko‘ring.')+qrActions());
+ }
+}
+function qrActions(){
+ return '<div class="flow">'+button('qr-retry','Qayta tekshirish')+button('clubs','Barcha klublar','secondary')+'</div>';
+}
 async function directory(){
  if(!tg?.initData){
    show('clubs',`<section class="hero"><img src="/play/pad.svg" alt=""><small>SOFTECH PLAY</small><h1>O‘yin uchun<br>joy tanlang</h1><p>Telegram orqali klub va kompyuterni band qiling.</p></section>
@@ -66,7 +141,7 @@ async function directory(){
      <a href="https://t.me/softechplay_bot" class="primary open-bot" rel="noopener">Telegram’da ochish ${icon('arrow',18)}</a></section>`);
    nav.hidden=true;return;
  }
- const data=await api('clubs');clubs=data.clubs;nowOffset=data.now-Date.now();
+ await fetchClubs();
  if(!clubs.some(c=>c.city===city))city='';
  show('clubs',`<section class="hero"><img src="/play/pad.svg" alt=""><small>GAME CLUB</small><h1>O‘yin uchun<br>joy tanlang</h1><p>Klub, vaqt va kompyuterni o‘zingiz tanlang.</p></section>
  <label class="search">${icon('search')}<input id="q" type="search" placeholder="Klub yoki shaharni qidirish" aria-label="Qidirish" value="${esc(query)}"></label>
@@ -115,7 +190,7 @@ function nearby(choices,count){
  return {hasMap};
 }
 function details(){
- const old=$('#order'),contact=old?Object.fromEntries(new FormData(old)):null;
+ const old=$('#order'),oldFields=old?Object.fromEntries(new FormData(old)):null;
  const choices=slots.pcs.filter(p=>p.room===room),rooms=[...new Set(slots.pcs.map(p=>p.room))];
  const deposit=slots.deposit*picked.length;
  const total=picked.some(p=>p.estimate==null)?null:picked.reduce((n,p)=>n+p.estimate,0);
@@ -132,6 +207,7 @@ function details(){
  <div class="grid">${choices.map(p=>`<button aria-pressed="${picked.includes(p)}" class="${picked.includes(p)?'on':''}" data-do="seat" data-id="${esc(p.id)}" ${p.free?'':'disabled'}>${icon('pc',24)}${pc(p.number)}</button>`).join('')}</div>
  ${!choices.some(p=>p.free)?'<p class="hint warn">Boshqa xona yoki vaqtni tanlang.</p>':'<small class="slot">Kulrang kompyuterlar bron uchun yopiq</small>'}
  ${picked.length?`<form id="order" class="flow box"><div class="line"><h3>${picked.length} ta PC</h3><b>${span({start,end:end(),vip:duration===0})}</b></div><div class="chosen">${picked.map(p=>button('unpick',esc(p.room)+' · '+pc(p.number)+' ×','secondary',p.id)).join('')}</div><p>${duration===0?'Guruhning boshlang‘ich soatlik tarifi':'Taxminiy o‘yin narxi'} · ${money(total)}<br>Depozit seans hisobidan ayriladi. Kutish muddati ${slots.graceMinutes} daqiqa.</p>
+ <div class="hint">${contact(slots)}</div>
  <label>Ismingiz<input required name="name" aria-label="Ismingiz" autocomplete="given-name" minlength="2" maxlength="60" placeholder="Ism"></label>
  <label>Telefon raqamingiz<input required name="phone" aria-label="Telefon raqamingiz" type="tel" autocomplete="tel" inputmode="tel" placeholder="+998 90 123 45 67"></label>
  <div class="bill line">Depozit<b>${money(deposit)}</b></div>
@@ -142,7 +218,7 @@ function details(){
  $('#duration').onchange=e=>run(()=>changeTime(start,+e.target.value));
  $('.days .on')?.scrollIntoView({inline:'center',block:'nearest'});
  if($('#party'))$('#party').onchange=e=>{party=Number(e.target.value);};
- if(contact&&$('#order'))for(const key of ['name','phone'])$('#order').elements[key].value=contact[key]||'';
+ if(oldFields&&$('#order'))for(const key of ['name','phone'])$('#order').elements[key].value=oldFields[key]||'';
  if(picked.length)$('#order').onsubmit=e=>{e.preventDefault();const form=Object.fromEntries(new FormData(e.target));
  const digits=form.phone.replace(/[ ()-]/g,'');
  if(!/^(?:\+?998)?\d{9}$/.test(digits)){
@@ -165,41 +241,76 @@ function item(r){
 }
 function ticket(r){
  selected=r;
+ saveProof(club.id,[r]);
  const payment=r.state==='PAYMENT',expired=r.state==='EXPIRED';
  const allowClaim=payment||(expired&&now()<r.deadline+86400000);
- show('ticket',`<div class="flow">${button('mine',icon('back',16)+'Bronlarim','link')}<h1>${esc(club.name)}</h1><div class="box flow">${item(r)}</div>
- ${payment?`<section class="card flow"><div class="line"><small>Karta egasi</small><small id="remaining" role="timer">${time(r.deadline)} gacha</small></div><h2>${esc(r.recipient)}</h2><div class="line"><strong>${esc(r.card?.match(/.{1,4}/g)?.join(' '))}</strong>${button('copy',icon('copy'),'copy')}</div><h2>${money(r.deposit)}</h2></section>
+ show('ticket',`<div class="flow">${button('mine',icon('back',16)+'Bronlarim','link')}<h1>${esc(club.name)}</h1><div class="box flow">${item(r)}${contact(r)}</div>
+ ${payment&&r.paymentPaused?'<p class="hint warn">Klub to‘lov qabul qilishni to‘xtatdi. Pul yubormang. Avval o‘tkazgan bo‘lsangiz, quyida xabar bering.</p>':''}
+ ${payment&&!r.paymentPaused?`<section class="card flow"><div class="line"><small>Karta egasi</small><small id="remaining" role="timer">${time(r.deadline)} gacha</small></div><h2>${esc(r.recipient)}</h2><div class="line"><strong>${esc(r.card?.match(/.{1,4}/g)?.join(' '))}</strong>${button('copy',icon('copy'),'copy')}</div><h2>${money(r.deposit)}</h2></section>
  <p>Bank ilovasida depozitni aynan shu kartaga o‘tkazing. Keyin bu yerga qayting. Klub pul tushganini tekshirgach, bron tasdiqlanadi.</p>`:''}
  ${expired?'<p class="hint warn">To‘lov oynasi yopildi. Yangi pul yubormang. Avval o‘tkazgan bo‘lsangiz, quyida xabar bering.</p>':''}
  ${expired&&!allowClaim?'<p>To‘lov bo‘yicha klub bilan bog‘laning.</p>':''}
  ${allowClaim?`<form id="claim" class="flow"><label>Pul yuborgan kartangizning oxirgi 4 raqami<input name="sender" required maxlength="4" pattern="[0-9]{4}" inputmode="numeric" autocomplete="off" placeholder="1234"></label><button class="primary">${money(r.deposit)} o‘tkazdim</button></form>${button('withdraw','Pul yubormadim, bekor qilish','secondary')}`:''}
+ ${r.state==='WAITING'&&Date.parse(r.start)<=now()?'<p class="hint warn">Bron vaqti o‘tdi. Joy saqlanmaydi. To‘lovni aniqlashtirish uchun klubga murojaat qiling.</p>':''}
  ${r.state==='WAITING'?'<p class="hint">Xabaringiz kassaga yetdi. Pulni qayta yubormang. Xodim bankdan tekshirgach, holat shu yerda yangilanadi.</p>':''}
  ${r.state==='CONFIRMED'?`<p class="hint">${r.seats?.length>1?'Guruh broni':'Bron №'+r.bookingId} tasdiqlandi. ${time(r.noShowAt)} gacha kassaga murojaat qiling.</p>`:''}
  ${r.state==='REJECTED'?'<p class="hint warn">Klub pul tushganini tasdiqlamadi. Pul yuborgan bo‘lsangiz chek bilan klubga murojaat qiling.</p>':''}
  ${r.refund?`<p>Karta qaytimi tasdiqlandi · ${money(r.refund)}</p>`:['CANCELLED','NO_SHOW'].includes(r.state)?'<p>Qaytimni klub bilan tekshiring.</p>':''}
  ${button('refresh','Holatni tekshirish','secondary')}</div>`);
- if($('#claim'))$('#claim').onsubmit=e=>{e.preventDefault();const sender=e.target.elements.sender.value;run(async()=>ticket(await relay({action:'paid',id:r.id,sender,deposit:r.deposit})));};
+ if($('#claim'))$('#claim').onsubmit=e=>{
+   e.preventDefault();
+   const sender=e.target.elements.sender.value;
+   run(async()=>{
+     try{ticket(await relay({action:'paid',id:r.id,sender,deposit:r.deposit}));}
+     catch(error){disconnected(recent(),error);}
+   });
+ };
+}
+function disconnected(known,error){
+ show('mine',`<div class="flow"><h1>Bronlarim</h1><div class="rail">${known.map(c=>button('history',esc(c.name),club.id===c.id?'on':'',c.id)).join('')}</div>
+   ${empty('Bronlar yuklanmadi',esc(error.message))}${proofView(club.id)}${button('refresh','Qayta tekshirish')}</div>`);
 }
 async function mine(id=club?.id){
+ if(!profileLoaded)await loadProfile();
  const known=recent();
- club=known.find(c=>c.id===id)||known[0];
- if(!club)return show('mine',empty('Hozircha bron yo‘q','Klubni tanlang va qulay vaqtni belgilang.')+button('clubs','Klublarga o‘tish'));
- let data;
- try{data=await relay({action:'mine'});}
- catch(error){
-   show('mine',`<div class="flow"><h1>Bronlarim</h1><div class="rail">${known.map(c=>button('history',esc(c.name),club.id===c.id?'on':'',c.id)).join('')}</div>
-   ${empty('Bronlar yuklanmadi',esc(error.message))}${button('refresh','Qayta tekshirish')}</div>`);
-   return;
+ if(!known.length&&!profileLoaded)return show('mine',empty('Bronlarni tekshirib bo‘lmadi','Telegram orqali qayta kiring yoki qayta tekshiring.')+button('refresh','Qayta tekshirish'));
+ const preferred=known.find(c=>c.id===id);
+ if(!known.length)return show('mine',empty('Hozircha bron yo‘q','Klubni tanlang va qulay vaqtni belgilang.')+button('clubs','Klublarga o‘tish'));
+ // The last visited club may only have been browsed. Search a small number
+ // of recent clubs on first open, without polling every club in the profile.
+ const candidates=preferred?[preferred]:known.slice(0,3);
+ let data,failed;
+ for(const candidate of candidates){
+   club=candidate;
+   try{data=await relay({action:'mine'});}
+   catch(error){
+     if(lastProof(club.id).length)return disconnected(known,error);
+     failed??={club,error};data=null;continue;
+   }
+   if(data.requests.length)break;
  }
+ if(!data?.requests.length&&failed){club=failed.club;return disconnected(known,failed.error);}
+ saveProof(club.id,data.requests,true);
  show('mine',`<div class="flow"><h1>Bronlarim</h1><div class="rail">${known.map(c=>button('history',esc(c.name),club.id===c.id?'on':'',c.id)).join('')}</div>
- ${data.requests.map(r=>`<section class="box flow">${item(r)}${button('ticket',r.state==='PAYMENT'?'To‘lovga qaytish':'Batafsil','secondary',r.id)}</section>`).join('')||empty('Bron topilmadi','Shu klubda yangi bron qilishingiz mumkin.')}${button('clubs','Klublarga o‘tish','secondary')}</div>`);
+ ${data.requests.map(r=>`<section class="box flow">${item(r)}${button('ticket',r.state==='PAYMENT'?'To‘lovga qaytish':'Batafsil','secondary',r.id)}</section>`).join('')||empty('Bu klubda bron topilmadi',known.length>1?'Yuqoridan boshqa klubni tanlab tekshiring.':'Shu klubda yangi bron qilishingiz mumkin.')}${button('clubs','Klublarga o‘tish','secondary')}</div>`);
 }
 let staffLinks=[];
 const roleTitle=role=>role==='club_owner'?'Klub egasi':'Administrator';
 async function loadProfile(){
  if(!tg?.initData)return;
- try{staffLinks=(await api('booking-visit',{initData:tg.initData})).staff||[];}
- catch{} // Booking and cashier authorization work independently of analytics.
+ if(profileRequest)return profileRequest;
+ profileRequest=api('booking-visit',{initData:tg.initData,history:true}).then(data=>{
+   staffLinks=data.staff||[];
+   if(!Array.isArray(data.clubs)||!(/^[a-f0-9]{64}$/).test(data.scope))return;
+   scope=data.scope;
+   for(const id of data.clubs)if(Number.isSafeInteger(id)&&id>0&&!historyClubs.some(c=>c.id===id))
+     historyClubs.push({id,name:fallbackName(id)});
+   const cached=new Set(historyClubs.filter(c=>lastProof(c.id).length).map(c=>c.id));
+   historyClubs.sort((a,b)=>Number(cached.has(b.id))-Number(cached.has(a.id)));
+   if(selected&&club&&screen==='ticket')saveProof(club.id,[selected]);
+   profileLoaded=true;
+ }).catch(()=>{}).finally(()=>{profileRequest=null;});
+ return profileRequest;
 }
 function profile(){
  show('profile',`<div class="flow"><h1>Profil</h1>
@@ -210,7 +321,7 @@ function profile(){
    e.preventDefault();const id=Number(e.target.elements.club.value);
    run(async()=>{club={id};await review();});
  };
- $('#linkStaff').onsubmit=e=>{e.preventDefault();const data=Object.fromEntries(new FormData(e.target));run(async()=>{club={id:+data.club};await relay({action:'pair',code:data.code});toast('Telegram kassaga ulandi.');await review();});};
+ $('#linkStaff').onsubmit=e=>{e.preventDefault();const data=Object.fromEntries(new FormData(e.target));run(async()=>{club={id:+data.club};await relay({action:'pair',code:data.code});toast('Telegram ulandi. Botdan sinov xabarini kuting.');await review();});};
 }
 async function review(){
  const data=await relay({action:'queue'});
@@ -219,7 +330,7 @@ async function review(){
    staffLinks.push({club:club.id,role:data.staffRole});
  }
  const preferred=Number(qs.get('request'));
- show('review',`<div class="flow"><h1>To‘lovlar · №${club.id}</h1>${data.staffRole?'<strong>'+roleTitle(data.staffRole)+'</strong>':''}<p>Pulni bank tarixidan tekshiring. Mijoz xabari to‘lov isboti bo‘la olmaydi.</p>
+ show('review',`<div class="flow"><h1>To‘lovlar · №${club.id}</h1>${data.staffRole?'<strong>'+roleTitle(data.staffRole)+'</strong>':''}${data.testing?'<p class="hint">Bot sinov xabarini yubormoqda. Natijani ko‘rish uchun oynani yangilang.</p>':data.verified===false?'<p class="hint warn">Kassada «Sinov xabarini yuborish»ni bosing.</p>':''}<p>Pulni bank tarixidan tekshiring. Mijoz xabari to‘lov isboti bo‘la olmaydi.</p>
  ${data.requests.sort((a,b)=>Number(b.id===preferred)-Number(a.id===preferred)).map(r=>`<form class="box flow" data-review="${r.id}">${item(r)}<p>${esc(r.name)} · ${esc(r.phone)}<br>•••• ${esc(r.sender)} → •••• ${esc(r.last4)} · ${time(r.claimedAt)}</p>
  <label>Bank operatsiyasi ID<input name="ref" placeholder="Bank tarixidagi raqam" autocomplete="off" maxlength="64"></label>
  ${r.expired?'<p>Vaqt o‘tgan. Pul tushgan bo‘lsa, qaytaring.</p>':'<button class="primary" value="approve">Pul tushdi, bronni tasdiqlash</button>'}<button class="secondary" value="returned">Pulni qaytardim</button><button class="danger" value="reject">Pul tushmagan</button></form>`).join('')||empty('Navbat bo‘sh','Tekshiriladigan o‘tkazma yo‘q.')}</div>`);
@@ -230,6 +341,7 @@ async function review(){
  };
 }
 async function refresh(){
+ if(screen==='qr')return openQrClub();
  if(screen==='clubs')return directory();
  if(screen==='mine')return mine();
  if(screen==='review')return review();
@@ -237,14 +349,21 @@ async function refresh(){
  if(screen==='ticket')return openTicket(selected.id);
 }
 async function openTicket(id){
- const row=(await relay({action:'mine'})).requests.find(r=>r.id===id);
- if(row)ticket(row);else await mine();
+ let data;
+ try{data=await relay({action:'mine'});}
+ catch(error){return disconnected(recent(),error);}
+ const row=data.requests.find(r=>r.id===id);
+ if(!row)return mine();
+ const sender=$('#claim input')?.value;
+ ticket(row);
+ if(sender&&$('#claim input'))$('#claim input').value=sender;
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('button[data-do]');if(!b)return;
  const id=b.dataset.id;
  run(async()=>{
  switch(b.dataset.do){
+ case 'qr-retry':return openQrClub();
  case 'clubs':return directory();
  case 'mine':return mine();
  case 'profile':return profile();
@@ -274,7 +393,7 @@ document.addEventListener('click',e=>{
    else picked=slots.multi?[...picked,p]:[p];
    requestId=crypto.randomUUID();details();return;
  }
- case 'copy':if(selected.deadline<=now())return refresh();await navigator.clipboard.writeText(selected.card);return toast('Karta raqami nusxalandi.');
+ case 'copy':if(!selected.card||selected.paymentPaused||selected.deadline<=now())return refresh();await navigator.clipboard.writeText(selected.card);return toast('Karta raqami nusxalandi.');
  case 'withdraw':if(confirm('Pul o‘tkazmagan bo‘lsangiz, so‘rovni bekor qilasizmi?'))ticket(await relay({action:'withdraw',id:selected.id}));break;
  }
  });
@@ -295,20 +414,16 @@ function expireCard(){
 }
 document.addEventListener('visibilitychange',expireCard);
 setInterval(expireCard,1000);
-setInterval(()=>{if(!document.hidden&&!working&&screen==='ticket'&&['WAITING','CONFIRMED','PARTIAL','ACTIVE'].includes(selected.state))run(refresh);},15000);
+setInterval(()=>{if(!document.hidden&&!working&&screen==='ticket'&&['PAYMENT','WAITING','CONFIRMED','PARTIAL','ACTIVE'].includes(selected.state)&&!$('#claim input:focus'))run(refresh);},15000);
 loadProfile().then(()=>{if(screen==='profile'&&!working&&!$('#linkStaff input:focus')&&!$('details[open]'))profile();});
 run(async()=>{
  if(tg?.initData&&qs.has('review')){club={id:Number(qs.get('review'))};return review();}
- await directory();
- // A QR is a shortcut into the current public inventory. Never bypass its
- // online, licensing or booking checks or silently pick another club.
- const requested=qs.get('club');
- if(tg?.initData&&/^[1-9]\d{0,15}$/.test(requested)&&Number.isSafeInteger(Number(requested))){
-   const selectedClub=clubs.find(c=>String(c.id)===requested);
-   if(selectedClub)return choose(selectedClub);
-   const hint=document.createElement('p');
-   hint.className='hint warn';hint.setAttribute('role','status');
-   hint.textContent='№'+requested+' klub hozir onlayn bron qabul qilmayapti. Keyinroq qayta urinib ko‘ring.';
-   $('#list').before(hint);
+ if(tg?.initData&&qs.has('history')){
+   await loadProfile();
+   const id=Number(qs.get('history'));
+   if(historyClubs.some(c=>c.id===id))return mine(id);
+   return mine();
  }
+ if(qrClub!=='')return openQrClub();
+ return directory();
 });
