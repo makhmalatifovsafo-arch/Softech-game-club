@@ -1,6 +1,6 @@
 import {releaseNotes} from './release-notes.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let active=null,index=0,role=null,version=null,audience='device';
+let active=null,index=0,role=null,version=null,audience='device',request=0,previousFocus;
 const key=()=>`softech-release-seen:${audience}:${role}:${version}`;
 async function currentVersion(){
  const response=await fetch('/api/health',{cache:'no-store',signal:AbortSignal.timeout(5000)});
@@ -21,17 +21,40 @@ function render(){
  root.querySelectorAll('[data-release-close]').forEach(b=>b.onclick=close);
  root.querySelector('[data-release-prev]')?.addEventListener('click',()=>{index--;render();});
  root.querySelector('[data-release-next]').onclick=()=>{if(index<items.length-1){index++;render();}else close();};
- root.onkeydown=e=>{if(e.key==='Escape')close();if(e.key==='ArrowRight')root.querySelector('[data-release-next]')?.click();if(e.key==='ArrowLeft')root.querySelector('[data-release-prev]')?.click();};
+ root.onkeydown=e=>{
+   e.stopPropagation();
+   if(e.key==='Tab'){
+     e.preventDefault();
+     const buttons=[...root.querySelectorAll('button')],pos=buttons.indexOf(document.activeElement);
+     buttons[pos<0?(e.shiftKey?buttons.length-1:0):(pos+(e.shiftKey?-1:1)+buttons.length)%buttons.length]?.focus();
+   }
+   if(e.key==='Escape')close();
+   if(e.key==='ArrowRight')root.querySelector('[data-release-next]')?.click();
+   if(e.key==='ArrowLeft')root.querySelector('[data-release-prev]')?.click();
+ };
  root.tabIndex=-1;root.focus();
 }
-function close(){try{localStorage.setItem(key(),new Date().toISOString());}catch{}document.getElementById('softechReleasePresentation')?.remove();}
+function suspend(){request++;document.getElementById('softechReleasePresentation')?.remove();active=null;}
+function close(){try{localStorage.setItem(key(),new Date().toISOString());}catch{}suspend();if(previousFocus?.isConnected)previousFocus.focus({preventScroll:true});}
 async function open(userRole,{force=false,identity='device'}={}){
  if(window.softechSetupReady===false||window.SoftechOnboarding?.isActive())return;
- audience=String(identity||'device').replace(/[^a-zA-Z0-9_.:-]/g,'').slice(0,100)||'device';
- role=userRole==='manager'?'club_owner':userRole;
+ const nextRole=userRole==='manager'?'club_owner':userRole;
+ const nextAudience=String(identity||'device').replace(/[^a-zA-Z0-9_.:-]/g,'').slice(0,100)||'device';
+ if(document.getElementById('softechReleasePresentation')&&nextAudience===audience&&role===nextRole)return;
+ suspend();
+ const seq=request;
+ audience=nextAudience;role=nextRole;
  if(!['club_owner','administrator'].includes(role))return;
- try{version=await currentVersion();if(window.softechSetupReady===false||window.SoftechOnboarding?.isActive())return;active=releaseNotes[version];if(!active)return;if(!force&&localStorage.getItem(key()))return;index=0;render();}catch{}
+ try{
+   const release=await currentVersion();
+   if(seq!==request||window.softechSetupReady===false||window.SoftechOnboarding?.isActive())return;
+   version=release;active=releaseNotes[version];
+   if(!active||!slides().length||(!force&&localStorage.getItem(key())))return;
+   previousFocus=document.activeElement;index=0;render();
+ }catch{}
 }
-window.SoftechReleasePresentation={showIfNeeded:(userRole,identity)=>open(userRole,{identity}),open:(userRole,identity)=>open(userRole,{force:true,identity})};
+window.SoftechReleasePresentation={suspend,showIfNeeded:(userRole,identity)=>open(userRole,{identity}),open:(userRole,identity)=>open(userRole,{force:true,identity})};
+window.addEventListener('storage',e=>{if(e.key==='softech_token')suspend();});
+window.addEventListener('softech:tour-finished',()=>{const who=window.softechReleaseAudience;if(who)open(who.role,{identity:who.identity});});
 window.addEventListener('softech:authenticated',event=>open(event.detail?.role,{identity:event.detail?.identity}));
 if(window.softechReleaseAudience)open(window.softechReleaseAudience.role,{identity:window.softechReleaseAudience.identity});

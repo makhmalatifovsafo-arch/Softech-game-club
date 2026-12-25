@@ -22,7 +22,8 @@ process.env.SOFTECH_KIOSK_SECRET=crypto.randomBytes(40).toString('hex');
 process.env.SOFTECH_CLOUD_KEY=crypto.randomBytes(40).toString('hex');
 fs.mkdirSync('.test-output',{recursive:true});
 const dir=fs.mkdtempSync(path.resolve('.test-output/kiosk-test-'));
-for(const f of ['Shared','Directory.Build.props','NetCafeClient','NetCafeServer/src','NetCafeServer/schema.sql','NetCafeServer/package.json']){
+for(const f of ['Shared','Directory.Build.props','NetCafeClient','NetCafeServer/src','NetCafeServer/schema.sql','NetCafeServer/package.json',
+  'NetCafeServer/public/club-setup-geometry.js','NetCafeServer/public/desk-layout.js']){
   fs.cpSync(f,path.join(dir,f),{recursive:true,filter:s=>!['bin','obj','config.json','node_modules'].includes(path.basename(s))});
 }
 const pin=fs.readFileSync('NetCafeServer/src/services/kioskAccess.js','utf8').match(/const pinned='([^']+)'/)[1];

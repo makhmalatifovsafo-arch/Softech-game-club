@@ -1,6 +1,17 @@
 // These releases intentionally open without the full-screen presentation.
-export const presentationlessReleases=['1.3.5','1.3.6','1.3.14','1.3.15','1.3.16','1.3.17','1.3.18','1.3.19','1.3.20','1.3.21','1.3.22','1.3.23','1.3.24','1.3.25','1.3.26','1.3.27'];
+export const presentationlessReleases=['1.3.5','1.3.6','1.3.14','1.3.15','1.3.16','1.3.17','1.3.18','1.3.19','1.3.20','1.3.21','1.3.22','1.3.23','1.3.24','1.3.25','1.3.26'];
 export const releaseNotes={
+ '1.3.27':{
+  title:'O‘yinlar menyusi va kassa nazorati',
+  intro:'Softech Game Club',
+  slides:[
+   {roles:['club_owner','manager'],icon:'▦',title:'Klientlarda o‘yinlar menyusi',text:'Yangilanishdan keyin Windows yoki RunPad avvalgidek ishlaydi. Softech menyusini tanlasangiz, bo‘sh kompyuterlarda katalog ochiladi. Band kompyuterlar joriy seans tugagach o‘tadi.',action:'Kassa → Sozlamalar → Klient kompyuterlar'},
+   {roles:['club_owner','manager'],icon:'＋',title:'Yangi o‘yinni qanday qo‘shasiz?',text:'O‘yinni klientga o‘rnating. Steam va Games papkalari avtomatik tekshiriladi. Boshqa joyga o‘rnatgan bo‘lsangiz, manzilini kassada kiriting. Har qatorga bittadan papka yozing.',action:'Klient kompyuterlar → Saqlash va qayta qidirish'},
+   {roles:['club_owner','manager'],icon:'◇',title:'Zalni o‘z shaklida chizing',text:'Pero bilan xona burchaklarini belgilang. PC kartasi to‘liq xona ichida turishi kerak. Xaritani saqlashdan oldin har bir xonaga mos tarifni tekshiring.',action:'Kassa → Tartibni tahrirlash'},
+   {roles:['club_owner','manager','administrator'],icon:'✓',title:'Buyurtmani tekshirib qabul qiling',text:'Klientdan buyurtma kelganda PC raqami, mahsulot va to‘lov usulini tekshiring. Seansni yopishda oldin to‘langan bar summasini ikkinchi marta olmang.',action:'Kassa → Buyurtmalar'},
+   {roles:['club_owner','manager','administrator'],icon:'≡',title:'Smenani yopishda naqd pulni sanang',text:'Kassada bor naqd pulni kiriting. Dastur uni hisobdagi summa bilan solishtirib, kamomad yoki ortiqchani ko‘rsatadi. Farq bo‘lsa, sababini izohda yozing.',action:'Kassa → Smenani yopish'}
+  ]
+ },
  '1.3.13':{
   title:'Kassaga kirish va yangilanish',
   intro:'Kirishdagi muammo sababini ko‘ring va klub ma’lumotlarini saqlagan holda qayta tekshiring.',

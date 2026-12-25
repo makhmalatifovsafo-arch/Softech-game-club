@@ -77,6 +77,7 @@
     clearTimeout(timer);clearInterval(watch);activating=false;root?.remove();root=panel=marker=null;
     document.removeEventListener('keydown',keys,true);
     if(!blocked()&&visible(previousFocus))previousFocus.focus({preventScroll:true});
+    if(status==='done')window.dispatchEvent(new Event('softech:tour-finished'));
   }
   function action(name){
     if(name==='later'){close('paused');return;}

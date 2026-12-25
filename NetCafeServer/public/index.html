@@ -4278,6 +4278,8 @@
     }
 
     function showLoginModal() {
+      window.softechReleaseAudience=null;
+      window.SoftechReleasePresentation?.suspend();
       window.SoftechOnboarding?.suspend();
       document.getElementById('loginModal').classList.remove('hidden');
     }
