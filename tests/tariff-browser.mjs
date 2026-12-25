@@ -43,9 +43,19 @@ try {
     return html.slice(from,to);
   };
   const cashier=await browser.newPage();
+  const modules=new Set(['floor-geometry.js','desk-layout.js','club-setup-model.js','club-setup-geometry.js','setup-connection.js']);
+  await cashier.route('http://cashier.test/**',route=>{
+    const file=new URL(route.request().url()).pathname.slice(1);
+    if(!file)return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8">'});
+    if(!modules.has(file))return route.abort();
+    return route.fulfill({contentType:'text/javascript',body:fs.readFileSync('NetCafeServer/public/'+file,'utf8')});
+  });
+  await cashier.goto('http://cashier.test/');
   await cashier.setContent('<style>.hidden{display:none}</style>'+
     sourceBetween('<div id="refundModal"', '<!-- 5.1B MODAL')+
     '<div id="floor-desk-pc1"></div><div id="floor-desk-pc2"></div>');
+  await cashier.evaluate(async()=>{await import('/floor-geometry.js');});
+  assert.equal(await cashier.evaluate(()=>typeof window.SoftechFloor?.landing),'function');
   await cashier.addScriptTag({content:[
     sourceBetween('    let refundPending =','    // ====='),
     sourceBetween('    function handleDeskMouseDown(', '    function handleZoneHeaderMouseDown('),
@@ -108,9 +118,10 @@ try {
   });
   assert.deepEqual(await cashier.evaluate(()=>computersData.map(pc=>pc.zoneId)),[1,2]);
   const assignments=await cashier.evaluate(()=>{
-    const room={id:3,polygon_points:[{x:0,y:0},{x:190,y:0},{x:0,y:150}]};
+    // The full 104x82 card must fit, and desks must have distinct, non-overlapping positions.
+    const room={id:3,x:0,y:0,width:680,height:440,polygon_points:[{x:0,y:0},{x:680,y:0},{x:0,y:440}]};
     zonesData=[room];
-    computersData=[{x:0,y:0,zoneId:1},{x:0,y:0,activeSession:{}},{x:0,y:0},{x:125,y:60}];
+    computersData=[{id:1,x:10,y:10,zoneId:1},{id:2,x:130,y:10,activeSession:{}},{id:3,x:250,y:10},{id:4,x:450,y:70}];
     confirm=()=>false;offerNewRoomAssignment(room);
     const before=computersData.map(pc=>pc.zoneId??null);
     confirm=()=>true;offerNewRoomAssignment(room);
