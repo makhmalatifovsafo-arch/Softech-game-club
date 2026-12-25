@@ -196,8 +196,28 @@ export function createOperatorTools({state,remote,modal,esc,money,notice,can,ref
   for(const b of document.querySelectorAll('[data-topup]'))b.onclick=()=>modal('Balans to‘ldirish','<label>Summa<input name="amount" type="number" min="1" required></label>'+payment(),v=>remote('/api/clients/topup','POST',{userId:Number(b.dataset.topup),amount:Number(v.amount),paymentMethod:v.paymentMethod}));
  }
  async function history(){
-  online();const data=await remote('/api/audit-logs?limit=100');
-  content().innerHTML='<h2>Amallar tarixi</h2><p class="hint">Joriy smenaning oxirgi 100 ta hodisasi.</p>'+data.logs.map(l=>`<section class="card"><strong>${esc(l.eventType)}</strong><p class="hint">${esc(l.createdAt)}</p><dl>${Object.entries(l.details||{}).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(typeof v==='object'?JSON.stringify(v):v)}</dd>`).join('')}</dl></section>`).join('');
+  online();
+  const tab=state.tab,first=await remote('/api/audit-logs?limit=100');
+  if(state.tab!==tab)return;
+  content().innerHTML='<h2>Amallar tarixi</h2><p class="hint">Ochiq smena va smenasiz amallar. Smena yopiq bo‘lsa, oldingi smenalar ham ko‘rinadi.</p><div id="auditRows"></div><button id="auditMore">Avvalgi amallar</button>';
+  const host=document.querySelector('#auditRows'),more=document.querySelector('#auditMore');
+  const names={SHIFT_OPEN:'Smena ochildi',SHIFT_CLOSE:'Smena yopildi',NO_SHIFT_ALERT:'Smenasiz pul amali',SHIFT_POLICY:'Majburiy smena',EXPENSE:'Xarajat',COLLECTION:'Inkassatsiya'};
+  const labels={cashier:'Kassir',amount:'Summa',channel:'To‘lov usuli',endCash:'Sanaldi',cashDifference:'Farq',expectedCash:'Kutilgan naqd',note:'Izoh',withdrawalId:'Chiqim №',required:'Majburiy smena',expenses:'Xarajat',collected:'Inkassatsiya'};
+  function show(data){
+    host.insertAdjacentHTML('beforeend',data.logs.map(l=>`<section class="card"><strong>${esc(names[l.eventType]||l.eventType)}</strong>
+      <p>${l.shiftId?'Smena #'+Number(l.shiftId):'Smenasiz'} · ${esc(l.actorUsername||'Tizim')}</p>
+      <p class="hint">${esc(l.createdAt)}</p><dl>${Object.entries(l.details||{}).map(([k,v])=>`<dt>${esc(labels[k]||k)}</dt><dd>${esc(typeof v==='object'?JSON.stringify(v):typeof v==='boolean'?(v?'Ha':'Yo‘q'):v)}</dd>`).join('')}</dl></section>`).join(''));
+    if(!host.childElementCount)host.textContent='Amallar topilmadi.';
+    more.hidden=!data.nextCursor;
+    more.onclick=run(async()=>{
+      online();more.disabled=true;
+      try{
+        const next=await remote('/api/audit-logs?limit=100&beforeId='+Number(data.nextCursor));
+        if(host.isConnected)show(next);
+      }finally{more.disabled=false;}
+    });
+  }
+  show(first);
  }
  function addItem(){
   modal('Bar mahsuloti qo‘shish','<label>Nomi<input name="name" required maxlength="120"></label><label>Xarid narxi<input name="buyPrice" type="number" min="0" value="0" required></label><label>Sotish narxi<input name="sellPrice" type="number" min="1" required></label><label>Qoldiq<input name="stockQuantity" type="number" min="0" step="1" required></label><label>Tur<select name="category"><option value="DRINKS">Ichimlik</option><option value="SNACKS">Yegulik</option><option value="OTHER">Boshqa</option></select></label>',v=>remote('/api/bar/items','POST',{...v,buyPrice:Number(v.buyPrice),sellPrice:Number(v.sellPrice),stockQuantity:Number(v.stockQuantity)}));

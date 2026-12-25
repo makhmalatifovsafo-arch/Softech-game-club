@@ -155,7 +155,7 @@ export function settleBookingFunding(db,session,preview,paymentMethod,actorId) {
   write(f.gameAmountToCollect,paymentMethod,'POSTPAID_SETTLEMENT','GAME_TIME_SETTLEMENT');
   write(bar,paymentMethod,'BAR_SALE','BAR_SALE_CHECKOUT_COLLECTED');
   barPayments.push({method:paymentMethod,amount:bar});
-  markBarOrdersPaid(db,session.club_id,preview.pendingOrderIds,barPayments);
+  markBarOrdersPaid(db,session.club_id,preview.pendingOrderIds,barPayments,actorId);
   db.prepare('INSERT OR IGNORE INTO session_funding_settlements(session_id) VALUES(?)').run(session.id);
   return true;
 }

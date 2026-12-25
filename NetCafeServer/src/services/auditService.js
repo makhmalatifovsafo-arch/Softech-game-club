@@ -63,7 +63,29 @@ export function formatAuditEntry(row) {
   let summary = '';
 
   // 1. SESSION Actions
-  if(action==='BOOKING_MOVED'||action.startsWith('ONLINE_BOOKING_')){
+  if(['EXPENSE','COLLECTION','SHIFT_POLICY','NO_SHIFT_ALERT'].includes(action)){
+    title={EXPENSE:'Xarajat',COLLECTION:'Inkassatsiya',SHIFT_POLICY:'Majburiy smena',NO_SHIFT_ALERT:'Smenasiz pul amali'}[action];
+    badgeColor='yellow';
+    summary=action==='SHIFT_POLICY'?(parsedDetails.required?'Yoqildi':'O‘chirildi'):
+      [parsedDetails.withdrawalId?'№'+parsedDetails.withdrawalId:parsedDetails.channel,formatMoney(parsedDetails.amount),parsedDetails.note].filter(Boolean).join(' · ');
+  }else if(action==='REFUND_ALERT'){
+    title='Qaytimni tekshiring';badgeColor='yellow';
+    summary=(parsedDetails.bookingId?'Bron depoziti':parsedDetails.fast?'Tez qaytim':'Yirik qaytim')+' · '+formatMoney(parsedDetails.amount);
+  }else if(action==='STOP_ALERT'){
+    title='Ko‘p bekor qilish';badgeColor='yellow';
+    summary=parsedDetails.window+' daqiqada '+parsedDetails.count+' ta seans bekor qilindi yoki qaytim bilan erta yopildi';
+  }else if(action==='MAINTENANCE_ON'){
+    title='Texnik xizmat yoqildi';badgeColor='yellow';
+    summary='PC-'+String(parsedDetails.pcNumber).padStart(2,'0')+' kompyuterida texnik xizmat rejimi yoqildi';
+  }else if(action.startsWith('BAR_ORDER_')){
+    title={BAR_ORDER_NEW:'Yangi buyurtma',BAR_ORDER_ACCEPTED:'Buyurtma qabul qilindi',BAR_ORDER_REJECTED:'Buyurtma rad etildi',
+      BAR_ORDER_ON_WAY:'Yetkazilmoqda',BAR_ORDER_DELIVERED:'Yetkazildi',BAR_ORDER_PAID:'Bar to‘lovi olindi'}[action]||'Bar buyurtmasi';
+    badgeColor=action==='BAR_ORDER_PAID'?'green':'yellow';
+    summary=['#'+parsedDetails.orderId,parsedDetails.pcNumber,parsedDetails.items?.join(', '),formatMoney(parsedDetails.totalAmount),parsedDetails.reason].filter(Boolean).join(' • ');
+    if(action==='BAR_ORDER_PAID'&&parsedDetails.paymentMethod!=='CLIENT_BALANCE'){
+      impactAmount=Number(parsedDetails.totalAmount);formattedImpact='+'+formatMoney(impactAmount);
+    }
+  } else if(action==='BOOKING_MOVED'||action.startsWith('ONLINE_BOOKING_')){
     title={BOOKING_MOVED:'Bron ko‘chirildi',ONLINE_BOOKING_APPROVED:'Telegram broni tasdiqlandi',ONLINE_BOOKING_REJECTED:'Telegram broni rad etildi',
       ONLINE_BOOKING_REQUESTED:'Telegram bron so‘rovi',ONLINE_BOOKING_CLAIMED:'To‘lov haqida xabar · tekshirilmagan',
       ONLINE_BOOKING_WITHDRAWN:'Mijoz so‘rovni bekor qildi',ONLINE_BOOKING_RETURNED:'To‘lov qaytarildi',ONLINE_BOOKING_SETTINGS:'Onlayn bron sozlamalari'}[action]||'Onlayn bron';
@@ -168,14 +190,16 @@ export function formatAuditEntry(row) {
       formattedImpact = `+${formatMoney(amt)}`;
     }
     summary = `Mijoz: ${parsedDetails.username || 'Foydalanuvchi'} • To'ldirildi: ${formatMoney(amt)} (${paymentName(parsedDetails.paymentMethod)})`;
-  } else if (action === 'OPEN_SHIFT') {
+  } else if (action === 'OPEN_SHIFT' || action==='SHIFT_OPEN') {
     title = "Smena ochildi";
     badgeColor = 'green';
     summary = `Kassir: ${parsedDetails.cashierName || row.actor_username || 'Admin'} • Boshlang'ich kassa: ${formatMoney(parsedDetails.startCash || 0)}`;
-  } else if (action === 'CLOSE_SHIFT') {
+  } else if (action === 'CLOSE_SHIFT' || action==='SHIFT_CLOSE') {
     title = "Smena yopildi";
     badgeColor = 'red';
-    summary = `Topshirilgan naqd: ${formatMoney(parsedDetails.endCash || 0)} • Tizim naqd: ${formatMoney(parsedDetails.systemCash || 0)} • Kassa farqi: ${formatMoney(parsedDetails.difference || 0)}`;
+    const diff=parsedDetails.cashDifference??parsedDetails.difference??0;
+    badgeColor=diff<0?'red':diff>0?'yellow':'green';
+    summary='Sanaldi '+formatMoney(parsedDetails.endCash||0)+' · Kutilgan '+formatMoney(parsedDetails.expectedCash??((parsedDetails.startCash||0)+(parsedDetails.systemCash||0)))+' · '+(diff===0?'Mos':(diff<0?'Kamomad ':'Ortiqcha ')+formatMoney(Math.abs(diff)));
   }
 
   // 4. SYSTEM & SECURITY

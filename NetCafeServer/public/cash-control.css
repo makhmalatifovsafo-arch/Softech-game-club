@@ -1,0 +1,39 @@
+#cashControlPanel{margin:auto;width:min(760px,95vw);max-height:92vh;padding:0;color:#f4f6ff;background:#10141f;border:1px solid #34405b;border-radius:20px;box-shadow:0 22px 70px #0009;font:14px/1.5 "Segoe UI",sans-serif;overflow:auto;color-scheme:dark}
+#cashControlPanel::backdrop{background:#030610bc}
+#cashControlPanel header{display:flex;align-items:center;justify-content:space-between;padding:14px 22px;border-bottom:1px solid #293146;position:sticky;top:0;background:#10141f;z-index:1}
+#cashControlPanel h2{font-size:20px;font-weight:700}
+#cashControlPanel section{padding:20px 22px;overflow-wrap:anywhere}
+#cashControlPanel .ccCols{display:grid;grid-template-columns:1.32fr 1fr;gap:22px}
+#cashControlPanel aside,#cashControlPanel .ccHistory{padding:16px;background:#171e2e;border-radius:14px;align-self:start}
+#cashControlPanel h3{font-size:15px;font-weight:700;margin-bottom:10px}
+#cashControlPanel p{margin:5px 0 12px;color:#b4c1d8;font-size:13px}
+#cashControlPanel aside h3:not(:first-child){margin-top:20px}
+#cashControlPanel .ccRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:5px 0;color:#b4c1d8;font-size:13px;font-variant-numeric:tabular-nums}
+#cashControlPanel b{color:white}
+#cashControlPanel .ccTotal{margin-top:8px;padding:6px 0;border-top:1px solid #303c55}
+#cashControlPanel .ccTotal b{color:#6fdcff;font-size:19px}
+#cashControlPanel label{display:block;margin-top:12px;font-weight:600}
+#cashControlPanel input,#cashControlPanel textarea{margin-top:6px;padding:10px 12px;background:#090d15;border:1px solid #35435e;border-radius:10px;color:white;display:block;width:100%;font:inherit;resize:vertical}
+#cashControlPanel input{font-size:18px}
+#cashControlPanel :focus-visible{outline:2px solid #4cd5ff;outline-offset:2px}
+#cashControlPanel output{display:block;min-height:26px;padding-top:5px}
+#cashControlPanel .ccLoss{color:#ff8f9c}
+#cashControlPanel .ccExtra{color:#ffd382}
+#cashControlPanel .ccMatch{color:#64edbd}
+#cashControlPanel button{border-radius:10px;padding:9px 14px;background:#26324a;color:white;font-weight:700;cursor:pointer}
+#cashControlPanel header button{font:22px/1 "Segoe UI";padding:5px 10px}
+#cashControlPanel section button,#cashControlPanel .ccHistory{margin-top:16px}
+#cashControlPanel .ccPrimary{background:#5ad8fc;color:#071928;width:100%;min-height:44px}
+#cashControlPanel button:disabled{background:#293249;color:#adbad0;cursor:default}
+#cashControlPanel summary{cursor:pointer;color:#7fdbff;font-weight:600}
+#cashControlPanel article{padding:10px 0;border-top:1px solid #303c55;margin-top:8px}
+@media(max-width:660px){#cashControlPanel .ccCols{grid-template-columns:1fr}#cashControlPanel section{padding:14px}}
+#cashControlPanel select{display:block;width:100%;min-width:0;margin-top:6px;border:1px solid #455371;border-radius:10px;background:#0e1422;padding:10px;color:#fff;font:inherit}
+#cashControlPanel .ccPick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+#cashControlPanel .ccPick label,#cashControlPanel .ccCols>*{min-width:0}
+#ccCompare>div{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;padding:8px 0;border-bottom:1px solid #303c55;font-size:13px;font-variant-numeric:tabular-nums}
+#ccCompare b{text-align:right}
+#cashControlPanel #ccReport{margin-top:14px}
+#cashControlPanel #ccOut output{color:#ffd382}
+#cashControlPanel #ccOut button{background:#94e4ff;color:#10141f}
+@media(max-width:480px){#cashControlPanel .ccPick{grid-template-columns:1fr}#ccCompare>div{font-size:12px}}

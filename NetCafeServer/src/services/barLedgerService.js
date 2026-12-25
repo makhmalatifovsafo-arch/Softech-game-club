@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {markBarOrdersPaid} from './barPaymentAllocation.js';
+import {watchCheckout} from './cashControl.js';
 import { postpaidGameBill } from './clientSessionState.js';
 import { isMemberSession, isPrepaidMember, prepaidRefund, settleMemberUsage, getMemberSessionSummary } from './memberBilling.js';
 import { getFinancialBreakdown } from './financialBreakdown.js';
@@ -269,11 +270,12 @@ export class BarLedgerService {
           }
           recordBarPart(externalBarAmount,validPayMethod,'COLLECTED');
           parts.push({method:validPayMethod,amount:externalBarAmount});
-          markBarOrdersPaid(db,targetClubId,preview.pendingOrderIds,parts);
+          markBarOrdersPaid(db,targetClubId,preview.pendingOrderIds,parts,cashierUserId);
         }
 
       }
       verifySettlement(preview,before);
+      watchCheckout(db,targetClubId,cashierUserId,preview);
       // 3. Sessiyani yakunlash (COMPLETED)
       db.prepare(`
         UPDATE sessions 
@@ -328,6 +330,8 @@ export class BarLedgerService {
 
       // 6. Audit jurnaliga hodisani yozish
       logAuditEvent(targetClubId, null, 'SESSION_STOP', {
+        actorId:cashierUserId,actorUsername:db.prepare('SELECT username FROM users WHERE id=? AND club_id=?').get(cashierUserId??null,targetClubId)?.username||'Tizim',
+        cashRefund:preview.refundAmount,balanceRefund:preview.balanceRefund,playedMinutes:preview.playedMinutes,
         sessionId: preview.sessionId,
         computerId: preview.computerId,
         gameBill: preview.gameBill,

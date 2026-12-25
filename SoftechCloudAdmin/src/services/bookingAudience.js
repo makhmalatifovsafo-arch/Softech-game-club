@@ -90,17 +90,17 @@ export async function visit(storage,initData,club=null,identity=null,history=fal
    recent.set(key,at);return;
  }
  await record(storage,visitor,at,1,username);
- // A subscriber registry outage must not block a booking.
- await recoverStarter(storage,visitor,user.chat).catch(()=>console.warn('Booking subscriber recovery unavailable.'));
- const links=storage.db?storage.db.prepare('SELECT club_id,staff_role FROM booking_membership WHERE visitor=? AND staff_role IS NOT NULL ORDER BY club_id').all(visitor)
-   :await remote(storage.client.from('booking_membership').select('club_id,staff_role').eq('visitor',visitor).not('staff_role','is',null).order('club_id'));
+ // All three reads use the verified visitor and are independent once recorded.
+ const [links,rows]=await Promise.all([
+   storage.db?storage.db.prepare('SELECT club_id,staff_role FROM booking_membership WHERE visitor=? AND staff_role IS NOT NULL ORDER BY club_id').all(visitor)
+     :remote(storage.client.from('booking_membership').select('club_id,staff_role').eq('visitor',visitor).not('staff_role','is',null).order('club_id')),
+   !history?[]:storage.db?storage.db.prepare('SELECT club_id FROM booking_membership WHERE visitor=? ORDER BY last_visit DESC,club_id LIMIT 100').all(visitor)
+     :remote(storage.client.from('booking_membership').select('club_id').eq('visitor',visitor)
+       .order('last_visit',{ascending:false,nullsFirst:false}).order('club_id').limit(100)),
+   recoverStarter(storage,visitor,user.chat).catch(()=>console.warn('Booking subscriber recovery unavailable.'))
+ ]);
  const profileData={staff:links.map(r=>({club:Number(r.club_id),role:r.staff_role}))};
  if(history){
-   // Never accept a visitor identifier from the client. Old memberships also
-   // work even if the club has stopped listing new seats.
-   const rows=storage.db?storage.db.prepare('SELECT club_id FROM booking_membership WHERE visitor=? ORDER BY last_visit DESC,club_id LIMIT 100').all(visitor)
-     :await remote(storage.client.from('booking_membership').select('club_id').eq('visitor',visitor)
-       .order('last_visit',{ascending:false,nullsFirst:false}).order('club_id').limit(100));
    profileData.clubs=[...new Set(rows.map(r=>Number(r.club_id)).filter(n=>Number.isSafeInteger(n)&&n>0))];
    profileData.scope=crypto.createHmac('sha256',env()).update('booking-display:'+user.chat).digest('hex');
  }

@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +10,7 @@ import {pathToFileURL} from 'node:url';
 test('100000 checkouts reconcile the receipt, bar, session, cash and member balance to the som', {timeout:600000}, async()=>{
   fs.mkdirSync('.test-output',{recursive:true});
   const dir=fs.mkdtempSync(path.resolve('.test-output/billing-gate-'));
-  for(const f of ['src','schema.sql','package.json'])fs.cpSync(path.join('NetCafeServer',f),path.join(dir,f),{recursive:true});
+  copyCashierFiles(dir,'src',true);
   process.env.NODE_ENV='test';
   const load=name=>import(pathToFileURL(path.join(dir,'src',name+'.js')));
   const {db,initDatabase}=await load('db');initDatabase();

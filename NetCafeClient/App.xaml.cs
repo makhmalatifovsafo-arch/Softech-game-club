@@ -3,6 +3,7 @@ using System.Threading;
 using System.Windows;
 using NetCafeClient.Services;
 using NetCafeClient.Views;
+using Softech.Networking;
 using WpfApplication = System.Windows.Application;
 
 namespace NetCafeClient;
@@ -19,9 +20,11 @@ public partial class App : WpfApplication
 
     // ---- Single-instance Mutex ----
     private static Mutex? _instanceMutex;
+    private readonly CancellationTokenSource _removalStop = new();
 
     // ---- Windows ----
     private readonly System.Collections.Generic.List<AdminMessageWindow> _adminMessages = new();
+    private Window? _barNotice;
     private LockWindow?               _lockWindow;
     private TimeWidgetWindow?         _timeWidget;
     private MaintenanceToolbarWindow? _maintenanceToolbar;
@@ -41,6 +44,7 @@ public partial class App : WpfApplication
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        Softech.Updates.UninstallRegistration.AfterUpgrade(server: false);
 
         string[] args = e.Args;
 
@@ -65,7 +69,7 @@ public partial class App : WpfApplication
 
         // ---- 1. Single-instance tekshiruvi ----
         bool isNew;
-        _instanceMutex = new Mutex(initiallyOwned: true, "NetCafeClient_TekirQulf_Mutex", out isNew);
+        _instanceMutex = new Mutex(initiallyOwned: true, ClientRemovalChannel.InstanceName, out isNew);
 
         if (!isNew)
         {
@@ -116,12 +120,19 @@ public partial class App : WpfApplication
         _wsService = new WebSocketClientService();
         _lockWindow.SetPcNumber(_wsService.PcNumber);
         _lockWindow.SetServerStatus(false,_wsService.DeskWarning);
+        _lockWindow.LinkCheckRequested += _wsService.RequestLinkCheck;
+        _wsService.OnLinkChanged += state => Dispatcher.InvokeAsync(() =>
+        {
+            if(!_wsService.IsLoginReady && !_wsService.ServerLocked)
+                _lockWindow.SetLinkState(_wsService.IsConnected ? DeskLink.Sync : state,_wsService.DeskWarning);
+        });
         _maintenanceToolbar.SetPcInfo(_wsService.PcNumber);
+        _wsService.OnGameMenu += ReceiveGameMenu;
 
         // ---- 8. LockWindow login va QR hodisalari ----
         _lockWindow.OnLoginRequested += (username, password, minutes) =>
         {
-            if (!_wsService.IsConnected) { _lockWindow.ShowError("Server bilan aloqa yo‘q. Ulanishni tekshiring va qayta kiring."); return; }
+            if (!_wsService.IsLoginReady) { _lockWindow.SetServerStatus(false,_wsService.DeskWarning); return; }
             _ = _wsService.SendMemberLoginAsync(username, password, minutes);
         };
 
@@ -162,8 +173,10 @@ public partial class App : WpfApplication
                     _lockWindow?.SetPcNumber(_wsService.PcNumber);
                     _maintenanceToolbar?.SetPcInfo(_wsService.PcNumber);
                 }
-                _lockWindow?.SetServerStatus(isConnected,_wsService?.DeskWarning);
+                if(isConnected)_lockWindow?.SetLinkState(DeskLink.Sync,_wsService?.DeskWarning);
+                else _lockWindow?.SetServerStatus(false,_wsService?.DeskWarning);
                 _timeWidget?.SetServerConnected(isConnected);
+                RefreshGameState();
             });
         };
 
@@ -172,6 +185,7 @@ public partial class App : WpfApplication
             Dispatcher.Invoke(() =>
             {
                 _lockWindow?.SetZoneInfo(zoneName, pricePerHour, formattedRate);
+                if(_wsService.IsLoginReady)_lockWindow?.SetServerStatus(true,_wsService.DeskWarning);
                 if (!string.IsNullOrEmpty(qrToken))
                 {
                     _lockWindow?.SetQrToken(qrToken);
@@ -193,6 +207,7 @@ public partial class App : WpfApplication
                 _lockWindow?.ResetFields();
                 UnlockScreen();
                 _timeWidget?.StartMemberSession(username, balance, remainingSeconds, _wsService.PcNumber);
+                PresentLibrary(balance);
             });
         };
 
@@ -206,6 +221,10 @@ public partial class App : WpfApplication
             Dispatcher.Invoke(() =>
             {
                 _timeWidget?.UpdateBalance(balance);
+                if(_library!=null&&_isSessionActive){
+                    _funds=balance;_library.UpdateAccount(_timeWidget?.MemberName,balance);
+                    _shop?.SetClientContext(_wsService.PcNumber,_timeWidget?.MemberName??"Mehmon",balance,_timeWidget?.MemberName!=null);
+                }
             });
         };
 
@@ -229,6 +248,7 @@ public partial class App : WpfApplication
                 {
                     _timeWidget?.StartStandardSession(remainingSeconds, tariffName, _wsService.PcNumber, customerName);
                 }
+                PresentLibrary(clientBalance);
             });
         };
 
@@ -245,9 +265,11 @@ public partial class App : WpfApplication
         {
             Dispatcher.Invoke(() =>
             {
+                _barNotice?.Close();
                 _isSessionActive = false;
                 _timeWidget?.StopSession();
                 _lockWindow?.ResetFields();
+                if(_wsService.IsLoginReady)_lockWindow?.SetServerStatus(true,_wsService.DeskWarning);
                 LockScreen();
                 AutoUpdateService.Instance.OnSessionEnded();
             });
@@ -261,6 +283,26 @@ public partial class App : WpfApplication
             notice.Show();
         });
 
+        _wsService.OnBarStatus += status =>
+        {
+            if(!_isSessionActive||_isMaintenance)return;
+            _barNotice?.Close();
+            var area=SystemParameters.WorkArea;
+            var notice=new Window {
+                WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,ShowActivated=false,
+                ShowInTaskbar=false,Topmost=true,SizeToContent=SizeToContent.Height,
+                Width=Math.Min(420,area.Width-32),Top=area.Top+70,
+                Background=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(18,31,42)),
+                Content=new System.Windows.Controls.TextBlock{Text=status,FontSize=16,FontWeight=FontWeights.SemiBold,
+                    TextWrapping=TextWrapping.Wrap,Margin=new Thickness(18),Foreground=System.Windows.Media.Brushes.White}
+            };
+            notice.Left=area.Right-notice.Width-16;
+            var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(7)};
+            timer.Tick+=(_,_)=>notice.Close();
+            notice.Closed+=(_,_)=>{timer.Stop();if(_barNotice==notice)_barNotice=null;};
+            notice.MouseLeftButtonUp+=(_,_)=>notice.Close();
+            _barNotice=notice;notice.Show();timer.Start();
+        };
         _wsService.OnSessionBarNotice += (sessionId, message, amount) =>
             _ = ShowSessionBarNoticeAfterLockAsync(sessionId, message, amount);
         _wsService.OnMemberSessionEnded += summary =>
@@ -278,6 +320,7 @@ public partial class App : WpfApplication
         _wsService.OnDeviceLicenseRestored += () =>
         {
             if (!_isSessionActive && !_isMaintenance) _lockWindow?.ResetFields();
+            _lockWindow?.SetServerStatus(_wsService.IsLoginReady,_wsService.DeskWarning);
         };
         _wsService.OnEmergencyLockdown += (reason, message) =>
         {
@@ -299,6 +342,15 @@ public partial class App : WpfApplication
 
         // ---- 12. WebSocket ulanishni boshlash ----
         _wsService.Start();
+        if (!IsDevMode && System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, Softech.Updates.UninstallRegistration.Tool)))
+            _ = ClientRemovalChannel.Listen(AppContext.BaseDirectory, token => Dispatcher.InvokeAsync(() =>
+            {
+                if (token.IsCancellationRequested || Dispatcher.HasShutdownStarted || _isSessionActive || _wsService.HasActiveSession)
+                    return false;
+                _wsService.Stop();
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, new Action(AdminGracefulExit));
+                return true;
+            }, System.Windows.Threading.DispatcherPriority.Normal, token).Task, _removalStop.Token);
         int healthArg = Array.IndexOf(args, "--update-health");
         if (healthArg >= 0 && healthArg + 1 < args.Length)
         {
@@ -323,6 +375,7 @@ public partial class App : WpfApplication
     /// </summary>
     public void AdminGracefulExit()
     {
+        _isSessionActive=false;
         try
         {
             WatchdogService.RequestGracefulShutdown();
@@ -356,7 +409,10 @@ public partial class App : WpfApplication
     /// </summary>
     public void EnableMaintenanceMode()
     {
+        if(_isMaintenance)return;
+        HideLibrary();
         _isMaintenance = true;
+        _wsService?.ReportMaintenance();
         try
         {
             _lockWindow?.Hide();
@@ -456,8 +512,11 @@ public partial class App : WpfApplication
     // -----------------------------------------------------------------------
     private void LockScreen()
     {
+        _barNotice?.Close();
         _isMaintenance = false;
         _isSessionActive = false;
+        HideLibrary();
+        ApplyGameMenu();
         // 1. Vidjetni yashirish
         _timeWidget?.StopSession();
         _maintenanceToolbar?.Hide();
@@ -520,6 +579,7 @@ public partial class App : WpfApplication
     // -----------------------------------------------------------------------
     protected override void OnExit(ExitEventArgs e)
     {
+        _removalStop.Cancel();
         if (_instanceMutex == null)
         {
             base.OnExit(e);

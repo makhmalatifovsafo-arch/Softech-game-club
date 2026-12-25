@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -11,7 +12,7 @@ import { deliverStaffAccounts } from '../src/services/staffAccountSync.js';
 test('administrator sync is independent of telemetry, concurrent logins share delivery, signatures and rotation remain enforced', async () => {
   fs.mkdirSync('.test-output', { recursive: true });
   const dir = fs.mkdtempSync(path.resolve('.test-output/staff-sync-'));
-  for (const entry of ['src', 'schema.sql', 'package.json']) fs.cpSync(path.join('NetCafeServer', entry), path.join(dir, entry), { recursive: true });
+  copyCashierFiles(dir,'src',true);
   process.env.NODE_ENV = 'test';
   const { db, initDatabase } = await import(pathToFileURL(path.join(dir, 'src/db.js')));
   initDatabase();

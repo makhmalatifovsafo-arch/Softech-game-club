@@ -48,16 +48,23 @@ public partial class TimeWidgetWindow : Window
     public Func<string, string?, string, System.Threading.Tasks.Task<System.Text.Json.JsonElement>>? UpdateAccount;
     private string _memberUsername = "";
     private Views.AccountSettingsWindow? _accountWindow;
+    internal Window? LibraryHost;
+    internal event Action<string,bool>? SessionDisplay;
+    internal void RequestEnd(){if(BtnLogout.IsEnabled)BtnLogout_Click(this,new RoutedEventArgs());}
+    internal void ShowAccount() => BtnAccount_Click(this,new RoutedEventArgs());
+    internal string? MemberName => _canSelfClose ? _memberUsername : null;
+    internal event Action<string>? Renamed;
     private void BtnAccount_Click(object sender, RoutedEventArgs e)
     {
         if (!_canSelfClose || UpdateAccount == null) return;
         if (_accountWindow != null) { _accountWindow.Activate(); return; }
         var dialog = new Views.AccountSettingsWindow(_memberUsername, UpdateAccount);
         _accountWindow = dialog;
-        dialog.Owner = this;
+        dialog.Owner = LibraryHost??this;
         dialog.Saved += username => {
             if (!ReferenceEquals(_accountWindow, dialog) || !_canSelfClose) return;
             _memberUsername = username; TxtMemberName.Text = username;
+            Renamed?.Invoke(username);
         };
         dialog.Closed += (_, _) => { if (ReferenceEquals(_accountWindow, dialog)) _accountWindow = null; };
         dialog.Show();
@@ -203,7 +210,7 @@ public partial class TimeWidgetWindow : Window
     private void UpdateFullscreenVisibility()
     {
         if (!_sessionActive) return;
-        var fullscreen = IsForeignFullscreenWindowActive();
+        var fullscreen = (LibraryHost!=null&&(LibraryHost.IsActive||_accountWindow?.IsVisible==true)) || IsForeignFullscreenWindowActive();
         if (fullscreen && !_hiddenForFullscreen)
         {
             _hiddenForFullscreen = true;
@@ -294,6 +301,8 @@ public partial class TimeWidgetWindow : Window
             }
         }
 
+        if(_sessionActive)SessionDisplay?.Invoke(TxtTimeLabel.Text+TxtRemainingTime.Text+
+            (!_canSelfClose&&_sessionInfo!=null?"   ·   "+TxtTariff.Text:""),_canSelfClose&&_remainingSeconds>=0);
         // Agar 5 daqiqadan kam qolsa, qizil/ogohlantiruvchi rang
         if (_remainingSeconds >= 0 && _remainingSeconds < 300)
         {

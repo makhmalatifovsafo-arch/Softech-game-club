@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 test('free booking uses shared session pricing, atomic receipts, collision guards and completion history',async()=>{
   fs.mkdirSync('.test-output',{recursive:true});
   const dir=fs.mkdtempSync(path.resolve('.test-output/booking-sessions-'));
-  for(const file of ['src','schema.sql','package.json'])fs.cpSync(path.join('NetCafeServer',file),path.join(dir,file),{recursive:true});
+  copyCashierFiles(dir,'src',true);
   process.env.NODE_ENV='test';
   const load=file=>import(pathToFileURL(path.join(dir,'src',file)).href);
   const {db,initDatabase}=await load('db.js'); initDatabase();

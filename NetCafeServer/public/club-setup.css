@@ -59,3 +59,20 @@
   .room-tools .tool-group button span{display:block;margin:0 0 6px}
   .drawing-guide{gap:5px}.drawing-guide span{flex-basis:100%}
 }
+.wall-lock{display:inline-flex;align-items:center;gap:7px;font-size:13px;cursor:pointer}
+.wall-lock input{width:16px;height:16px;accent-color:var(--lime)}
+.map-computers .map-item{color:#adbfba}
+.map-computers .map-item.selected{color:var(--lime)}
+.map-computers .map-item .pc-label{font-size:23px;font-weight:700;font-variant-numeric:tabular-nums}
+.map-computers .map-item.misplaced .pc-shape{fill:#451f28;stroke:var(--red);stroke-width:2}
+.map-computers .map-item.misplaced{color:var(--red)}
+.map-computers .map-item path{pointer-events:none}
+#pcPlacement{margin:0 0 14px}
+#roomSpace{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.map-dialog{width:calc(100vw - 28px);max-width:none;height:calc(100vh - 28px);max-height:none;padding:0;background:var(--panel)}
+.map-dialog .map-card{display:flex;flex-direction:column;height:100%;overflow:auto}
+.map-dialog .map-host{flex:1;min-height:240px;height:auto}
+.map-dialog .toolbar,.map-dialog .map-caption,.map-dialog .map-view-controls{flex:none}
+#computersStage .map-host{height:clamp(360px,60vh,650px)}
+.map-card #pcPlacement{margin:0}
+.toolbar [data-expand-map]{color:var(--lime)}

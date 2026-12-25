@@ -15,6 +15,7 @@ public class SnackItem : INotifyPropertyChanged
     public string Category { get; set; } = "Ichimliklar"; // Energetiklar, Ichimliklar, Gazaklar, Fast-Food, Kofe
     public double Price { get; set; }
     public string Volume { get; set; } = string.Empty; // 250 ml, 140 g, 1 dona
+    public bool HasVolume => !string.IsNullOrWhiteSpace(Volume);
     public string Description { get; set; } = string.Empty;
     public string IconEmoji { get; set; } = "🥤";
     public string Badge { get; set; } = string.Empty; // HOT, XIT, YANGI

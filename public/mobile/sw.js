@@ -1,4 +1,4 @@
-const CACHE='softech-club-mobile-v23';
+const CACHE='softech-club-mobile-v24';
 const ASSETS=['/mobile/','/mobile/index.html','/mobile/style.css','/mobile/app.js','/mobile/live.js','/mobile/release-presentation.js','/mobile/release-notes.js','/mobile/release-presentation-data.js','/mobile/operator-tools.js','/mobile/manager-tools.js','/mobile/report-view.js','/mobile/power-confirm.js','/mobile/crypto.js','/mobile/computer-state.js','/mobile/manifest.webmanifest','/mobile/icon.svg','/mobile/icon-180.png','/mobile/icon-192.png','/mobile/icon-512.png'];
 ASSETS.push('/mobile/checkout-view.js','/mobile/booking-tools.js','/mobile/booking-time.js','/mobile/booking-money-view.js');
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)));self.skipWaiting();});

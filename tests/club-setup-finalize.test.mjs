@@ -4,8 +4,9 @@ import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import {initializeClubSetup,ClubSetupDrafts,emptySetupDraft} from '../NetCafeServer/src/services/clubSetup.js';
-import {setupFingerprint} from '../NetCafeServer/src/services/clubSetupContext.js';
+import {setupFingerprint,clubSetupContext} from '../NetCafeServer/src/services/clubSetupContext.js';
 import {finalizeClubSetup,clubSetupStatus} from '../NetCafeServer/src/services/clubSetupFinalize.js';
+import {readFloor,saveFloor} from '../NetCafeServer/src/services/floorLayout.js';
 function fixture(){
   fs.mkdirSync('.test-output',{recursive:true});const file=path.join(fs.mkdtempSync(path.resolve('.test-output/setup-final-')),'club.db');
   const db=new DatabaseSync(file);db.exec(fs.readFileSync('NetCafeServer/schema.sql','utf8'));
@@ -22,6 +23,30 @@ function fixture(){
   const options={maxComputers:10,clients:[{pcId:'stable-pc',pcNumber:1,ipAddress:'192.168.1.101',macAddress:'02:00:00:00:00:01',lastHeartbeat:Date.now(),socket:{readyState:1}}]};
   return {db,file,draft,store,options};
 }
+test('cashier layout respects active rooms and rolls back late failures without losing the setup map',()=>{
+  const {db,options}=fixture();
+  try{
+    if(!db.prepare('PRAGMA table_info(grid_layout)').all().some(c=>c.name==='rotation'))
+      db.exec('ALTER TABLE grid_layout ADD COLUMN rotation INTEGER DEFAULT 0');
+    finalizeClubSetup(db,1,10,{requestId:'cashier-room-guard-0001',revision:1},options);
+    const map=readFloor(db,1);
+    db.exec("INSERT INTO sessions(id,club_id,computer_id,tariff_id,ends_at,status,total_amount) VALUES('playing',1,'stable-pc','historical-rate','2026-01-01','ACTIVE',1234)");
+    map.zones[0].zone_type='VIP';
+    assert.throws(()=>saveFloor(db,1,map),/faol seans/);
+    map.zones[0].zone_type='STANDARD';
+    map.computers[0].x=0;
+    saveFloor(db,1,map);
+    const saved=readFloor(db,1);
+    assert.equal(saved.computers[0].x,0);
+    assert.equal(db.prepare("SELECT total_amount FROM sessions WHERE id='playing'").get().total_amount,1234);
+    const broken=structuredClone(saved);
+    broken.zones[0].name='Rollback';
+    broken.computers[0].name='Edited PC';
+    db.exec("CREATE TRIGGER reject_grid BEFORE UPDATE ON grid_layout BEGIN SELECT RAISE(ABORT,'grid failure'); END");
+    assert.throws(()=>saveFloor(db,1,broken),/grid failure/);
+    assert.deepEqual(readFloor(db,1),saved);
+  }finally{db.close();}
+});
 test('final setup atomically applies registered PCs and room pricing; receipt survives restart and never reapplies',()=>{
   const f=fixture();let {db}=f;const request={requestId:'repeat-safe-request-0001',revision:1};
   try{
@@ -40,6 +65,26 @@ test('final setup atomically applies registered PCs and room pricing; receipt su
     assert.throws(()=>finalizeClubSetup(db,1,10,{...request,revision:2},f.options),{statusCode:409});
     assert.equal(clubSetupStatus(db,1).required,false);
   }finally{db.close();}
+});
+test('pen room survives finalization with the same floor coordinates, desk, and zone-specific rate',()=>{
+  const f=fixture();
+  try{
+    const points=[[0,0],[400,0],[400,150],[150,150],[150,300],[0,300]].map(([x,y])=>({x,y}));
+    f.draft.rooms[0].polygonPoints=points;
+    f.store.save(1,10,1,f.draft,setupFingerprint(f.db,1));
+    // Top-left is in the room but the right edge crosses the inner corner.
+    assert.throws(()=>finalizeClubSetup(f.db,1,10,{requestId:'elbow-check-00001',revision:2},f.options),{statusCode:422});
+    assert.equal(f.db.prepare('SELECT count(*) n FROM zones').get().n,0);
+    Object.assign(f.draft.computers[0],{x:20,y:170});
+    f.store.save(1,10,2,f.draft,setupFingerprint(f.db,1));
+    finalizeClubSetup(f.db,1,10,{requestId:'elbow-check-00002',revision:3},f.options);
+    const result=clubSetupContext(f.db,1,f.options).initialDraft;
+    assert.deepEqual(result.rooms[0].polygonPoints,points);
+    assert.equal(result.computers[0].roomId,result.rooms[0].id);
+    assert.equal(result.tariffs[0].roomId,result.rooms[0].id);
+    assert.equal(result.tariffs[0].price_per_hour,7000);
+    assert.deepEqual([result.computers[0].x,result.computers[0].y],[20,170]);
+  }finally{f.db.close();}
 });
 test('completion rejects offline clients, stale revisions, changed settings, active sessions and tariff gaps without partial writes',()=>{
   const f=fixture();try{

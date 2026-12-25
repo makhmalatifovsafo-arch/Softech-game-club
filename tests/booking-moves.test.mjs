@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import fs from 'node:fs';
 import {seedReceiver} from './online-fixture.mjs';
@@ -9,7 +10,7 @@ import {pathToFileURL} from 'node:url';
 test('group deposits, 16:28 relocation, partial starts, pricing, atomic failure and replay',async()=>{
  fs.mkdirSync('.test-output',{recursive:true});
  const root=fs.mkdtempSync(path.resolve('.test-output/arrival-'));
- for(const f of ['src','schema.sql','package.json'])fs.cpSync(path.join('NetCafeServer',f),path.join(root,f),{recursive:true});
+ copyCashierFiles(root,'src',true);
  const load=name=>import(pathToFileURL(path.join(root,'src',name+'.js')).href);
  process.env.NODE_ENV='test';
  const {db,initDatabase}=await load('db');

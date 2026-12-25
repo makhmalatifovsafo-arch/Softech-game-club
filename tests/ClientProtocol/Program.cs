@@ -33,6 +33,26 @@ class ClientProtocolAudit
   var passwordInput=(System.Windows.Controls.PasswordBox)loginWindow.FindName("TxtPassword");
   string sentLogin=null,sentPassword=null;int sentMinutes=0;
   loginWindow.OnLoginRequested+=(login,password,minutes)=>{sentLogin=login;sentPassword=password;sentMinutes=minutes;};
+  var card=(FrameworkElement)loginWindow.FindName("CardBorder");
+  var panel=(FrameworkElement)loginWindow.FindName("LinkPanel");
+  if(card.Visibility!=Visibility.Collapsed || panel.Visibility!=Visibility.Visible)throw new Exception("Startup exposed login");
+  if(DeskNetwork.Classify(true,false,false)!=DeskLink.Cable || DeskNetwork.Classify(true,true,true)!=DeskLink.Cashier ||
+     DeskNetwork.Classify(false,true,false)!=DeskLink.Address || DeskNetwork.Classify(false,false,false)!=DeskLink.Network)
+    throw new Exception("Network status classification failed");
+  foreach(var state in new[]{DeskLink.Cable,DeskLink.Address,DeskLink.Cashier,DeskLink.Settings,DeskLink.Sync}){
+   loginWindow.SetLinkState(state);
+   loginInput.Text="offline";passwordInput.Password="not-sent";
+   typeof(LockWindow).GetMethod("SubmitLogin",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(loginWindow,null);
+   if(sentLogin!=null||card.Visibility!=Visibility.Collapsed||panel.Visibility!=Visibility.Visible)throw new Exception("Offline login not blocked");
+  }
+  loginWindow.ResetFields();
+  loginWindow.SetServerStatus(true);
+  loginInput.Text="offline";passwordInput.Password="forget-me";
+  loginWindow.SetServerStatus(false);
+  if(loginInput.Text!=""||passwordInput.Password!=""||card.Visibility!=Visibility.Collapsed)throw new Exception("Disconnect retained login or password");
+  loginWindow.SetServerStatus(true);
+  if(card.Visibility!=Visibility.Visible||panel.Visibility!=Visibility.Collapsed)throw new Exception("Reconnect did not enable login");
+  Console.WriteLine("PASS startup, LAN down, Wi-Fi fallback, no IP, cashier unavailable, login gate, password cleared on disconnect");
   loginInput.Text=" gamer1 ";passwordInput.Password=" password with spaces ";
   typeof(LockWindow).GetMethod("SubmitLogin",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(loginWindow,null);
   if(sentLogin!="gamer1"||sentPassword!=" password with spaces "||sentMinutes<=0)throw new Exception("Kiosk username/password form failed");
@@ -221,6 +241,10 @@ class ClientProtocolAudit
    updateFixture.Stop();
    Console.WriteLine("PASS client starts with unavailable update storage; six failed downloads/extractions leave no staging files");
    var service=new WebSocketClientService();var done=new TaskCompletionSource();int adminMessages=0;
+   var pendingLink=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+   service.OnLinkChanged+=link=>{
+    if(link==DeskLink.Cashier)pendingLink.TrySetResult(!service.IsLoginReady && !service.IsConnected);
+   };
    var bookingStates=new List<bool>();service.OnBookingState+=reserved=>bookingStates.Add(reserved);
    service.OnAdminMessage+=(title,message)=>app.Dispatcher.Invoke(()=>{
     if(title!="Admin"||message!="Hello <b>literal</b>\nSecond line")throw new Exception("Message text changed");
@@ -243,20 +267,28 @@ class ClientProtocolAudit
    Task<bool>? logoutCheck=null;
    service.OnMemberSessionEnded+=receipt=>memberReceipt=receipt.Username=="member-test"&&receipt.Balance==46500;
    service.OnSessionBarNotice+=(id,message,amount)=>barNotice|=id=="paid-session"&&message.Contains("Cola")&&message.Contains("balansiga qaytdi")&&amount==10000;
-   service.OnConnectionStatusChanged+=online=>{if(online)connections++;};
+   int readyConfigs=0;bool earlyReady=false;
+   var menus=new System.Collections.Generic.List<GameMenuPolicy>();
+   service.OnGameMenu+=p=>menus.Add(p);
+   service.OnConnectionStatusChanged+=online=>{if(online)connections++;earlyReady|=service.IsLoginReady;};
    service.OnStartSession+=(id,seconds,tariff,name,balance)=>{starts++;if(id=="cash-session"){cashBlocked=!service.CanSelfClose&&!service.SendLogoutAsync().GetAwaiter().GetResult();return;}zeroBalance|=id=="paid-session"&&seconds==1800&&balance==0;logoutCheck=service.SendLogoutAsync();};
    service.OnSessionInfo+=info=>{if(info.SessionId=="stale-session")throw new Exception("Stale billing packet accepted");billReceived|=info.SessionId=="cash-session"&&info.GameAmount==14000;};
    service.OnUpdateTime+=seconds=>{if(seconds!=600)throw new Exception("Stale session time packet accepted");time=true;};
    service.OnStopSession+=reason=>stopped=reason=="test-end";
    service.OnLockScreen+=()=>locked=true;
-   service.OnPcConfigReceived+=(zone,rate,formatted,qr)=>config=zone=="VIP"&&rate==12000;
+   service.OnPcConfigReceived+=(zone,rate,formatted,qr)=>{config=zone=="VIP"&&rate==12000;readyConfigs++;earlyReady|=!config||!service.IsLoginReady;};
    service.OnPowerCommand+=command=>power=command=="REBOOT"; // Observe only; never execute Windows power commands.
    int recovered=0;
    service.OnDeviceLicenseRestored+=()=>recovered++;
    service.OnEmergencyLockdown+=(reason,message)=>{if(reason=="end-audit")done.TrySetResult();};
    try{
     service.Start();await done.Task.WaitAsync(TimeSpan.FromSeconds(25));
+    if(!pendingLink.Task.IsCompletedSuccessfully || !pendingLink.Task.Result)throw new Exception("Open socket exposed login before cashier response");
+    Console.WriteLine("PASS delayed cashier handshake shows connection warning then recovers automatically");
     if(recovered!=1)throw new Exception("Device recovery failed or overrode an admin lock");
+    if(menus.Count!=2||!menus[0].Enabled||menus[0].Folders.Single()!=@"D:\ClubGames"||menus[1].Enabled)throw new Exception("Game menu must follow confirmed cashier config only");
+    if(earlyReady||readyConfigs!=connections||service.IsLoginReady)throw new Exception("Desk identity, config or license login gate failed");
+    Console.WriteLine("PASS login requires fresh confirmed desk + config on each connection and respects license lock");
     if(logoutCheck==null||!await logoutCheck||!memberReceipt)throw new Exception("Logout acknowledgement or member receipt failed");
     if(connections<2||starts<2||!zeroBalance||!time||!stopped||!locked||!config||!power||!barNotice||!cashBlocked||!billReceived)throw new Exception($"Protocol mismatch: connections={connections},starts={starts},zero={zeroBalance},time={time},stop={stopped},lock={locked},config={config},power={power},bar={barNotice},cashBlocked={cashBlocked},bill={billReceived}");
     if(adminMessages<2)throw new Exception("Missing admin messages");

@@ -1,6 +1,7 @@
-import {steps,dayNames,newId,inside,placeInRoom,moveRoom,addComputer,bindClient,connected,stepProblems,draftChanges} from './club-setup-model.js';
+import {steps,dayNames,newId,placeInRoom,moveRoom,addComputers as addBatch,arrangeRoom,bindClient,connected,stepProblems,draftChanges} from './club-setup-model.js';
+import {roomForDesk,placementProblem,freePlaces,cardBox,labelPosition} from './desk-layout.js';
 import {setupConnection,setupConnectionMessage} from './setup-connection.js';
-import {polygonBounds,polygonProblem,resizedBounds,resizeRoom,roomVertices} from './club-setup-geometry.js';
+import {polygonBounds,polygonProblem,resizedBounds,resizeRoom,roomVertices,penCorner} from './club-setup-geometry.js';
 
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -42,7 +43,14 @@ async function save(){
     try{
       const result=await api('/api/setup/draft','PUT',{revision,draft:sent,...(baseFingerprint?{baseFingerprint}:{})});
       revision=result.revision;savedGeneration=sentGeneration;
-      if(generation===sentGeneration){readiness=result.readiness;renderIssues();}
+      if(generation===sentGeneration){
+        readiness=result.readiness;renderIssues();
+        if(!drag){
+          const invalid=new Set(readiness.issues.filter(i=>['PC_POSITION','PC_ROOM'].includes(i.code)).map(i=>i.elementId));
+          document.querySelectorAll('[data-map-pc]').forEach(el=>el.classList.toggle('misplaced',invalid.has(el.dataset.mapPc)));
+          if(step==='computers')renderSpace();
+        }
+      }
       return true;
     }catch(e){conflict=e.status===409;error=conflict?'Qoralama boshqa oynada o‘zgargan. Siz kiritgan ma’lumot shu oynada saqlanib turibdi. Nusxasini yuklab oling yoki serverdagi nusxani oching.':e.message;return false;}
     finally{saveTask=null;renderStatus();}
@@ -53,6 +61,8 @@ async function save(){
 }
 function renderStatus(){
   if(!draft)return;
+  $('floorChanged').hidden=baseFingerprint===context.fingerprint||conflict;
+  $('useLiveFloor').disabled=!!saveTask||!!drag||!!penPoints.length;
   $('saveError').hidden=!error;$('saveError').querySelector('span').textContent=error;
   $('loadRemote').hidden=!conflict;$('retrySave').hidden=conflict||accessLost;
   $('saveStatus').textContent=accessLost?'Qayta kirish kerak':conflict?'Nusxalar farq qiladi':saveTask?'Saqlanmoqda…':error?'Saqlanmadi':dirty()?'Saqlanmagan o‘zgarishlar':'✓ Qoralama saqlandi';
@@ -129,7 +139,22 @@ function renderRoomEditor(){
     <div class="two-fields">${input('width','Eni',r.width,'number','min="120" max="10000" step="any"')}${input('height','Bo‘yi',r.height,'number','min="120" max="10000" step="any"')}</div>
     </details><button class="danger" data-delete-room="${esc(r.id)}" ${baseline.rooms.some(room=>room.id===r.id)?'disabled title="Amaldagi xonani bu ustada olib tashlab bo‘lmaydi"':''}>Xonani olib tashlash</button>`;
 }
+function placementNotice(text=''){
+  $('pcPlacement').hidden=!text;
+  $('pcPlacement').textContent=text;
+}
+let spaceCache='';
+function renderSpace(){
+  const room=draft.rooms.find(r=>r.id===selectedRoom);
+  const key=JSON.stringify([selectedRoom,draft.rooms,draft.computers.map(p=>[p.roomId,p.x,p.y,/ps/i.test(p.name)])]);
+  if(key===spaceCache)return;
+  spaceCache=key;
+  const count=draft.computers.filter(pc=>pc.roomId===selectedRoom).length;
+  $('arrangeRoom').disabled=!room||!count;
+  $('roomSpace').textContent=room?room.name+'  ·  '+count+' ta PC  ·  Avtomatik joylash uchun yana '+freePlaces(draft,room).length+' ta joy':'Avval xonani tanlang.';
+}
 function renderPcList(){
+  renderSpace();
   $('pcCount').textContent=`Jami: ${draft.computers.length} ta kompyuter`;
   $('addPcRoom').innerHTML=roomOptions(selectedRoom);
   const full=draft.computers.length>=Math.min(context.maxComputers||500,500);
@@ -182,11 +207,11 @@ function renderReview(){
 }
 function bounds(){
   if(mapView==='selected'){
-    const roomId=step==='computers'?draft.computers.find(c=>c.id===selectedPc)?.roomId:selectedRoom;
+    const roomId=selectedRoom;
     const r=draft.rooms.find(r=>r.id===roomId);
     if(r)return {x:r.x-40,y:r.y-40,width:r.width+80,height:r.height+80};
   }
-  const points=[{x:0,y:0},{x:draft.rooms.length?800:1000,y:draft.rooms.length?450:650},...draft.rooms.flatMap(r=>[{x:r.x-30,y:r.y-30},{x:r.x+r.width+30,y:r.y+r.height+30}]),...draft.computers.flatMap(c=>[{x:c.x-40,y:c.y-40},{x:c.x+40,y:c.y+40}])];
+  const points=[{x:0,y:0},{x:draft.rooms.length?800:1000,y:draft.rooms.length?450:650},...draft.rooms.flatMap(r=>[{x:r.x-30,y:r.y-30},{x:r.x+r.width+30,y:r.y+r.height+30}]),...draft.computers.flatMap(c=>[{x:c.x-40,y:c.y-40},{x:c.x+140,y:c.y+106}])];
   const minX=Math.min(...points.map(p=>p.x)),minY=Math.min(...points.map(p=>p.y));
   return {x:minX,y:minY,width:Math.max(...points.map(p=>p.x))-minX,height:Math.max(...points.map(p=>p.y))-minY};
 }
@@ -207,11 +232,27 @@ function roomHandles(room,unit){
   const {x,y,width:w,height:h}=room;
   return [['nw',x,y],['n',x+w/2,y],['ne',x+w,y],['e',x+w,y+h/2],['se',x+w,y+h],['s',x+w/2,y+h],['sw',x,y+h],['w',x,y+h/2]].map(([key,x,y])=>handle({x,y},`data-resize="${key}"`,'Xona o‘lchamini o‘zgartirish','square',({'nw':'nwse','se':'nwse','ne':'nesw','sw':'nesw','n':'ns','s':'ns','w':'ew','e':'ew'})[key]+'-resize')).join('');
 }
+function roomLabel(room){
+  const pos=labelPosition(room);
+  const n=Math.floor(pos.width/11);
+  const name=room.name||'Xona';
+  const label=name.length>n?name.slice(0,Math.max(1,n-1))+'…':name;
+  return n<2?'':'<text class="room-label" x="'+pos.x+'" y="'+pos.y+'">'+esc(label)+'</text>';
+}
+function pcMarkup(pc){
+  const {x,y,w,h}=cardBox(pc,draft.rooms);
+  const invalid=drag?.kind==='pc'&&pc.id===selectedPc?!!placementProblem(draft,pc):
+    readiness?.issues?.some(i=>i.elementId===pc.id&&['PC_POSITION','PC_ROOM'].includes(i.code));
+  return `<g data-map-pc="${esc(pc.id)}" class="map-item ${selectedPc===pc.id?'selected':''} ${invalid?'misplaced':''}" tabindex="${step==='computers'?0:-1}" role="button" aria-label="${esc(pc.name)} kompyuteri" transform="translate(${x} ${y})">
+    <title>${esc(pc.name)}</title><rect class="pc-shape" width="${w}" height="${h}" rx="12"/>
+    <path d="M${w/2-15} 15h30v18h-30z M${w/2} 33v6m-9 0h18" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+    <text class="pc-label" x="${w/2}" y="65" text-anchor="middle">${esc(String(pc.number).padStart(2,'0'))}</text></g>`;
+}
 function mapMarkup(box){
   const unit=mapUnit(box),selected=draft.rooms.find(r=>r.id===selectedRoom);
   return `<svg viewBox="${box.x} ${box.y} ${box.width} ${box.height}" aria-label="Klub xonalari xaritasi" class="map-tool-${step==='rooms'?mapTool:'select'}"><defs><pattern id="dots-${step}" width="30" height="30" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#354536"/></pattern></defs><rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" fill="url(#dots-${step})"/>
-    ${draft.rooms.map(r=>`<g data-map-room="${esc(r.id)}" class="map-item ${selectedRoom===r.id?'selected':''}" tabindex="0" role="button" aria-label="${esc(r.name)} xonasi">${r.polygonPoints?`<polygon class="room-shape" points="${r.polygonPoints.map(p=>`${p.x},${p.y}`).join(' ')}"/>`:`<rect class="room-shape" x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" rx="4"/>`}<text class="room-label" x="${r.x+15}" y="${r.y+28}">${esc(r.name.slice(0,27)||'Xona')}</text></g>`).join('')}
-    <g class="map-computers">${draft.computers.map(c=>`<g data-map-pc="${esc(c.id)}" class="map-item ${selectedPc===c.id?'selected':''}" tabindex="${step==='computers'?0:-1}" role="button" aria-label="${esc(c.name)} kompyuteri"><rect class="pc-shape" x="${c.x-22}" y="${c.y-18}" width="44" height="30" rx="5"/><path d="M${c.x-10} ${c.y+17}h20" stroke="#afc293" stroke-width="3"/><text class="pc-label" x="${c.x}" y="${c.y+35}" text-anchor="middle">${esc(String(c.number))}</text></g>`).join('')}</g>
+    ${draft.rooms.map(r=>`<g data-map-room="${esc(r.id)}" class="map-item ${selectedRoom===r.id?'selected':''}" tabindex="0" role="button" aria-label="${esc(r.name)} xonasi">${r.polygonPoints?`<polygon class="room-shape" points="${r.polygonPoints.map(p=>`${p.x},${p.y}`).join(' ')}"/>`:`<rect class="room-shape" x="${r.x}" y="${r.y}" width="${r.width}" height="${r.height}" rx="4"/>`}${roomLabel(r)}</g>`).join('')}
+    <g class="map-computers">${draft.computers.map(pcMarkup).join('')}</g>
     ${roomHandles(selected,unit)}
     ${!draft.rooms.length&&!penPoints.length?`<text class="canvas-empty" x="${box.x+box.width/2}" y="${box.y+box.height/2}" text-anchor="middle" font-size="${15*unit}">To‘rtburchak yoki Pero bilan boshlang</text>`:''}
     <rect id="drawPreview" class="draw-preview" width="0" height="0"/>
@@ -228,6 +269,9 @@ function point(event,svg){const p=rawPoint(event,svg);return {x:Math.max(-100000
 function redrawDrag(){
   const temp=document.createElement('div');temp.innerHTML=mapMarkup(drag.box);drag.svg.innerHTML=temp.firstChild.innerHTML;
 }
+function penPoint(p,event){
+  return penCorner(penPoints.at(-1),p,event.shiftKey||$('rightAngles').checked);
+}
 function mapDown(event){
   if(![0,1].includes(event.button)||!draft||drag)return;const svg=event.target.closest('svg');if(!svg)return;
   const origin=point(event,svg),box={...viewport},roomTarget=event.target.closest('[data-map-room]'),pcTarget=event.target.closest('[data-map-pc]');
@@ -236,7 +280,8 @@ function mapDown(event){
     event.preventDefault();$('roomMapHost').focus({preventScroll:true});
     if(penPoints.length>=3&&(event.detail===2||event.target.closest('[data-close-polygon]')||Math.hypot(origin.x-penPoints[0].x,origin.y-penPoints[0].y)<14*mapUnit())){finishPolygon();return;}
     if(penPoints.length>=128){showMapMessage('128 ta burchak belgilandi. Endi xonani tugating.');return;}
-    if(!penPoints.some(p=>p.x===origin.x&&p.y===origin.y))penPoints.push(origin);
+    const corner=penPoint(origin,event);
+    if(!penPoints.some(p=>p.x===corner.x&&p.y===corner.y))penPoints.push(corner);
     mapMessage='';clearTimeout(saveTimer);renderMapTools();renderMaps();renderStatus();return;
   }
   if(event.button===1||(step==='rooms'&&mapTool==='pan'))drag={kind:'pan',svg,box,clientX:event.clientX,clientY:event.clientY};
@@ -249,9 +294,10 @@ function mapDown(event){
       points.splice(i+1,0,{x:(points[i].x+q.x)/2,y:(points[i].y+q.y)/2});room.polygonPoints=points;drag.index=i+1;drag.inserted=true;
     }
   }else if(pcTarget&&step==='computers'){
-    selectedPc=pcTarget.dataset.mapPc;const pc=draft.computers.find(c=>c.id===selectedPc);drag={kind:'pc',svg,origin,original:structuredClone(pc),box};renderPcList();renderPcEditor();
+    selectedPc=pcTarget.dataset.mapPc;const pc=draft.computers.find(c=>c.id===selectedPc);selectedRoom=pc.roomId||selectedRoom;placementNotice();drag={kind:'pc',svg,origin,original:structuredClone(pc),box};renderPcList();renderPcEditor();
   }else if(roomTarget){
     selectedRoom=roomTarget.dataset.mapRoom;
+    if(step==='computers'){placementNotice();renderPcList();renderMaps();}
     if(step==='rooms'){drag={kind:'room',id:selectedRoom,svg,origin,original:structuredClone(draft),box};renderRoomList();renderRoomEditor();}
   }else drag={kind:'pan',svg,box,clientX:event.clientX,clientY:event.clientY};
   if(drag){
@@ -261,7 +307,7 @@ function mapDown(event){
 }
 function mapMove(event){
   if(!drag){
-    if(step==='rooms'&&mapTool==='pen'&&penPoints.length){const svg=event.target.closest('svg');if(svg){const p=point(event,svg);svg.querySelector('#penPreview')?.setAttribute('points',[...penPoints,p].map(q=>`${q.x},${q.y}`).join(' '));}}
+    if(step==='rooms'&&mapTool==='pen'&&penPoints.length){const svg=event.target.closest('svg');if(svg){const p=penPoint(point(event,svg),event);svg.querySelector('#penPreview')?.setAttribute('points',[...penPoints,p].map(q=>`${q.x},${q.y}`).join(' '));}}
     return;
   }
   if(event.pointerId!==drag.pointerId)return;
@@ -278,12 +324,17 @@ function mapMove(event){
     else if(drag.kind==='resize')resizeRoom(draft,drag.original,drag.id,resizedBounds(drag.original.rooms.find(r=>r.id===drag.id),drag.handle,dx,dy));
     else if(drag.kind==='vertex'){
       const r=draft.rooms.find(r=>r.id===drag.id);r.polygonPoints[drag.index]=p;Object.assign(r,polygonBounds(r.polygonPoints));
-    }else{const pc=draft.computers.find(c=>c.id===selectedPc);pc.x=drag.original.x+dx;pc.y=drag.original.y+dy;pc.roomId=draft.rooms.find(r=>inside(pc,r))?.id||'';}
+    }else{const pc=draft.computers.find(c=>c.id===selectedPc);pc.x=drag.original.x+dx;pc.y=drag.original.y+dy;pc.roomId=roomForDesk(draft.rooms,pc)?.id||'';}
     redrawDrag();
   }
 }
 function mapEnd(event,cancel=false){
   if(!drag||(event&&event.pointerId!==drag.pointerId))return;const saved=drag;drag=null;
+  if(!cancel&&saved.kind==='pc'&&saved.end){
+    const pc=draft.computers.find(c=>c.id===selectedPc),problem=placementProblem(draft,pc);
+    if(problem){placementNotice(problem+' Avvalgi joyiga qaytarildi.');cancel=true;}
+    else selectedRoom=pc.roomId;
+  }
   if(!cancel&&['vertex','resize','room'].includes(saved.kind)){
     const r=draft.rooms.find(r=>r.id===saved.id),points=roomVertices(r);
     mapMessage=saved.kind==='room'?(points.some(p=>Math.abs(p.x)>100000||Math.abs(p.y)>100000)?'Xona xarita chegarasidan chiqib ketdi.':''):polygonProblem(points);cancel=!!mapMessage;
@@ -317,6 +368,7 @@ function renderMapTools(){
   }
   const hints={select:['Tanlash','Xonani bosing. Burchagidan tortib o‘lchamini o‘zgartiring, ichidan ushlab suring.'],rect:['To‘rtburchak chizish','Bo‘sh joydan bosib torting va qo‘yib yuboring. Xona tayyor bo‘ladi.'],pen:['Pero bilan chizish',penPoints.length?'Keyingi burchaklarni bosing. Tugatish uchun birinchi nuqtaga yoki “Xonani tugatish”ga bosing.':'Xonaning burchaklarini birma-bir bosing. L shaklidagi xonani ham chizishingiz mumkin.'],pan:['Xaritani surish','Bosib torting. + va − bilan yaqinlashtiring; “Butun zal” barcha xonalarni ko‘rsatadi.']};
   [$('mapToolName').textContent,$('mapHint').textContent]=hints[mapTool];
+  if(mapTool==='pen')$('mapHint').textContent+=' Shift bilan devorni tik yoki yotiq chizing.';
   $('penActions').hidden=mapTool!=='pen';$('penCount').textContent=penPoints.length+' ta burchak';
   $('finishPolygon').disabled=penPoints.length<3;$('undoPoint').disabled=!penPoints.length;
   $('addRoom').disabled=penPoints.length>0||draft.rooms.length>=64;
@@ -328,6 +380,10 @@ function setTool(tool='select'){
   if(drag)mapEnd(null,true);mapTool=tool;mapMessage='';renderMapTools();renderMaps();
 }
 function finishPolygon(){
+  if($('rightAngles').checked&&penPoints.length>=3){
+    const first=penPoints[0],last=penPoints.at(-1);
+    if(first.x!==last.x&&first.y!==last.y){showMapMessage('Oxirgi burchakni birinchi nuqta bilan bir chiziqqa keltiring.');return;}
+  }
   const problem=polygonProblem(penPoints);if(problem){showMapMessage(problem);return;}
   if(draft.rooms.length>=64){showMapMessage('64 tadan ko‘p xona qo‘shib bo‘lmaydi.');return;}
   const points=penPoints.map(p=>({...p}));penPoints=[];mapTool='select';mapMessage='';
@@ -344,12 +400,36 @@ function confirmAction(message){
   const dialog=$('confirmDialog');$('confirmMessage').textContent=message;dialog.returnValue='cancel';dialog.showModal();
   return new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='yes'),{once:true}));
 }
+function useCurrentSource(state,source){
+  return state.appliedDraft===true||state.revision===0||(state.liveCopy===true&&state.baseFingerprint!==source.fingerprint);
+}
+function importCurrent(source){
+  clearTimeout(saveTimer);
+  context=source;baseline=structuredClone(source.initialDraft);baseFingerprint=source.fingerprint;
+  contextFresh=true;lastLiveAt=Date.now();
+  draft=structuredClone(baseline);draft.step=step;
+  selectedRoom=tariffRoom=draft.rooms[0]?.id;selectedPc=draft.computers[0]?.id;
+  viewport=null;mapView='all';mapTool='select';mapMessage='';readiness=null;error='';
+  $('sourceNotice').hidden=false;
+  $('sourceNotice').textContent='Kassadagi xarita olindi. '+draft.rooms.length+' ta xona, '+draft.computers.length+' ta PC. Tahrirlar yakuniy tasdiqdan keyin kassada ko‘rinadi.';
+  generation++;renderStage();
+}
+function unchangedFloor(){
+  return ['rooms','computers','tariffs'].every(k=>JSON.stringify(draft[k])===JSON.stringify(baseline[k]));
+}
 async function refresh(){
   if(!draft||document.hidden||refreshing||completing||pendingCompletion)return;
   refreshing=true;const startRevision=revision,startGeneration=generation;
   try{
     const [latest,state]=await Promise.all([api('/api/setup/context'),api('/api/setup/draft')]);
+    if(revision!==startRevision||pendingCompletion||completing)return;
+    const sameSource=baseFingerprint===context.fingerprint;
     context=latest;contextFresh=true;lastLiveAt=Date.now();
+    if(!conflict&&!saveTask&&!drag&&!penPoints.length&&startGeneration===generation&&sameSource&&
+      latest.fingerprint!==baseFingerprint&&(state.revision===revision||state.appliedDraft)&&unchangedFloor()){
+      revision=state.revision;
+      importCurrent(latest);
+    }
     if(!dirty()&&!saveTask&&revision===startRevision&&generation===startGeneration){
       if(state.revision!==revision){conflict=true;flash('Qoralama boshqa oynada o‘zgargan. Serverdagi nusxani oching.');}
       else{readiness=state.readiness;renderIssues();renderStatus();}
@@ -370,7 +450,12 @@ $('finishPolygon').onclick=finishPolygon;$('cancelPolygon').onclick=cancelPolygo
 $('undoPoint').onclick=()=>{penPoints.pop();mapMessage='';renderMapTools();renderMaps();renderStatus();if(!penPoints.length&&dirty())void save();};
 $('zoomIn').onclick=()=>zoomMap(.8);$('zoomOut').onclick=()=>zoomMap(1.25);
 document.querySelectorAll('[data-map-view]').forEach(b=>b.onclick=()=>{if(drag)return;mapView=b.dataset.mapView;viewport=null;renderMaps();});
-$('addPcRoom').onchange=e=>{selectedRoom=e.target.value;};
+$('addPcRoom').onchange=e=>{selectedRoom=e.target.value;placementNotice();if(mapView==='selected')viewport=null;renderSpace();renderMaps();};
+$('arrangeRoom').onclick=async()=>{
+  const id=selectedRoom,room=draft.rooms.find(r=>r.id===id);
+  if(!room||!await confirmAction('“'+room.name+'” ichidagi PC’larni raqam bo‘yicha qatorlab joylaymizmi? IP, MAC va tariflar saqlanadi.'))return;
+  try{arrangeRoom(draft,id);placementNotice();changed({render:true});}catch(e){placementNotice(e.message);}
+};
 $('computerQuantity').oninput=()=>renderStatus();
 $('roomList').onclick=e=>{const b=e.target.closest('[data-room]');if(b){selectedRoom=b.dataset.room;if(!penPoints.length)mapTool='select';if(mapView==='selected')viewport=null;else keepRoomVisible(draft.rooms.find(r=>r.id===selectedRoom));renderRoomList();renderRoomEditor();renderMapTools();renderMaps();}};
 $('roomEditor').addEventListener('input',e=>{
@@ -394,15 +479,19 @@ function addComputers(count){
   if(!Number.isInteger(count)||count<1){flash('Qo‘shiladigan kompyuterlar sonini kiriting.');return;}
   if(count>limit-draft.computers.length){flash(`Litsenziya ${limit} ta PC uchun. Hozir ${draft.computers.length} ta bor; yana ${Math.max(0,limit-draft.computers.length)} ta qo‘shish mumkin.`);return;}
   if(!draft.rooms.some(r=>r.id===selectedRoom)){flash('Kompyuterlar uchun xonani tanlang.');return;}
-  for(let i=0;i<count;i++)selectedPc=addComputer(draft,selectedRoom).id;
+  try{selectedPc=addBatch(draft,selectedRoom,count).at(-1).id;placementNotice();}
+  catch(e){placementNotice(e.message);return;}
   changed({render:true});
 }
 $('addComputer').onclick=()=>addComputers(1);
 $('fillComputers').onclick=()=>addComputers(Number($('computerQuantity').value));
-$('pcList').onclick=e=>{const b=e.target.closest('[data-pc]');if(b){selectedPc=b.dataset.pc;if(mapView==='selected')viewport=null;renderPcList();renderPcEditor();renderMaps();}};
+$('pcList').onclick=e=>{const b=e.target.closest('[data-pc]');if(b){selectedPc=b.dataset.pc;selectedRoom=draft.computers.find(c=>c.id===selectedPc)?.roomId||selectedRoom;placementNotice();if(mapView==='selected')viewport=null;renderPcList();renderPcEditor();renderMaps();}};
 $('pcEditor').addEventListener('input',e=>{
   const pc=draft.computers.find(c=>c.id===selectedPc),key=e.target.name;if(!pc||!key)return;
-  if(key==='roomId')placeInRoom(draft,pc,e.target.value);
+  if(key==='roomId'){
+    try{placeInRoom(draft,pc,e.target.value);placementNotice();selectedRoom=pc.roomId||selectedRoom;if(mapView==='selected')viewport=null;}
+    catch(err){placementNotice(err.message);e.target.value=pc.roomId;return;}
+  }
   else if(['x','y','number'].includes(key)){if(!e.target.value||!Number.isFinite(Number(e.target.value)))return;pc[key]=Number(e.target.value);}
   else pc[key]=e.target.value.trim();
   renderPcList();changed();
@@ -453,7 +542,12 @@ for(const host of [$('roomMapHost'),$('pcMapHost')]){
     if(!r&&!p)return;
     if(['Enter',' '].includes(e.key)){e.preventDefault();const selector=p?`[data-map-pc="${p.dataset.mapPc}"]`:`[data-map-room="${r.dataset.mapRoom}"]`;if(p){selectedPc=p.dataset.mapPc;renderPcList();renderPcEditor();}else{selectedRoom=r.dataset.mapRoom;renderRoomList();renderRoomEditor();}renderMaps();host.querySelector(selector)?.focus({preventScroll:true});return;}
     const moves={ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]};if(!moves[e.key])return;e.preventDefault();const [dx,dy]=moves[e.key];
-    if(p&&step==='computers'){const pc=draft.computers.find(c=>c.id===p.dataset.mapPc);pc.x+=dx;pc.y+=dy;pc.roomId=draft.rooms.find(r=>inside(pc,r))?.id||'';selectedPc=pc.id;}
+    if(p&&step==='computers'){
+      const pc=draft.computers.find(c=>c.id===p.dataset.mapPc),next={...pc,x:pc.x+dx,y:pc.y+dy};
+      next.roomId=roomForDesk(draft.rooms,next)?.id||'';
+      const problem=placementProblem(draft,next);placementNotice(problem);if(problem)return;
+      Object.assign(pc,next);selectedPc=pc.id;selectedRoom=pc.roomId;
+    }
     else if(r&&step==='rooms'){const room=draft.rooms.find(c=>c.id===r.dataset.mapRoom);moveRoom(draft,room.id,room.x+dx,room.y+dy);selectedRoom=room.id;}else return;
     const selector=p?`[data-map-pc="${p.dataset.mapPc}"]`:`[data-map-room="${r.dataset.mapRoom}"]`;changed({render:true});host.querySelector(selector)?.focus();
   });
@@ -461,6 +555,7 @@ for(const host of [$('roomMapHost'),$('pcMapHost')]){
 document.addEventListener('keydown',e=>{
   if(step!=='rooms'||e.target.closest('input,select,textarea,[contenteditable="true"]')||$('confirmDialog').open||e.ctrlKey||e.metaKey||e.altKey)return;
   if(e.key==='Escape'){
+    if(e.target.closest('dialog')&&!drag&&!penPoints.length)return;
     e.preventDefault();if(drag)mapEnd(null,true);else cancelPolygon();return;
   }
   if(mapTool==='pen'&&e.target.closest('#roomMapHost')){
@@ -471,18 +566,47 @@ document.addEventListener('keydown',e=>{
   const tool={v:'select',r:'rect',p:'pen',h:'pan'}[e.key.toLowerCase()];
   if(tool){e.preventDefault();setTool(tool);}
 });
-new ResizeObserver(()=>renderMaps()).observe($('roomMapHost'));
+for(const host of [$('roomMapHost'),$('pcMapHost')]){
+  const card=host.closest('.map-card');
+  const dialog=document.createElement('dialog'),button=document.createElement('button');
+  dialog.className='map-dialog';
+  dialog.setAttribute('aria-label',host===$('roomMapHost')?'Xonalarni chizish':'PC joylashuvi');
+  document.body.append(dialog);
+  const slot=document.createComment('map');
+  card.before(slot);
+  if(host===$('pcMapHost')){
+    host.before($('pcPlacement'));
+    for(const [label,factor] of [['−',1.25],['+',.8]]){
+      const zoom=document.createElement('button');zoom.textContent=label;
+      zoom.setAttribute('aria-label',factor>1?'Uzoqlashtirish':'Yaqinlashtirish');
+      zoom.onclick=()=>zoomMap(factor);card.querySelector('.tool-group').append(zoom);
+    }
+  }
+  button.textContent='Kengaytirish';button.type='button';
+  button.setAttribute('data-expand-map',host.id);
+  card.querySelector('.toolbar').append(button);
+  button.onclick=()=>{
+    if(drag)return;
+    if(dialog.open){dialog.close();return;}
+    dialog.append(card);button.textContent='Yopish  ×';dialog.showModal();renderMaps();
+  };
+  dialog.onclose=()=>{slot.after(card);button.textContent='Kengaytirish';button.focus({preventScroll:true});renderMaps();};
+  new ResizeObserver(()=>renderMaps()).observe(host);
+}
 document.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>navigate(b.dataset.step));
 $('nextStep').onclick=()=>navigate(steps[steps.indexOf(step)+1]);$('previousStep').onclick=()=>navigate(steps[steps.indexOf(step)-1]);
 $('saveDraft').onclick=()=>void save();$('retrySave').onclick=()=>void save();$('refreshClients').onclick=()=>void refresh();
 $('downloadDraft').onclick=()=>{const blob=new Blob([JSON.stringify(draft,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='softech-klub-qoralama.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-$('rebaseDraft').onclick=async()=>{
+$('backupFloor').onclick=()=>$('downloadDraft').click();
+$('useLiveFloor').onclick=$('rebaseDraft').onclick=async()=>{
+  if(drag||penPoints.length||saveTask||conflict||pendingCompletion)return;
+  const start=generation;
   try{
-    const latest=await api('/api/setup/context');
-    const differences=draftChanges(latest.initialDraft,baseline);
-    const summary=differences.slice(0,8).map(c=>`${c.kind}: ${c.label} ${c.name}`).join('\n');
-    if(!await confirmAction('Amaldagi klub qayta o‘qildi.\n'+(summary||'Xona va PC ma’lumotlarida farq yo‘q.')+'\nQoralamangiz qoladi. Taqqoslashni shu holatga yangilaysizmi?'))return;
-    context=latest;baseline=structuredClone(latest.initialDraft);baseFingerprint=latest.fingerprint;contextFresh=true;lastLiveAt=Date.now();changed({render:true});
+    if(!await confirmAction('Qoralamadagi xona, PC va tariflar kassadagi amaldagi nusxa bilan almashtiriladi. Davom etasizmi?'))return;
+    const [latest,state]=await Promise.all([api('/api/setup/context'),api('/api/setup/draft')]);
+    if(start!==generation||saveTask||drag||penPoints.length)return;
+    if(state.revision!==revision){conflict=true;flash('Qoralama boshqa oynada o‘zgardi. Serverdagi nusxani oching.');return;}
+    importCurrent(latest);await save();
   }catch(e){flash(e.message);}
 };
 async function completeSetup(){
@@ -491,6 +615,7 @@ async function completeSetup(){
     if(!pendingCompletion){
       error='';if(!await save())return;
       await refresh();
+      if(conflict||!contextFresh||context.activeSessions||baseFingerprint!==context.fingerprint||dirty()||saveTask)return;
       if(!await confirmAction(`${draft.rooms.length} ta xona, ${draft.computers.length} ta PC va ${draft.tariffs.length} ta tarif klubga qo‘llanadi. Davom etasizmi?`))return;
       pendingCompletion={requestId:crypto.randomUUID(),revision};
       sessionStorage.setItem(pendingKey,JSON.stringify(pendingCompletion));
@@ -507,7 +632,10 @@ async function completeSetup(){
 $('completeSetup').onclick=()=>void completeSetup();
 $('loadRemote').onclick=async()=>{
   if(!await confirmAction('Serverdagi nusxa ochiladi. Bu oynadagi saqlanmagan o‘zgarishlar almashtiriladi. Kerak bo‘lsa avval qoralamani yuklab oling.'))return;
-  try{const state=await api('/api/setup/draft');draft=state.draft;baseFingerprint=state.baseFingerprint;revision=state.revision;readiness=state.readiness;generation=savedGeneration=0;
+  try{const [state,latest]=await Promise.all([api('/api/setup/draft'),api('/api/setup/context')]);
+    context=latest;baseline=structuredClone(latest.initialDraft);
+    draft=state.draft;baseFingerprint=state.baseFingerprint;revision=state.revision;readiness=state.readiness;generation=savedGeneration=0;
+    if(useCurrentSource(state,latest)){conflict=false;penPoints=[];importCurrent(latest);return;}
     if(draft.expectedComputers!==draft.computers.length){draft.expectedComputers=draft.computers.length;generation=1;readiness=null;}
     conflict=false;error='';step=draft.step;viewport=null;penPoints=[];mapTool='select';renderStage();}catch(e){flash(e.message);}
 };
@@ -517,6 +645,7 @@ window.addEventListener('beforeunload',e=>{if(!allowExit&&(dirty()||saveTask||pe
 window.addEventListener('blur',()=>{if(drag)mapEnd(null,true);});
 window.addEventListener('storage',e=>{if(e.key==='softech_token'&&e.newValue!==token){accessLost=true;flash('Akkaunt o‘zgardi. Kirish oynasiga qayting.');clearInterval(pollTimer);}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh();});
+window.addEventListener('focus',()=>void refresh());
 document.addEventListener('focusin',e=>{
   if(!e.target.matches('input,select')||$('setupFooter').hidden)return;
   requestAnimationFrame(()=>{const bottom=e.target.getBoundingClientRect().bottom,edge=$('setupFooter').getBoundingClientRect().top;
@@ -525,12 +654,12 @@ document.addEventListener('focusin',e=>{
 try{
   const [state,source]=await Promise.all([api('/api/setup/draft'),api('/api/setup/context')]);
   context=source;baseline=structuredClone(source.initialDraft);contextFresh=true;lastLiveAt=Date.now();revision=state.revision;
-  const useCurrent=state.appliedDraft===true||revision===0;
+  const useCurrent=useCurrentSource(state,source);
   baseFingerprint=useCurrent?source.fingerprint:state.baseFingerprint;
   try{pendingCompletion=JSON.parse(sessionStorage.getItem(pendingKey)||'null');}catch{sessionStorage.removeItem(pendingKey);}
   const hasExisting=source.initialDraft.rooms.length||source.initialDraft.computers.length;
-  draft=useCurrent&&hasExisting?structuredClone(source.initialDraft):state.draft;
-  if(useCurrent&&hasExisting){generation=1;readiness=null;}else readiness=state.readiness;
+  draft=useCurrent?structuredClone(source.initialDraft):state.draft;
+  if(useCurrent&&(hasExisting||state.appliedDraft)){generation=1;readiness=null;}else readiness=state.readiness;
   // Repair the old independent planned count in the editable draft only.
   // Persist on an explicit save/edit, preserving every PC and its identity.
   if(draft.expectedComputers!==draft.computers.length){draft.expectedComputers=draft.computers.length;generation=1;readiness=null;}

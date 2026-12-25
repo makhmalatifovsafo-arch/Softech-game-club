@@ -1,4 +1,6 @@
 import { isIP } from 'node:net';
+import {polygonBounds,polygonProblem} from '../../public/club-setup-geometry.js';
+import {placementProblem} from '../../public/desk-layout.js';
 import { validateSchedule } from './tariffValidation.js';
 import { normalizeMacAddress } from './macAddress.js';
 import { setupIp, setupConnection, setupConnectionMessage } from './setupConnection.js';
@@ -55,15 +57,6 @@ function shape(room) {
   if(!Array.isArray(room.polygonPoints)||room.polygonPoints.length<3||room.polygonPoints.length>128)throw fail('Xona shakli noto‘g‘ri.');
   return {polygonPoints:room.polygonPoints.map(p=>({x:coordinate(p?.x),y:coordinate(p?.y)}))};
 }
-function insideRoom(pc, room) {
-  if(!room.polygonPoints)return pc.x>=room.x&&pc.y>=room.y&&pc.x<room.x+room.width&&pc.y<room.y+room.height;
-  let inside=false;const points=room.polygonPoints;
-  for(let i=0,j=points.length-1;i<points.length;j=i++){
-    const a=points[i],b=points[j];
-    if((a.y>pc.y)!==(b.y>pc.y)&&pc.x<(b.x-a.x)*(pc.y-a.y)/(b.y-a.y)+a.x)inside=!inside;
-  }
-  return inside;
-}
 function list(value,max) {
   if(!Array.isArray(value) || value.length>max || value.some(x=>!x || typeof x!=='object' || Array.isArray(x)))throw fail('Sozlash ro‘yxati noto‘g‘ri yoki juda katta.');
   return value;
@@ -105,6 +98,12 @@ export function evaluateSetupDraft(raw, { maxComputers, liveClients = [], now = 
     if(rooms.has(r.id))add('rooms','DUPLICATE_ROOM','Xona raqami takrorlangan.',r.id);
     rooms.set(r.id,r);
     if(!r.name)add('rooms','ROOM_NAME','Xona nomini kiriting.',r.id);
+    if(r.polygonPoints){
+      const problem=polygonProblem(r.polygonPoints),box=polygonBounds(r.polygonPoints);
+      if(problem)add('rooms','ROOM_SHAPE',r.name+' · '+problem,r.id);
+      else if(Object.keys(box).some(k=>Math.abs(box[k]-r[k])>.001))
+        add('rooms','ROOM_BOUNDS',r.name+' · Xona chegarasini burchaklariga moslang.',r.id);
+    }
     if(r.width<120||r.height<120)add('rooms','ROOM_SIZE','Xona o‘lchami kamida 120 × 120 bo‘lsin.',r.id);
   }
   if(!rooms.size)add('rooms','NO_ROOMS','Kamida bitta xona qo‘shing.');
@@ -121,7 +120,10 @@ export function evaluateSetupDraft(raw, { maxComputers, liveClients = [], now = 
     if(ids.has(pc.id)||numbers.has(pc.number)||pc.number<1||pc.number>9999)add('computers','PC_NUMBER',`${label}: raqami noto‘g‘ri yoki takrorlangan.`,pc.id);
     ids.add(pc.id);numbers.add(pc.number);
     if(!rooms.has(pc.roomId))add('computers','PC_ROOM',`${label}: xonani tanlang.`,pc.id);
-    else if(!insideRoom(pc,rooms.get(pc.roomId)))add('computers','PC_POSITION',`${label}: xona ichiga joylashtiring.`,pc.id);
+    else {
+      const problem=placementProblem(draft,pc);
+      if(problem)add('computers','PC_POSITION',label+' · '+problem,pc.id);
+    }
     if(!usableIp(pc.ip)||ips.has(pc.ip))add('computers','PC_IP',`${label}: haqiqiy, takrorlanmagan IPv4 manzil kiriting.`,pc.id);
     ips.add(pc.ip);
     let mac=null;
@@ -165,14 +167,19 @@ export class ClubSetupDrafts {
   read(clubId){
     const row=this.db.prepare('SELECT * FROM club_setup_drafts WHERE club_id=?').get(clubId);
     if(!row)throw fail('Klubning sozlash holati topilmadi.',404);
-    let draft;try{draft=normalizeSetupDraft(JSON.parse(row.draft_json));}catch{throw fail('Sozlash qoralamasini o‘qib bo‘lmadi. Mavjud klub sozlamalari o‘zgarmadi.',503);}
+    let draft,stored;try{stored=JSON.parse(row.draft_json);draft=normalizeSetupDraft(stored);}catch{throw fail('Sozlash qoralamasini o‘qib bo‘lmadi. Mavjud klub sozlamalari o‘zgarmadi.',503);}
     const appliedDraft=Boolean(row.completed_at&&this.db.prepare('SELECT 1 FROM club_setup_receipts WHERE club_id=? AND revision=?').get(clubId,row.revision-1));
     return {installationKind:row.installation_kind,revision:row.revision,updatedAt:row.updated_at,completedAt:row.completed_at,appliedDraft,
-      baseFingerprint:row.base_fingerprint,draft};
+      baseFingerprint:row.base_fingerprint,liveCopy:stored.liveCopy===true,draft};
   }
-  save(clubId,actorId,revision,raw,baseFingerprint){
+  save(clubId,actorId,revision,raw,baseFingerprint,source){
     if(!Number.isSafeInteger(revision)||revision<0)throw fail('Qoralama versiyasi noto‘g‘ri.');
     const draft=normalizeSetupDraft(raw);
+    // A saved copy of an untouched live map must follow later cashier edits.
+    // Only the server decides this marker. No schema change for old drafts.
+    if(source&&source.fingerprint===baseFingerprint&&
+       ['rooms','computers','tariffs'].every(key=>JSON.stringify(draft[key])===JSON.stringify(source.initialDraft[key])))
+      draft.liveCopy=true;
     if(baseFingerprint!==undefined&&!/^[a-f0-9]{64}$/.test(baseFingerprint))throw fail('Klub sozlamalari nusxasi noto‘g‘ri.');
     // Compare-and-swap: one atomic SQLite statement, never last-writer-wins.
     const result=this.db.prepare(`UPDATE club_setup_drafts SET draft_json=?,revision=revision+1,updated_by=?,updated_at=?,base_fingerprint=COALESCE(?,base_fingerprint)

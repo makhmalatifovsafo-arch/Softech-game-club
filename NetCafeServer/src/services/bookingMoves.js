@@ -56,7 +56,7 @@ function prepare(db,actor,input,now){
       .run(desk.id,desk.pc_number,b.id,clubId);
     // Preserve the original request and immutable funding rows. Update only
     // the player-facing assignment, linked by the original booking ID.
-    db.prepare('UPDATE online_booking_seats SET pc_number=?,room=? WHERE booking_id=?').run(desk.pc_number,desk.room,b.id);
+    db.prepare('UPDATE online_booking_seats SET pc_number=?,room=?,room_id=? WHERE booking_id=?').run(desk.pc_number,desk.room,desk.zone_id??0,b.id);
   }
   const plans=[];
   const items=rows.map(({b,desk})=>{

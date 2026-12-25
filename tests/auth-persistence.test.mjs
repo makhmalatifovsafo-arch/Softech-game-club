@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +11,7 @@ test('cashier session survives restart and logout revokes the persisted token', 
   const dir = fs.mkdtempSync(path.resolve('.test-output/auth-persist-'));
   fs.mkdirSync(path.join(dir, 'src'));
   for (const file of ['auth.js', 'db.js']) fs.copyFileSync('NetCafeServer/src/' + file, path.join(dir, 'src', file));
-  fs.cpSync('NetCafeServer/src/services',path.join(dir,'src/services'),{recursive:true});
+  copyCashierFiles(dir,'src/services');
   fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
   const auth = JSON.stringify(pathToFileURL(path.join(dir, 'src/auth.js')).href);
   function run(code) {

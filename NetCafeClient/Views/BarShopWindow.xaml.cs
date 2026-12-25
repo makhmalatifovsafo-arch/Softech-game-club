@@ -42,6 +42,15 @@ public partial class BarShopWindow : Window
     private string _currentSearch = string.Empty;
     private const string DefaultNotePlaceholder = "Eslatma (masalan: sovuqroq bo'lsin, shakar solinmasin)";
 
+    private bool _sample;
+    public static BarShopWindow Preview()
+    {
+        var shop=new BarShopWindow(null,1,"Sinov",50000,true){_sample=true};
+        shop.BtnSubmitOrder.Content="Sinov buyurtmasi";
+        shop.OrderHeading.Text="Sinov buyurtmasi";
+        shop.OrderCaption.Text="Haqiqiy buyurtma yuborilmadi. Pul yechilmadi.";
+        return shop;
+    }
     public event Action<string, double, string, string>? OnOrderPlaced;
 
     public BarShopWindow(WebSocketClientService? wsService = null, int pcNumber = 1, string memberUsername = "Mehmon", double memberBalance = 0, bool isMember = false)
@@ -89,7 +98,7 @@ public partial class BarShopWindow : Window
         {
             TxtMemberBalance.Text = $"💳 Balans: {_memberBalance:N0} UZS";
             TxtMemberBalance.Visibility = Visibility.Visible;
-            TxtBalanceNotice.Text = $"Mavjud: {_memberBalance:N0} UZS (Darhol hisobdan yechiladi)";
+            TxtBalanceNotice.Text = $"Mavjud: {_memberBalance:N0} UZS (kassir tasdiqlagach yechiladi)";
         }
         else
         {
@@ -105,6 +114,14 @@ public partial class BarShopWindow : Window
     private async Task InitializeCatalogAsync()
     {
         _allProducts.Clear();
+        if(_sample)
+        {
+            foreach(var (name,category,price,emoji) in new[]{
+                ("Suv","Ichimlik",4000,"💧"),("Cola","Ichimlik",8000,"🥤"),("Chips","Snack",12000,"🍟"),
+                ("Qahva","Kofe",10000,"☕"),("Burger","FastFood",25000,"🍔"),("Energetik","Energetik",15000,"⚡")})
+                _allProducts.Add(new SnackItem{Id=_allProducts.Count+1,Name=name,Price=price,Category=category,IconEmoji=emoji,Description="Sinov mahsuloti"});
+            ApplyFilter();return;
+        }
         try
         {
             if (_wsService == null) throw new InvalidOperationException("Server bilan aloqa yoq.");
@@ -229,6 +246,7 @@ public partial class BarShopWindow : Window
 
     private void BtnClearCart_Click(object sender, RoutedEventArgs e)
     {
+        if(!CartItemsControl.IsEnabled)return;
         foreach (var item in _cartItems)
         {
             item.OrderQuantity = 0;
@@ -274,12 +292,12 @@ public partial class BarShopWindow : Window
 
         // Tanlangan to'lov usulini aniqlash
         string paymentOption = "ON_PC_SESSION";
-        string paymentDisplayName = "Kompyuter hisobiga qo'shildi (Kassada to'lanadi)";
+        string paymentDisplayName = "Tasdiqlansa seansga qo‘shiladi";
 
         if (RbFromMemberBalance.IsChecked == true)
         {
             paymentOption = "FROM_MEMBER_BALANCE";
-            paymentDisplayName = "Shaxsiy hisobingizdan yechildi";
+            paymentDisplayName = "Tasdiqlansa balansdan yechiladi";
 
             if (!_isMemberSession)
             {
@@ -298,7 +316,7 @@ public partial class BarShopWindow : Window
         else if (RbCashToAdmin.IsChecked == true)
         {
             paymentOption = "CASH_TO_ADMIN";
-            paymentDisplayName = "Naqd pul (Kassir keltirganda to'lanadi)";
+            paymentDisplayName = "Naqd · yetkazilganda";
         }
 
         string rawNote = TxtOrderNote.Text.Trim();
@@ -316,18 +334,30 @@ public partial class BarShopWindow : Window
         }).ToList();
 
         BtnSubmitOrder.IsEnabled = false;
+        CartItemsControl.IsEnabled=CatalogItemsControl.IsEnabled=TxtOrderNote.IsEnabled=false;
+        RbCashToAdmin.IsEnabled=RbFromMemberBalance.IsEnabled=RbOnPcSession.IsEnabled=false;
         try
         {
-            if (_wsService == null) throw new InvalidOperationException("Server bilan aloqa yoq.");
-            await _wsService.SendBarOrderAsync(pcNumberStr, itemsPayload, totalAmount, paymentOption, note);
+            if(!_sample)
+            {
+                if (_wsService == null) throw new InvalidOperationException("Server bilan aloqa yoq.");
+                await _wsService.SendBarOrderAsync(pcNumberStr, itemsPayload, totalAmount, paymentOption, note);
+                if(!IsVisible)return;
+            }
         }
         catch (Exception ex)
         {
-            WpfMessageBox.Show("Buyurtma qabul qilinmadi: " + ex.Message);
+            if(!IsVisible)return;
+            WpfMessageBox.Show(ex.Message);
             BtnSubmitOrder.IsEnabled = true;
             return;
         }
-        paymentDisplayName = "Kassir tasdiqlashi kutilmoqda";
+        finally
+        {
+            CartItemsControl.IsEnabled=CatalogItemsControl.IsEnabled=TxtOrderNote.IsEnabled=true;
+            RbCashToAdmin.IsEnabled=RbFromMemberBalance.IsEnabled=RbOnPcSession.IsEnabled=true;
+        }
+        if(_sample)paymentDisplayName="Sinov · Kassaga yuborilmadi";
 
         // 2. Hodisani chaqirish
         string summaryText = string.Join(", ", _cartItems.Select(c => $"{c.Name} x{c.OrderQuantity}"));

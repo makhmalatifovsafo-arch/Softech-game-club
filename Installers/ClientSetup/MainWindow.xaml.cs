@@ -165,6 +165,7 @@ namespace ClientSetup
                     }
 
                     ClientAutoStart.Configure(targetDir, enableAutoStart);
+                    Softech.Updates.UninstallRegistration.Install(targetDir, server: false);
                 });
 
                 PbProgress.IsIndeterminate = false;

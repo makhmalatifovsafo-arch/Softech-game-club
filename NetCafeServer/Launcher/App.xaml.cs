@@ -49,6 +49,7 @@ public partial class App : Application
         }
 
         base.OnStartup(e);
+        Softech.Updates.UninstallRegistration.AfterUpgrade(server: true);
     }
 
     private static void BringExistingInstanceToFront()

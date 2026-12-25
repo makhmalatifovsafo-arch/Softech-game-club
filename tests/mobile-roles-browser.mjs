@@ -29,6 +29,10 @@ const agent=new MobileAgent({db:local,getLicense:()=>signedLicense,getCloudUrl:(
   else if(u.pathname==='/api/admin/tariffs'){Object.assign(tariffs[0],body.tariffs[0]);}
   else if(u.pathname==='/api/tariff-schedules')data=[];
   else if(u.pathname==='/api/settings')data={settings:{vip_enabled:1,vip_pricing_mode:'SCHEDULE',vip_custom_price:15000}};
+  else if(u.pathname==='/api/audit-logs'){
+    const next=u.searchParams.get('beforeId')==='8';
+    data={success:true,logs:[{id:next?7:8,shiftId:next?null:3,actorUsername:'Kassir',eventType:next?'NO_SHIFT_ALERT':'SHIFT_OPEN',details:{amount:5000}}],nextCursor:next?null:8};
+  }
   else if(u.pathname==='/api/computers')data=pcs;
   else if(u.pathname==='/api/bar/orders'&&options.method==='POST'){items[0].stockQuantity-=body.items[0].quantity;data={success:true,message:'Savdo saqlandi'};}
   else if(u.pathname==='/api/sessions/start-preview'){if(legacyPreview)return new Response(JSON.stringify({error:'Bu amal mobil dasturda ruxsat etilmagan.'}),{status:403});data={success:true,isPostpaid:body.mode==='postpaid',currentRate:7000,price:body.mode==='price'?body.amount:7000*body.durationMinutes/60,durationMinutes:body.mode==='price'?body.amount/7000*60:body.durationMinutes};}
@@ -50,6 +54,10 @@ try{
  console.log('Browser ready');await page.goto('http://127.0.0.1:'+server.address().port+'/mobile/');
  async function login(username,password){await page.locator('[name=club]').fill('1');await page.locator('[name=username]').fill(username);await page.locator('[name=password]').fill(password);await page.locator('#loginForm button').click();await page.locator('#workspace').waitFor({state:'visible'});}
  await login('manager','1234');console.log('Manager signed in');await page.locator('#reportFilter').waitFor();assert.equal(await page.locator('[data-tab=bar]').isVisible(),false);assert.equal(await page.locator('[data-tab=operations]').isVisible(),false);
+ await page.click('#cashLatest');await page.locator('#cashSummary').waitFor();
+ assert.match(await page.innerText('#cashSummary'),/Smena #1/);
+ assert.ok((await page.innerText('#cashSummary')).replace(/\s/g,'').includes('333333'));
+ await page.click('#cashLatest');
  await page.locator('#reportCategory').selectOption('BAR:CASH');
  await page.locator('#refresh').click();await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  assert.equal(await page.locator('#reportCategory').inputValue(),'BAR:CASH');
@@ -72,6 +80,10 @@ try{
  await page.locator('[data-tab=account]').click();await page.locator('#logout').click();await page.locator('#loginPanel').waitFor({state:'visible'});await reopened.locator('#loginPanel').waitFor({state:'visible'});await reopened.close();
  await login('cashier','5678');await page.locator('[data-action=start]').waitFor();assert.equal(await page.locator('[data-tab=reports]').isVisible(),false);assert.equal(await page.locator('[data-tab=settings]').isVisible(),false);
  assert.equal(await page.locator('[data-tab=cash]').count(),0);assert.equal(await page.locator('#shiftAction, #closeShift, #openShift').count(),0);
+ await page.click('[data-tab=operations]');await page.click('[data-operation=history]');
+ await page.click('#auditMore');await page.getByText('Smenasiz pul amali',{exact:true}).waitFor();
+ assert.match(await page.innerText('#auditRows'),/Smena #3/);
+ await page.click('[data-tab=computers]');await page.locator('.pc-number').waitFor();
  await page.locator('[data-tab=bar]').click();await page.locator('[data-quantity="1"]').fill('2');
  await page.locator('#refresh').click();await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  assert.equal(await page.locator('[data-quantity="1"]').inputValue(),'2');

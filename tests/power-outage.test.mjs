@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 async function fixture(){
   fs.mkdirSync('.test-output',{recursive:true});
   const dir=fs.mkdtempSync(path.resolve('.test-output/outage-'));
-  for(const file of ['src','schema.sql','package.json'])fs.cpSync(path.join('NetCafeServer',file),path.join(dir,file),{recursive:true});
+  copyCashierFiles(dir,'src',true);
   process.env.NODE_ENV='test';
   const load=f=>import(pathToFileURL(path.join(dir,'src',f+'.js')));
   const {db,initDatabase}=await load('db');initDatabase();

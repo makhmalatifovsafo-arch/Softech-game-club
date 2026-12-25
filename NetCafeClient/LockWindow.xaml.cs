@@ -86,6 +86,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
     {
         InitializeComponent();
         DataContext = this;
+        SetLinkState(DeskLink.Checking);
 
         // 1. Live Digital Clock & Date Timer (1s Interval)
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -115,7 +116,6 @@ public partial class LockWindow : Window, INotifyPropertyChanged
     public void SetBookingReserved(bool reserved)
     {
         _bookingReserved = reserved;
-        if (_licenseLocked) reserved = false;
         if (_bookingPanel == null && CardBorder.Parent is Grid parent)
         {
             var text = new StackPanel { Margin = new Thickness(30) };
@@ -124,8 +124,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
             _bookingPanel = new Border { Width = 440, Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(18,20,27)), BorderBrush = Brushes.Goldenrod, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(20), Child = text };
             parent.Children.Add(_bookingPanel);
         }
-        CardBorder.Visibility = reserved ? Visibility.Collapsed : Visibility.Visible;
-        if (_bookingPanel != null) _bookingPanel.Visibility = reserved ? Visibility.Visible : Visibility.Collapsed;
+        RefreshAccess();
     }
 
     // -------------------------------------------------------------------------
@@ -138,7 +137,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
             HideWindowsTaskbar();
             EnforceTopmostFocus();
         }
-        TxtPhone.Focus();
+        if(_loginReady && !_bookingReserved)TxtPhone.Focus();
         TxtPhone.CaretIndex = TxtPhone.Text.Length;
     }
 
@@ -318,6 +317,86 @@ public partial class LockWindow : Window, INotifyPropertyChanged
         });
     }
 
+    private bool _loginReady;
+    private DeskLink _link=DeskLink.Checking;
+    private string? _linkWarning;
+    public event Action? LinkCheckRequested;
+
+    private async void LinkRetry_Click(object sender,RoutedEventArgs e)
+    {
+        if(_loginReady || !LinkRetry.IsEnabled)return;
+        LinkRetry.IsEnabled=false;
+        RenderLink();
+        LinkCheckRequested?.Invoke();
+        await System.Threading.Tasks.Task.Delay(2500);
+        LinkRetry.IsEnabled=true;
+        RenderLink();
+    }
+
+    public void SetLinkState(DeskLink state,string? warning=null)
+    {
+        bool wasReady=_loginReady;
+        _link=state;
+        _linkWarning=warning;
+        _loginReady=state==DeskLink.Ready;
+        if(wasReady && !_loginReady)
+        {
+            _loginTimeout?.Stop();
+            TxtPhone.Clear();
+            TxtPassword.Clear();
+            TxtPasswordPlain.Clear();
+            _isPasswordRevealed=false;
+            TxtPasswordPlain.Visibility=Visibility.Collapsed;
+            TxtPassword.Visibility=Visibility.Visible;
+            if(!_licenseLocked){HideError();BtnLogin.IsEnabled=true;UpdateLanguageUi();}
+        }
+        RefreshAccess();
+        if(!wasReady && _loginReady && !_licenseLocked && !_bookingReserved && IsVisible &&
+            AdminModalOverlay.Visibility!=Visibility.Visible && TxtPhone.IsVisible)TxtPhone.Focus();
+    }
+
+    private void RefreshAccess()
+    {
+        bool ready=_loginReady && !_licenseLocked;
+        CardBorder.Visibility=ready&&!_bookingReserved ? Visibility.Visible : Visibility.Collapsed;
+        if(_bookingPanel!=null)_bookingPanel.Visibility=ready&&_bookingReserved ? Visibility.Visible : Visibility.Collapsed;
+        LinkPanel.Visibility=ready ? Visibility.Collapsed : Visibility.Visible;
+        BorderZoneBadge.Visibility=TariffBadge.Visibility=LoginHint.Visibility=ready ? Visibility.Visible : Visibility.Collapsed;
+        RefreshMenu();
+        if(!ready)RenderLink();
+    }
+
+    private void RenderLink()
+    {
+        string T(string uz,string ru,string en)=>_currentLang switch{"RU"=>ru,"EN"=>en,_=>uz};
+        var state=_link;
+        bool blocked=_licenseLocked && state is DeskLink.Ready or DeskLink.Sync;
+        var copy=state switch
+        {
+            DeskLink.Cable => (T("LAN kabeli ulanmagan","Нет подключения по кабелю","LAN cable disconnected"),
+                T("Kabelni kompyuter va switch tomondan tekshiring. Ikkala uchini ham mahkam ulang.","Проверьте кабель на компьютере и коммутаторе. Подключите оба конца до упора.","Check both ends of the cable at the PC and the network switch.")),
+            DeskLink.Address => (T("Tarmoq manzili olinmadi","Нет IP-адреса","No network address"),
+                T("Tarmoq ulangan, lekin IP manzil olinmadi. Administratorga murojaat qiling.","Сеть подключена, но IP-адрес не получен. Обратитесь к администратору.","The network is connected but has no usable IP address. Contact the administrator.")),
+            DeskLink.Network => (T("Tarmoq ulanishi topilmadi","Нет подключения к сети","No network connection"),
+                T("LAN kabeli va tarmoq adapterini tekshiring.","Проверьте сетевой кабель и адаптер.","Check the LAN cable and network adapter.")),
+            DeskLink.Cashier => (T("Kassa javob bermayapti","Касса не отвечает","Cashier not responding"),
+                T("LAN kabelini tekshiring. Administratordan kassa dasturi ishlayotganini va ikkala kompyuter bir tarmoqda ekanini tekshirishni so‘rang.","Проверьте кабель. Попросите администратора проверить программу на кассе и подключение к одной сети.","Check the cable. Ask the administrator to check the cashier app and local network.")),
+            DeskLink.Settings => (T("Stolni tekshirish kerak","Проверьте настройку ПК","Check this PC’s settings"),
+                _linkWarning??T("Administratorga murojaat qiling.","Обратитесь к администратору.","Contact the administrator.")),
+            DeskLink.Sync => (T("Kassa ma’lumoti kutilmoqda","Ожидание данных кассы","Waiting for cashier data"),
+                T("Stol tasdiqlandi. Xona va tarif ma’lumotlari olinmoqda.","ПК подтверждён. Загружаем данные зала и тарифа.","PC confirmed. Loading room and rate details.")),
+            _ => (T("Kassaga ulanmoqda…","Подключение к кассе…","Connecting to cashier…"),
+                T("Mahalliy tarmoq va stol raqami tekshirilyapti.","Проверяем локальную сеть и номер ПК.","Checking the local network and PC number."))
+        };
+        LinkTitle.Text=blocked?T("Litsenziya tekshiruvi","Проверка лицензии","License check"):copy.Item1;
+        LinkHelp.Text=blocked?TxtError.Text:copy.Item2;
+        LinkHint.Text=blocked || state==DeskLink.Settings ? T("Administratorga murojaat qiling.","Обратитесь к администратору.","Contact the administrator.") :
+            T("Ulanish avtomatik tekshiriladi.","Подключение проверяется автоматически.","The connection is checked automatically.");
+        LinkRetry.Visibility=!blocked && state is DeskLink.Cashier or DeskLink.Cable or DeskLink.Network or DeskLink.Address
+            ? Visibility.Visible : Visibility.Collapsed;
+        LinkRetry.Content=LinkRetry.IsEnabled?T("Qayta tekshirish","Проверить снова","Try again"):T("Tekshirilmoqda…","Проверяем…","Checking…");
+    }
+
     public void SetServerStatus(bool isConnected, string? warning=null)
     {
         Dispatcher.Invoke(() =>
@@ -327,6 +406,9 @@ public partial class LockWindow : Window, INotifyPropertyChanged
             TxtDeskNotice.Text = warning != null ? "Logotipni 5 marta bosing" :
                 isConnected ? "GAME CLUB" : "Kassaga ulanmoqda…";
             TxtDeskNotice.ToolTip = hint;
+            if(isConnected)SetLinkState(DeskLink.Ready,warning);
+            else if(warning!=null)SetLinkState(DeskLink.Settings,warning);
+            else if(_link is DeskLink.Ready or DeskLink.Sync or DeskLink.Settings)SetLinkState(DeskLink.Checking);
             if (isConnected)
             {
                 PillServerStatus.Background = (SolidColorBrush)new BrushConverter().ConvertFrom("#122B1E")!;
@@ -617,7 +699,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
 
     private void SubmitLogin()
     {
-        if (_bookingReserved || _licenseLocked || !BtnLogin.IsEnabled) return;
+        if (!_loginReady || _bookingReserved || _licenseLocked || !BtnLogin.IsEnabled) return;
         string login = NormalizeLogin(TxtPhone.Text);
         string password = _isPasswordRevealed ? TxtPasswordPlain.Text : TxtPassword.Password;
 
@@ -666,7 +748,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
         Dispatcher.Invoke(() =>
         {
             _loginTimeout?.Stop();
-            if (_licenseLocked) return;
+            if (_licenseLocked || !_loginReady) return;
             TxtError.Text = message;
             BorderError.Visibility = Visibility.Visible;
             BtnLogin.IsEnabled = true;
@@ -705,6 +787,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
         Dispatcher.Invoke(() =>
         {
             _licenseLocked = true;
+            RefreshMenu();
             _loginTimeout?.Stop();
             if (_bookingReserved) SetBookingReserved(true);
             TxtError.Text = string.IsNullOrWhiteSpace(message)
@@ -716,6 +799,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
             TxtPhone.IsEnabled = false;
             TxtPassword.IsEnabled = false;
             TxtPasswordPlain.IsEnabled = false;
+            SetLinkState(DeskLink.Sync);
         });
     }
 
@@ -769,6 +853,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
             if (_licenseLocked)
             {
                 _licenseLocked = false;
+                RefreshAccess();
                 if (_bookingReserved) SetBookingReserved(true);
             }
             _loginTimeout?.Stop();
@@ -884,6 +969,7 @@ public partial class LockWindow : Window, INotifyPropertyChanged
                 TxtCardHint.Text = "Seans to‘lovi va qaytimi balans tarixida ko‘rinadi.";
                 break;
         }
+        RenderLink();
     }
 
     // -------------------------------------------------------------------------

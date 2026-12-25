@@ -184,6 +184,7 @@ namespace ServerSetup
                             iconPath: File.Exists(iconPath) ? iconPath : null);
                     }
                     ServiceInstallation.Install(targetDir);
+                    Softech.Updates.UninstallRegistration.Install(targetDir, server: true);
                 });
 
                 PbProgress.IsIndeterminate = false;

@@ -62,7 +62,7 @@ Mini App’da **VIP Postpaid** tanlansa, mijoz faqat boshlanish vaqtini belgilay
 ## Guruhlar va PC almashtirish
 
 - Depozit har bir PC uchun belgilanadi. Masalan, ikkita PC uchun 20 000 so‘mdan jami 40 000 so‘m bitta o‘tkazma bilan to‘lanadi. Xodim bankdagi tushumni bir marta tekshiradi. Har bir PC uchun alohida bron va uning depoziti saqlanadi. Bitta PC band bo‘lib qolsa, so‘rov qisman tasdiqlanmaydi.
-- Mini App yonma-yon joylarni xona xaritasi bo‘yicha taklif qiladi. Joylashuv ma’lumoti bo‘lmasa ketma-ket raqamlar haqiqiy qo‘shnichilikni kafolatlamaydi.
+- Xaritada yoki ro‘yxatda bir nechta bo‘sh PC’ni ketma-ket bosib tanlang. Tanlovni bekor qilish uchun shu PC’ni yana bosing.
 - Kassada **Band qilingan → Mijoz keldi · Erta ochish** orqali 5 daqiqadan ham oldin boshlash mumkin. Masalan, 17:00–19:00 bronni 16:37 da 120 daqiqaga ochsangiz 18:37 da tugaydi. **19:00 gacha** tanlansa, 143 daqiqa uchun amaldagi tarif hisoblanadi. Mijoz bilan vaqt va narxni kelishib oling.
 - Kassa yoki mobil boshqaruvda bitta stol uchun **PC almashtirish**, guruh uchun **Tanlash va ko‘chirish** tugmasini bosing. Faqat o‘zgartiriladigan stollarni belgilab, har biriga alohida PC tanlang. **Faqat bronni ko‘chirish** vaqt va depozitni saqlaydi. Seans ochilmaydi, pul olinmaydi va qaytim berilmaydi.
 - **Tanlanganlarni hozir ochish** bilan masalan, 16:28 da PC-01 va PC-02 dagi bronlarni PC-03 va PC-04 ga ko‘chirib ochish mumkin. Avvalgi o‘yinlar davom etadi. Belgilanmagan bronlar o‘zgarishsiz qoladi. **Hisobni tekshirish** ni bosib xona tarifini, har bir depozit va qo‘shimcha to‘lovni ko‘ring. VIP yakuniy hisobi seans yopilganda chiqadi. Qaytimlar amalda berilgach alohida tasdiqlanadi.
@@ -91,3 +91,9 @@ Faqat `SOFTECH_BOOKING_STATS_ADMIN_ID` egasi botning shaxsiy chatida tarqatishni
 Yangi oluvchilar `/start` bosganda qo‘shiladi. Ilgari bosganlar tasdiqlangan Mini App orqali qayta kirsa ham qo‘shiladi. `/stop` manzilni olib tashlaydi. Faqat yangi `/start` orqali qayta obuna bo‘lish mumkin. Bron bildirishnomalari alohida ishlaydi.
 
 Avval `migrations/20261226_booking_broadcast.sql` ni qo‘llang. Telegram manzili shifrlanadi. Xabar matni va media fayllari bazaga yozilmaydi. `SOFTECH_BOOKING_STATS_KEY` belgilanmagan bo‘lsa, bot tokeni ishlatiladi. Kalitni almashtirishdan oldin qayta shifrlashni rejalashtiring. Sinov uchun `node --test tests/booking-broadcast.test.mjs` ishlating.
+## Xaritadan joy tanlash
+
+Bron uchun vaqtni tanlang. Bir xil nomli xonalarni raqami bilan ajrating. **Xarita** ko‘rinishida xonaning chizilgan chegarasi va kompyuterlar joylashuvi ko‘rinadi. Xaritani surish, kattalashtirish va **Ro‘yxat**ga o‘tish mumkin. Xaritadan ro‘yxatga o‘tganda tanlangan PC’lar saqlanadi.
+
+Yangilangan kassa va Mini App bir xil xona raqami va koordinatalardan foydalanadi. Nol koordinata saqlanadi. Koordinata yo‘q bo‘lsa eski panjara ishlatiladi. Chizma yetishmasa yoki PC’lar ustma-ust tushsa ro‘yxat qoladi.
+Yangi versiyada PC tanlash va bron so‘rovini yuborish oralig‘ida PC boshqa xonaga ko‘chirilsa, xaritani yangilab, PC’ni qayta tanlang. To‘lov so‘rovidan keyin ham shu holat yuz bersa, hatto xonalarning nomi bir xil bo‘lsa ham, tasdiqlash to‘xtaydi. Avval mijoz bilan kelishing. Eski versiyada saqlangan so‘rovda xona raqami bo‘lmasa, avvalgi nom va PC bo‘yicha tekshiruv saqlanadi.

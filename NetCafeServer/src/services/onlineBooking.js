@@ -29,6 +29,10 @@ export function initializeOnlineBooking(db) {
     CREATE INDEX IF NOT EXISTS idx_online_pending ON online_booking_requests(club_id,state,starts);
     CREATE INDEX IF NOT EXISTS idx_online_owner ON online_booking_requests(club_id,player,id);`);
   initDelivery(db);
+  // A legacy request has no room identity. Keep its name check only and
+  // never infer which of two same-named rooms a previous player selected.
+  if(!db.prepare('PRAGMA table_info(online_booking_seats)').all().some(c=>c.name==='room_id'))
+    db.exec('ALTER TABLE online_booking_seats ADD COLUMN room_id INTEGER');
   if(!db.prepare('PRAGMA table_info(online_booking_staff)').all().some(c=>c.name==='player_key'))
     db.exec('ALTER TABLE online_booking_staff ADD COLUMN player_key TEXT');
   for(const table of ['bookings','online_booking_requests']){
@@ -52,12 +56,36 @@ export function onlineSettings(db,clubId) {
 function desks(db){
   const recovery=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='outage_checks'").get();
   const pixels=db.prepare("PRAGMA table_info(grid_layout)").all().some(col=>col.name==='x');
-  const position=pixels?'CASE WHEN g.x>0 THEN g.x ELSE g.grid_x*120 END AS posX,CASE WHEN g.y>0 THEN g.y ELSE g.grid_y*120 END AS posY':'g.grid_x*120 AS posX,g.grid_y*120 AS posY';
+  const position=pixels?'COALESCE(g.x,g.grid_x*120) AS posX,COALESCE(g.y,g.grid_y*120) AS posY':'g.grid_x*120 AS posX,g.grid_y*120 AS posY';
   return `SELECT c.id,c.pc_number,${position},COALESCE(NULLIF(c.zone_id,0),g.zone_id) AS zone_id,COALESCE(z.name,'Umumiy zal') AS room
     FROM computers c LEFT JOIN grid_layout g ON g.club_id=c.club_id AND g.computer_id=c.pc_number
     LEFT JOIN zones z ON z.id=COALESCE(NULLIF(c.zone_id,0),g.zone_id) AND (z.club_id=c.club_id OR z.club_id IS NULL)
     WHERE c.club_id=? AND c.pc_number>0 AND c.status<>'MAINTENANCE' AND COALESCE(g.is_visible,1)=1
     ${recovery?"AND NOT EXISTS(SELECT 1 FROM outage_checks o WHERE o.computer_id=c.id AND o.outcome='WAITING')":''}`;
+}
+// Expose the outline only for rooms already offered for booking. No local
+// machine identifiers, private rooms, network settings or tariff rows.
+function publicOutlines(db,clubId,pcs){
+  const ids=new Set(pcs.map(p=>p.roomId).filter(Boolean));
+  if(!ids.size)return [];
+  const fields=new Set(db.prepare('PRAGMA table_info(zones)').all().map(c=>c.name));
+  if(!['x','y','width','height','zone_type'].every(k=>fields.has(k)))return [];
+  const poly=fields.has('polygon_points');
+  const rows=db.prepare('SELECT id,x,y,width,height,zone_type,'+(poly?'polygon_points':'NULL AS polygon_points')+' FROM zones WHERE club_id=? ORDER BY id').all(clubId);
+  const outlines=[];
+  for(const r of rows){
+    if(!ids.has(r.id)||outlines.length>=64)continue;
+    let points;
+    if(r.polygon_points){
+      try{
+        const raw=JSON.parse(r.polygon_points);
+        if(!Array.isArray(raw)||raw.length<3||raw.length>128||raw.some(p=>!Number.isFinite(p?.x)||!Number.isFinite(p?.y)))continue;
+        points=raw.map(p=>[p.x,p.y]);
+      }catch{continue;}
+    }
+    outlines.push({id:r.id,x:r.x,y:r.y,w:r.width,h:r.height,ps:r.zone_type==='PS5',points});
+  }
+  return outlines;
 }
 export function checkOnlineDesk(db,clubId,pc) {
   const row=db.prepare(desks(db)+' AND c.id=?').get(clubId,pc);
@@ -69,7 +97,7 @@ export function requestSeats(db,id){
 }
 
 function summary(db,row,now) {
-  const seats=db.prepare(`SELECT s.pc_number pc,s.room,s.deposit,s.booking_id AS bookingId,b.status,b.no_show_at AS deadline,
+  const seats=db.prepare(`SELECT s.pc_number pc,s.room,s.room_id roomId,s.deposit,s.booking_id AS bookingId,b.status,b.no_show_at AS deadline,
     COALESCE(f.amount,0) AS refund,ss.started_at AS actualStart,ss.ends_at AS plannedEnd,ss.notes
     FROM online_booking_seats s LEFT JOIN bookings b ON b.id=s.booking_id AND b.club_id=?
     LEFT JOIN sessions ss ON ss.id=b.session_id AND ss.club_id=b.club_id
@@ -189,7 +217,11 @@ function processBooking(db,player,input,{now=Date.now(),price,vipRate,notify,ver
       ids.some(id=>typeof id!=='string'||!id||id.length>150)||typeof input.requestId!=='string'||!/^[0-9a-f-]{36}$/.test(input.requestId))
       throw bookingError('Kompyuterni qayta tanlang.');
     if(!/^[\p{L}][\p{L}\p{M} .’‘ʻʼ'\x60-]{1,59}$/u.test(name)||!/^\+998\d{9}$/.test(phone))throw bookingError('Ism va +998 telefon raqamini tekshiring.');
-    fingerprint=crypto.createHash('sha256').update(JSON.stringify([ids.length===1?ids[0]:[...ids].sort(),slot.start,vip?'VIP':slot.end,name,phone])).digest('hex');
+    const rooms=input.roomIds;
+    if(rooms!==undefined&&(!Array.isArray(rooms)||rooms.length!==ids.length||rooms.some(r=>!Number.isSafeInteger(r)||r<0)))
+      throw bookingError('Xonani qayta tanlang.');
+    const identity=rooms?ids.map((id,i)=>[id,rooms[i]]).sort(([a],[b])=>a<b?-1:a>b?1:0):ids.length===1?ids[0]:[...ids].sort();
+    fingerprint=crypto.createHash('sha256').update(JSON.stringify([identity,slot.start,vip?'VIP':slot.end,name,phone])).digest('hex');
     const previous=db.prepare('SELECT * FROM online_booking_requests WHERE club_id=? AND player=? AND request_id=?').get(clubId,player,input.requestId);
     if(previous){
       if(previous.fingerprint!==fingerprint)throw bookingError('So‘rov ma’lumotlari o‘zgargan.',409);
@@ -223,11 +255,16 @@ function processBooking(db,player,input,{now=Date.now(),price,vipRate,notify,ver
       let free=true;
       try{check(pc);}catch(e){if(e.statusCode!==409)throw e;free=false;}
       const total=estimate(pc);
-      return {id:pc.id,number:pc.pc_number,room:pc.room,x:pc.posX,y:pc.posY,free:free&&slot.startMs>=now+300000&&((!vip&&!price)||total!==null),estimate:total};
+      return {id:pc.id,number:pc.pc_number,roomId:pc.zone_id??0,room:pc.room,x:pc.posX,y:pc.posY,free:free&&slot.startMs>=now+300000&&((!vip&&!price)||total!==null),estimate:total};
     });
-    return {pcs,now,contact:settings.contact,address:settings.address,deposit:settings.deposit,graceMinutes,vip,multi:true};
+    return {pcs,rooms:publicOutlines(db,clubId,pcs),now,contact:settings.contact,address:settings.address,deposit:settings.deposit,graceMinutes,vip,multi:true};
   }
-  const selected=ids.map(id=>checkOnlineDesk(db,clubId,id)).sort((a,b)=>a.pc_number-b.pc_number);
+  const selected=ids.map((id,i)=>{
+    const desk=checkOnlineDesk(db,clubId,id);
+    if(input.roomIds&&input.roomIds[i]!== (desk.zone_id??0))
+      throw bookingError('PC boshqa xonaga ko‘chirilgan. Xaritani yangilang va qayta tanlang.',409);
+    return desk;
+  }).sort((a,b)=>a.pc_number-b.pc_number);
   for(const pc of selected){
     check(pc);
     if(vip&&estimate(pc)===null)throw bookingError('Bu PC yoki vaqtda VIP Postpaid mavjud emas.',409);
@@ -246,8 +283,8 @@ function processBooking(db,player,input,{now=Date.now(),price,vipRate,notify,ver
   const result=db.prepare(`INSERT INTO online_booking_requests(club_id,player,request_id,fingerprint,pc,pc_number,room,name,phone,starts,ends,estimated,created,deposit,deadline,card_suffix,is_vip)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(clubId,player,input.requestId,fingerprint,desk.id,desk.pc_number,desk.room,name,phone,slot.start,slot.end,total,now,
       deposit,Math.min(now+600000,slot.startMs),settings.last4,Number(vip));
-  const add=db.prepare('INSERT INTO online_booking_seats(request_id,pc,pc_number,room,deposit) VALUES(?,?,?,?,?)');
-  for(const p of selected)add.run(result.lastInsertRowid,p.id,p.pc_number,p.room,settings.deposit);
+  const add=db.prepare('INSERT INTO online_booking_seats(request_id,pc,pc_number,room,deposit,room_id) VALUES(?,?,?,?,?,?)');
+  for(const p of selected)add.run(result.lastInsertRowid,p.id,p.pc_number,p.room,settings.deposit,p.zone_id??0);
   const created=owner(Number(result.lastInsertRowid));
   logPlayerStep(db,created,'REQUESTED',now);
   return receipt(created);

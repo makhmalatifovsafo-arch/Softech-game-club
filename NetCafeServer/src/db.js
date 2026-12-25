@@ -1,6 +1,7 @@
 import { ensureLocalOwner } from './services/localOwnerSetup.js';
 import { initializeMoneyOperations } from './services/moneyOperations.js';
 import { initializeBookings } from './services/bookingSchema.js';
+import { initializeCashControl } from './services/cashControl.js';
 import { initializeTransferHistory } from './services/sessionTransferHistory.js';
 import { initializeBinding } from './services/clubRecovery.js';
 import { initializeClubSetup } from './services/clubSetup.js';
@@ -79,6 +80,7 @@ export function initDatabase() {
   initializeClubSetup(db, { existingInstallation: existingDatabase });
   initializeRoomTariffs(db);
   seedInitialData();
+  initializeCashControl(db);
   db.exec('COMMIT;');
   } catch (error) { db.exec('ROLLBACK;'); throw error; }
   finally { db.exec('PRAGMA foreign_keys=ON;'); }
@@ -551,6 +553,8 @@ function migrateSchemaToMultiTenant() {
       );
     `);
 
+    if(!db.prepare('PRAGMA table_info(club_settings)').all().some(col=>col.name==='game_menu'))
+      db.exec("ALTER TABLE club_settings ADD COLUMN game_menu TEXT");
     // Default club_settings (club_id = 1)
     db.exec(`
       INSERT OR IGNORE INTO club_settings (club_id, vip_enabled, vip_pricing_mode, vip_custom_price)
@@ -706,7 +710,7 @@ function seedInitialData() {
 
   // 9. Boshlang'ich Ochiq Smena (Current Open Shift)
   const openShiftRow = db.prepare('SELECT id FROM shifts WHERE club_id = 1 AND is_closed = 0').get();
-  if (demo && !openShiftRow) {
+  if (demo && !openShiftRow && !db.prepare('SELECT id FROM shifts WHERE club_id=1 LIMIT 1').get()) {
     db.prepare(`
       INSERT INTO shifts (club_id, opened_by_user_id, start_cash, is_closed)
       VALUES (1, 1, 250000.0, 0)
@@ -816,6 +820,11 @@ function migrateFinancialSchema() {
     if (!clientTxColumns.includes('category')) db.exec("ALTER TABLE client_transactions ADD COLUMN category TEXT NOT NULL DEFAULT 'GAME'");
     const barColumns = db.prepare('PRAGMA table_info(bar_orders)').all().map(c => c.name);
     if (!barColumns.includes('approval_status')) db.exec("ALTER TABLE bar_orders ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'CONFIRMED'");
+    // NULL identifies a direct POS sale or a historical order without delivery tracking.
+    if (!barColumns.includes('fulfillment')) db.exec("ALTER TABLE bar_orders ADD COLUMN fulfillment TEXT");
+    if (!barColumns.includes('customer_note')) db.exec("ALTER TABLE bar_orders ADD COLUMN customer_note TEXT");
+    db.exec(`UPDATE bar_orders SET fulfillment='NEW' WHERE approval_status='PENDING' AND fulfillment IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_bar_queue ON bar_orders(club_id,fulfillment,id) WHERE fulfillment IS NOT NULL;`);
     if (!barColumns.includes('paid_at')) {
       db.exec("ALTER TABLE bar_orders ADD COLUMN paid_at TEXT");
       db.exec("UPDATE bar_orders SET paid_at = created_at WHERE payment_status='PAID'");

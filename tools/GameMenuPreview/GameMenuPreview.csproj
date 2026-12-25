@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>../../NetCafeClient/app.ico</ApplicationIcon>
+    <AssemblyName>Softech-GameMenu-Preview</AssemblyName>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../NetCafeClient/NetCafeClient.csproj"/></ItemGroup>
+  <Target Name="ExcludeKioskFiles" BeforeTargets="_ComputeFilesToBundle;_ComputeResolvedFilesToPublishTypes">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)'=='config.json' or '%(ResolvedFileToPublish.RelativePath)'=='NetCafeClient.exe' or '%(ResolvedFileToPublish.RelativePath)'=='SoftechUpdater.exe' or '%(ResolvedFileToPublish.RelativePath)'=='NetCafeClient.runtimeconfig.json' or '%(ResolvedFileToPublish.RelativePath)'=='NetCafeClient.deps.json'" />
+    </ItemGroup>
+  </Target>
+</Project>

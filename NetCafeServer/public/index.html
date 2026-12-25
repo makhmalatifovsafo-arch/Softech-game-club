@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/onboarding.css">
   <script src="/onboarding.js" defer></script>
   <script type="module" src="/release-presentation.js"></script>
+  <script type="module" src="/floor-geometry.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Softech OS — Game Club Boshqaruv Tizimi</title>
   <script src="/computer-state.js"></script>
@@ -517,6 +518,13 @@
             </div>
           </button>
 
+          <button type="button" id="openOrderQueue" class="sidebar-nav-btn w-full flex items-center justify-between px-3.5 py-3.5 rounded-xl text-sm font-semibold text-zinc-300 hover:text-white">
+            <span class="flex items-center gap-3"><span class="nav-icon text-lg">🛎</span><span class="nav-label">Buyurtmalar</span></span>
+            <span id="orderQueueCount" class="font-mono text-amber-300">0</span>
+          </button>
+          <button type="button" id="shiftControl" class="sidebar-nav-btn w-full flex items-center gap-3 px-3.5 py-3.5 rounded-xl text-sm font-semibold text-zinc-300 hover:text-white" title="Smena va kassa">
+            <span class="nav-icon text-lg">💵</span><span class="nav-label">Smena va kassa</span>
+          </button>
           <!-- 5. Bar & Savdo -->
           <button type="button" onclick="switchView('bar')" data-view="bar" 
                   class="sidebar-nav-btn relative z-10 w-full flex items-center justify-between px-3.5 py-3.5 rounded-xl text-sm font-semibold text-zinc-300 hover:text-white transition-colors cursor-pointer group">
@@ -709,6 +717,7 @@
           <span>Pero</span>
           <kbd class="text-[9px] font-mono px-1 py-0.5 rounded bg-black/40 text-zinc-400">P</kbd>
         </button>
+        <label id="floorAngleLabel" hidden title="Shift bilan ham chizish mumkin" class="text-xs text-sky-300 cursor-pointer"><input id="floorRightAngles" type="checkbox"> 90°</label>
 
         <div class="w-[1px] h-5 bg-zinc-800 mx-0.5"></div>
 
@@ -1024,10 +1033,22 @@
             <span>Bar mahsulotlari</span>
             <span id="repTabCount-bar" class="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-zinc-800 text-zinc-300">0</span>
           </button>
+          <button type="button" id="repTabBtn-shifts" onclick="switchReportTab('shifts')" class="px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-400 hover:text-white transition flex items-center gap-1.5 cursor-pointer">Smenalar <span id="repTabCount-shifts" class="font-mono">0</span></button>
         </div>
         <span id="reportActiveRangeLabel" class="text-xs text-zinc-400 font-mono px-3 py-1 rounded-lg bg-[#0e0e12] border border-[#27272a] hidden sm:inline-block">Bugun</span>
       </div>
 
+      <div id="reportTabContent-shifts" class="hidden overflow-x-auto">
+        <p class="p-4 text-xs text-zinc-400">Smenalar ochilgan sanasi bo‘yicha ko‘rsatiladi. Kutilgan naqd pulga boshlang‘ich qoldiq kiradi. Karta to‘lovlari alohida.</p>
+        <table class="w-full text-left text-xs">
+          <thead class="bg-[#0e0e12] text-zinc-400"><tr>
+            <th class="p-3.5">№</th><th class="p-3.5">Kassir va izoh</th><th class="p-3.5">Ochildi</th><th class="p-3.5">Yopildi</th>
+            <th class="p-3.5">Boshlang‘ich</th><th class="p-3.5">Sof naqd</th><th class="p-3.5">Karta / elektron</th>
+            <th class="p-3.5">Kutilgan</th><th class="p-3.5">Sanaldi</th><th class="p-3.5">Farq</th><th class="p-3.5 text-right">Holat</th>
+          </tr></thead>
+          <tbody id="reportShiftsTableBody" class="divide-y divide-[#27272a]/60 font-mono"></tbody>
+        </table>
+      </div>
       <!-- Tab 1: O'yin Seanslari Jadvali -->
       <div id="reportTabContent-payments" class="hidden p-4 space-y-4">
         <p class="text-xs text-zinc-400">Kassaga kelgan pul va balansdan sarflangan pul alohida hisoblanadi. Sana to‘lov amalga oshirilgan kun bo‘yicha.</p>
@@ -1586,6 +1607,7 @@
                  class="w-full bg-[#141418] border border-[#27272a] text-xs text-white rounded-xl pl-8 pr-3 py-2 placeholder-zinc-500 focus:outline-none focus:border-sky-500 transition">
         </div>
 
+        <button type="button" id="historyShift" class="px-3 py-2 rounded-xl bg-zinc-800 text-sky-300 text-xs font-bold">Smena va kassa</button>
         <!-- Ko'rinish rejimi: Timeline vs Jadval -->
         <div class="flex items-center bg-[#141418] border border-[#27272a] rounded-xl p-0.5">
           <button type="button" id="historyViewModeTimelineBtn" onclick="toggleHistoryViewMode('timeline')" 
@@ -1629,14 +1651,14 @@
       </button>
       <button type="button" data-history-category="BAR" aria-pressed="false" onclick="selectHistoryCard('BAR')" class="text-left cursor-pointer hover:border-sky-500 focus-visible:outline focus-visible:outline-sky-400 p-3.5 rounded-xl bg-[#141418] border border-[#27272a] flex items-center justify-between">
         <div>
-          <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Bar Savdolari</span>
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Bar amallari</span>
           <div id="historyStatBar" class="text-lg font-bold font-mono text-purple-400 mt-0.5">0</div>
         </div>
         <div class="w-8 h-8 rounded-lg bg-purple-500/10 text-purple-400 flex items-center justify-center text-sm">🛒</div>
       </button>
       <button type="button" data-history-category="FINANCE" aria-pressed="false" onclick="selectHistoryCard('FINANCE')" class="text-left cursor-pointer hover:border-sky-500 focus-visible:outline focus-visible:outline-sky-400 p-3.5 rounded-xl bg-[#141418] border border-[#27272a] flex items-center justify-between">
         <div>
-          <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Kassa Qaytimlari</span>
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Kassa amallari</span>
           <div id="historyStatRefunds" class="text-lg font-bold font-mono text-amber-400 mt-0.5">0</div>
         </div>
         <div class="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center text-sm">💵</div>
@@ -1652,13 +1674,13 @@
         🟢 Seanslar (<span id="filterCountSessions">0</span>)
       </button>
       <button type="button" onclick="filterHistoryCategory('BAR')" class="history-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-white transition cursor-pointer">
-        🛒 Bar Savdolari (<span id="filterCountBar">0</span>)
+        🛒 Bar buyurtmalari (<span id="filterCountBar">0</span>)
       </button>
       <button type="button" onclick="filterHistoryCategory('BOOKINGS')" class="history-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-white">
         Bronlar (<span id="filterCountBookings">0</span>)
       </button>
       <button type="button" onclick="filterHistoryCategory('CANCELLED')" class="history-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-white">
-        Bekor qilingan bronlar (<span id="filterCountCancelled">0</span>)
+        Bekor qilingan (<span id="filterCountCancelled">0</span>)
       </button>
       <button type="button" onclick="filterHistoryCategory('FINANCE')" class="history-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-white transition cursor-pointer">
         💵 Kassa / Qaytim (<span id="filterCountFinance">0</span>)
@@ -1880,10 +1902,11 @@
       <a id="clubSetupEntry" href="/club-setup.html" hidden style="margin:12px 24px;padding:12px 16px;border:1px solid #526c2b;border-radius:10px;background:#17200e;color:#d9ff85;text-decoration:none;font-size:13px;line-height:1.5">
         <strong>Klubni sozlash →</strong><br><span style="color:#b2c49b;font-size:12px">Xonalar, kompyuterlar va tariflar uchun bosqichma-bosqich qoralama.</span>
       </a>
-      <div class="flex border-b border-[var(--border-color)] bg-[#09090b] px-6 gap-2">
+      <div class="flex border-b border-[var(--border-color)] bg-[#09090b] px-6 gap-2" style="flex-wrap:wrap;flex-shrink:0">
         <button onclick="switchSettingsTab('computers')" id="tabBtn-computers" class="settings-tab-btn py-3 px-4 text-xs font-semibold border-b-2 border-[#38bdf8] text-white">
           🖥️ Kompyuterlar
         </button>
+        <button hidden onclick="switchSettingsTab('clientPCs')" id="tabBtn-clientPCs" class="settings-tab-btn py-3 px-4 text-xs font-semibold border-b-2 border-transparent text-[#a1a1aa] hover:text-white">Klient kompyuterlar</button>
         <button onclick="switchSettingsTab('tariffs')" id="tabBtn-tariffs" class="settings-tab-btn py-3 px-4 text-xs font-semibold border-b-2 border-transparent text-[#a1a1aa] hover:text-white">
           💰 Dinamik Tariflar
         </button>
@@ -1898,6 +1921,24 @@
       <!-- Tab Content Area -->
       <div class="p-6 overflow-y-auto flex-1 space-y-6">
         
+        <section id="tabContent-clientPCs" class="hidden" style="max-width:740px;margin:0 auto">
+          <div style="padding:20px;background:#14181f;border:1px solid #303945;border-radius:14px">
+            <h3 style="font-size:18px;font-weight:700;color:#f4f7ff">Seans paytida qaysi oyna ochilsin?</h3>
+            <p style="font-size:13px;line-height:1.6;color:#b6c1ce;margin:6px 0 15px">Bu sozlama klubdagi barcha v1.3.27 va undan yangi klientlar uchun. Faol seanslar tugaguncha hozirgi tartib saqlanadi.</p>
+            <fieldset disabled id="gameMenuForm" style="border:0;margin:0;padding:0;min-width:0">
+              <label style="display:flex;align-items:center;gap:12px;cursor:pointer;padding:14px;background:#0c1016;border-radius:10px">
+                <input type="checkbox" id="gameMenuOn" style="width:20px;height:20px;accent-color:#38bdf8" onchange="describeGameMenu()">
+                <span><b style="color:#e9f4ff">Softech o‘yinlar oynasini yoqish</b>
+                <span id="gameMenuMode" style="display:block;color:#98cfff;font-size:13px;margin-top:4px"></span></span>
+              </label>
+              <h4 style="margin:18px 0 6px;font-weight:600;color:#eef5ff">Yangi o‘yin qo‘shish</h4>
+              <p style="font-size:13px;line-height:1.6;color:#b6c1ce">O‘yinni klientning o‘ziga o‘rnating. Steam va Games papkalari avtomatik tekshiriladi. Boshqa joyga o‘rnatsangiz, pastda o‘yin yoki o‘yinlar papkasini yozing. Har qatorga bitta manzil, jami 8 tagacha. Faqat ishonchli o‘yin papkalarini kiriting.</p>
+              <textarea id="gameMenuFolders" aria-label="Qo‘shimcha o‘yin papkalari" placeholder="D:\ClubGames&#10;E:\Oyinlar\Racing" rows="3" maxlength="1450" style="margin:12px 0;width:100%;resize:vertical;padding:10px 12px;background:#0b1016;border-radius:10px;border:1px solid #3a4657;color:#fff;font-family:Consolas,monospace"></textarea>
+              <button id="gameMenuSave" onclick="saveGameMenu()" style="background:#38bdf8;color:#081425;border-radius:9px;font-weight:700;padding:10px 18px">Saqlash va qayta qidirish</button>
+            </fieldset>
+            <p role="status" id="gameMenuStatus" style="color:#c1d2e6;font-size:13px;min-height:20px;margin:12px 0 0"></p>
+          </div>
+        </section>
         <!-- TAB 1: COMPUTERS MANAGEMENT -->
         <div id="tabContent-computers" class="space-y-6">
           <!-- Yangi kompyuter qo'shish paneli -->
@@ -4269,6 +4310,7 @@
         const data = await res.json();
         if (res.ok && data.token) {
           authToken = data.token;
+          window.refreshOrderQueue?.();
           setTimeout(()=>window.refreshOnlineBookings?.(),0);
           currentUser = data.user;
           localStorage.setItem('softech_token', authToken);
@@ -4299,6 +4341,7 @@
     function handleLogout() {
       localStorage.removeItem('softech_token');
       authToken = null;
+      window.refreshOrderQueue?.();
       window.refreshOnlineBookings?.();
       window.SoftechMessages?.refresh();
       currentUser = null;
@@ -4745,6 +4788,7 @@
 
     function setEditorTool(tool) {
       editorTool = tool;
+      document.getElementById('floorAngleLabel').hidden=tool!=='pen';
       if (tool !== 'pen') {
         penPoints = [];
         clearDrawPreview();
@@ -4868,12 +4912,66 @@
       };
     }
 
-    function toggleMainLayoutEdit(forceState) {
-      if (forceState !== undefined) {
-        isMainLayoutEdit = forceState;
-      } else {
-        isMainLayoutEdit = !isMainLayoutEdit;
+    let floorVersion=null,floorLoading=false,floorWriting=false,floorChangedElsewhere=false,priorFloorEdits=false;
+    function installFloor(map,livePcs){
+      const live=new Map(livePcs.map(c=>[c.id,c]));
+      computersData=map.computers.map(p=>({...live.get(p.id),...p}));
+      zonesData=map.zones;
+      floorVersion=map.layoutVersion;
+      floorChangedElsewhere=priorFloorEdits=false;
+    }
+    function followSavedFloor(map,livePcs,requested){
+      if(!requested||requested!==floorVersion||floorWriting||!map.layoutVersion||map.layoutVersion===floorVersion)return;
+      // A selected room may have a drag or an input in progress.
+      if(historyIndex!==0||priorFloorEdits||selectedZoneId||selectedDeskId||selectedPcIds.size||
+         editorTool!=='select'||isDrawingRect||penPoints.length||activeQuickRoomBounds||pendingDeskPlacement){
+        if(!floorChangedElsewhere)showToast('Xarita boshqa oynada yangilandi. Yangi nusxani ko‘rish uchun tahrirlashni qayta oching.','warning');
+        floorChangedElsewhere=true;
+        return;
       }
+      installFloor(map,livePcs);resetFloorHistory();renderFloorPlan();renderInspector();
+    }
+    function resetFloorHistory(){
+      historyStack.length=0;historyIndex=-1;
+      if(isMainLayoutEdit)pushHistorySnapshot();
+    }
+    async function floorMutation(url,options){
+      if(!isMainLayoutEdit)return fetch(url,options);
+      if(floorWriting||!floorVersion)throw Error('Avval xarita saqlanishini kuting.');
+      floorWriting=true;
+      try{
+        const response=await fetch(url,{...options,headers:{...options.headers,'X-Softech-Layout':floorVersion}});
+        if(response.ok){
+          floorVersion=response.headers.get('X-Softech-Layout');
+          priorFloorEdits=true;
+          historyStack.length=0;historyIndex=-1;
+          updateUndoRedoButtons();
+        }
+        return response;
+      }finally{floorWriting=false;}
+    }
+    async function toggleMainLayoutEdit(forceState){
+      const entering=forceState??!isMainLayoutEdit;
+      if(floorLoading||floorWriting||entering===isMainLayoutEdit)return;
+      if(entering){
+        floorLoading=true;
+        const token=authToken;
+        try{
+          const response=await fetch('/api/layout',{cache:'no-store',headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(10000)});
+          const map=await response.json();
+          if(authToken!==token)return;
+          if(!response.ok||!map.layoutVersion||!window.SoftechFloor)throw Error(map.error||'Xaritani yangilab bo‘lmadi. Oynani qayta oching.');
+          installFloor(map,computersData);
+        }catch(error){showToast(error.message,'error');return;}
+        finally{floorLoading=false;}
+      }else{
+        if(floorVersion&&(priorFloorEdits||historyIndex>0||penPoints.length)&&!confirm('Saqlanmagan chizma bekor qilinadi. Qo‘shilgan yoki o‘chirilgan xona va kompyuterlar bazada qoladi. Yopasizmi?'))return;
+        floorVersion=null;
+        penPoints=[];isDrawingRect=false;
+      }
+      isMainLayoutEdit=entering;
+      selectedPcIds.clear();selectedZoneId=selectedDeskId=null;
+      resetFloorHistory();
 
       if (isMainLayoutEdit && dashboardViewMode !== 'map') {
         switchDashboardView('map');
@@ -4921,6 +5019,48 @@
 
       renderFloorPlan();
       renderInspector();
+      if(!entering)void fetchData();
+    }
+
+    function roomControls(zone){
+      const {count,places}=window.SoftechFloor.capacity(zonesData,computersData,zone.id);
+      return `<div class="rounded-xl border border-zinc-700 p-3 space-y-2">
+        <div class="flex justify-between"><b>${count} ta joy</b><span class="text-sky-300">Qatorlab ≈ ${places} ta</span></div>
+        <button type="button" class="inspector-input w-full cursor-pointer disabled:opacity-50" onclick="arrangeSelectedRoom()" ${count?'':'disabled'}>Qatorlab joylash</button>
+        ${zone.polygon_points?'<p class="text-zinc-400">Burchakni torting. + bilan burchak qo‘shing, o‘ng tugma bilan olib tashlang.</p>':'<button type="button" class="inspector-input w-full cursor-pointer" onclick="editRoomCorners()">✎ Burchaklarni tahrirlash</button>'}
+        <p class="text-zinc-400">Chizmani ikkala oynada ko‘rish uchun “Saqlash”ni bosing.</p>
+      </div>`;
+    }
+    function arrangeSelectedRoom(){
+      if(!isMainLayoutEdit||!confirm('Xonadagi stollar raqami bo‘yicha qatorlab joylashtirilsinmi?'))return;
+      try{
+        window.SoftechFloor.arrange(zonesData,computersData,selectedZoneId);
+        pushHistorySnapshot();renderFloorPlan();renderInspector();
+      }catch(error){showToast(error.message,'warning');}
+    }
+    function editRoomCorners(){
+      const room=zonesData.find(z=>z.id===selectedZoneId);
+      if(!room||!isMainLayoutEdit)return;
+      setEditorTool('select');
+      const {x,y,width:w,height:h}=room;
+      commitRoomOutline(room,[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}]);
+    }
+    function commitRoomOutline(zone,points){
+      if(!isMainLayoutEdit||!zonesData.includes(zone))return;
+      try{
+        const floor=window.SoftechFloor;
+        const shape=floor.roomShape({polygon_points:points});
+        const next=zonesData.map(r=>r===zone?{...r,...shape}:r);
+        floor.checkFloor(floor.floorDraft(zonesData,computersData),floor.floorDraft(next,computersData));
+        Object.assign(zone,shape);
+        pushHistorySnapshot();
+      }catch(error){showToast(error.message,'warning');}
+      renderFloorPlan();renderInspector();
+    }
+    function floorPenPoint(event){
+      const point=getCanvasPointer(event);
+      const snap=snapToGrid?snapCoord:Math.round;
+      return window.SoftechFloor.penCorner(penPoints.at(-1),{x:snap(point.x),y:snap(point.y)},event.shiftKey||document.getElementById('floorRightAngles').checked);
     }
 
     function renderFloorPlan() {
@@ -5176,12 +5316,13 @@
           }
           svgRoomsLayer.appendChild(polygonEl);
 
-          // Xona sarlavhasi (Centroid badge)
-          const centroid = getPolygonCentroid(polyPoints);
+          const title = window.SoftechFloor?.label(polyPoints);
+          const centroid = title ? {x:title.x+60,y:title.y-1} : getPolygonCentroid(polyPoints);
           const badgeEl = document.createElement('div');
           badgeEl.className = 'absolute px-3 py-1 rounded-xl backdrop-blur-md flex items-center gap-1.5 shadow-lg border pointer-events-auto transition-all';
           badgeEl.style.left = `${centroid.x - 60}px`;
           badgeEl.style.top = `${centroid.y - 16}px`;
+          if(title)badgeEl.style.maxWidth = Math.max(72,title.width)+'px';
           badgeEl.style.backgroundColor = `${color}22`;
           badgeEl.style.borderColor = `${color}66`;
           badgeEl.style.boxShadow = `0 0 15px ${color}33`;
@@ -5189,7 +5330,7 @@
 
           badgeEl.innerHTML = `
             <span class="w-2 h-2 rounded-full" style="background-color: ${color}; box-shadow: 0 0 6px ${color}"></span>
-            <span class="text-xs font-bold text-white font-sans truncate max-w-[120px]">${zone.name}</span>
+            <span class="text-xs font-bold text-white font-sans truncate max-w-[120px]">${escapeHtml(zone.name)}</span>
             <span class="text-[9px] font-mono px-1.5 py-0.2 rounded font-bold bg-white/10 text-zinc-300">${typeBadge}</span>
             ${isMainLayoutEdit ? `<button type="button" onclick="deleteFloorZone(${zone.id}, event)" onmousedown="event.stopPropagation()" class="w-4 h-4 rounded text-rose-400 hover:text-white hover:bg-rose-500/20 text-xs flex items-center justify-center transition cursor-pointer">✕</button>` : ''}
           `;
@@ -5211,6 +5352,12 @@
             };
           }
           zonesContainer.appendChild(badgeEl);
+          if(isMainLayoutEdit&&isSelected&&editorTool==='select'){
+            window.SoftechFloor.handles(zonesContainer,polygonEl,polyPoints,event=>{
+              const pt=getCanvasPointer(event),snap=snapToGrid?snapCoord:Math.round;
+              return {x:snap(pt.x),y:snap(pt.y)};
+            },points=>commitRoomOutline(zone,points));
+          }
         } else {
           // B) Standart to'rtburchak xona
           const zoneEl = document.createElement('div');
@@ -5239,7 +5386,7 @@
             <div class="floor-zone-header px-4 py-2 flex items-center justify-between border-b border-white/5 ${isMainLayoutEdit ? 'cursor-move' : ''}" onmousedown="handleZoneHeaderMouseDown(${zone.id}, event)">
               <div class="flex items-center gap-2">
                 <span class="w-2.5 h-2.5 rounded-full" style="background-color: ${color}; box-shadow: 0 0 8px ${color}"></span>
-                <span class="text-xs font-bold text-white tracking-wide font-sans">${zone.name}</span>
+                <span class="text-xs font-bold text-white tracking-wide font-sans">${escapeHtml(zone.name)}</span>
                 <span class="text-[9px] font-mono px-1.5 py-0.2 rounded font-bold bg-white/10 text-zinc-300">${typeBadge}</span>
               </div>
               ${editActions}
@@ -5381,12 +5528,15 @@
         window.removeEventListener('mousemove', onMouseMove);
         window.removeEventListener('mouseup', onMouseUp);
         if (didMove) {
-          // Each desk can land in a different room, even in a single drag.
-          const moved = groupDesks.length > 1 ? groupDesks.map(item => item.pc) : [pc];
-          for (const desk of moved) {
-            assignDeskRoom(desk, findZoneAtPoint(desk.x + 52, desk.y + 41));
+          const moved=groupDesks.length>1?groupDesks:[{pc,origX:startX,origY:startY}];
+          try{
+            const rooms=moved.map(({pc})=>window.SoftechFloor.landing(zonesData,computersData,pc));
+            moved.forEach(({pc},i)=>assignDeskRoom(pc,rooms[i]));
+            pushHistorySnapshot();
+          }catch(error){
+            for(const {pc,origX,origY} of moved)Object.assign(pc,{x:origX,y:origY});
+            showToast(error.message,'warning');
           }
-          pushHistorySnapshot();
         }
         renderFloorPlan();
         renderInspector();
@@ -5416,6 +5566,7 @@
       const startX = zone.x;
       const startY = zone.y;
       let didMove = false;
+      const children=computersData.filter(pc=>pc.zoneId===zone.id).map(pc=>({pc,x:pc.x,y:pc.y}));
 
       function onMouseMove(moveEvent) {
         didMove = true;
@@ -5434,8 +5585,11 @@
 
         zone.x = newX;
         zone.y = newY;
-        zoneEl.style.left = `${newX}px`;
-        zoneEl.style.top = `${newY}px`;
+        for(const child of children){
+          child.pc.x=child.x+newX-startX;
+          child.pc.y=child.y+newY-startY;
+        }
+        renderFloorPlan();
       }
 
       function onMouseUp() {
@@ -5481,7 +5635,7 @@
           newH = snapCoord(newH);
         }
 
-        newW = Math.max(160, Math.min(1800 - zone.x, newW));
+        newW = Math.max(120, Math.min(1800 - zone.x, newW));
         newH = Math.max(120, Math.min(1100 - zone.y, newH));
 
         zone.width = newW;
@@ -5512,6 +5666,8 @@
       const startMouseX = e.clientX;
       const startMouseY = e.clientY;
       const origPoints = JSON.parse(JSON.stringify(points));
+      const children = computersData.filter(pc=>pc.zoneId!=null && String(pc.zoneId)===String(zone.id) &&
+        Number.isFinite(pc.x)&&Number.isFinite(pc.y)).map(pc=>({pc,x:pc.x,y:pc.y}));
       let didMove = false;
 
       function onMouseMove(moveEvent) {
@@ -5519,12 +5675,14 @@
         const dx = (moveEvent.clientX - startMouseX) / canvasZoom;
         const dy = (moveEvent.clientY - startMouseY) / canvasZoom;
 
-        const updated = origPoints.map(p => ({
-          x: Math.max(0, Math.min(1800, Math.round(p.x + dx))),
-          y: Math.max(0, Math.min(1100, Math.round(p.y + dy)))
-        }));
-
-        zone.polygon_points = JSON.stringify(updated);
+        // Clamp one translation, never each vertex separately.
+        if(!window.SoftechFloor)return;
+        const moved=window.SoftechFloor.translate(origPoints,dx,dy);
+        Object.assign(zone,moved.bounds,{polygon_points:JSON.stringify(moved.points)});
+        for(const child of children){
+          child.pc.x=child.x+moved.dx;
+          child.pc.y=child.y+moved.dy;
+        }
         renderFloorPlan();
       }
 
@@ -5569,6 +5727,10 @@
         }
       }
 
+      try{
+        const room=window.SoftechFloor.landing(zonesData,computersData,{id:'new',name:isPs?'PS5':'PC',x:deskX,y:deskY});
+        if(room.id!==zoneId)throw Error('Bitta xona ichida bo‘sh joyni tanlang.');
+      }catch(error){showToast(error.message,'warning');return;}
       openSmartDeskModal({
         x: deskX,
         y: deskY,
@@ -5657,8 +5819,8 @@
 
           drawRectPreview(x, y, w, h);
         } else if (editorTool === 'pen' && penPoints.length > 0) {
-          const pt = getCanvasPointer(e);
-          drawPenPreview(snapCoord(pt.x), snapCoord(pt.y));
+          const pt=floorPenPoint(e);
+          drawPenPreview(pt.x,pt.y);
         }
       });
 
@@ -5679,7 +5841,7 @@
           const w = Math.abs(curX - rectDrawStart.x);
           const h = Math.abs(curY - rectDrawStart.y);
 
-          if (w >= 80 && h >= 60) {
+          if (w >= 120 && h >= 120) {
             openQuickRoomModal({
               x,
               y,
@@ -5687,7 +5849,7 @@
               height: h,
               polygonPoints: null
             });
-          }
+          }else showToast('Xona kamida 120 × 120 bo‘lishi kerak.','warning');
           rectDrawStart = null;
         }
       });
@@ -5698,8 +5860,8 @@
         if (e.target.closest('#figmaFloatingToolbar') || e.target.closest('#figmaAlignToolbar') || e.target.closest('#floorPlanInspector')) return;
 
         const pt = getCanvasPointer(e);
-        const curX = snapCoord(pt.x);
-        const curY = snapCoord(pt.y);
+        let curX = snapCoord(pt.x);
+        let curY = snapCoord(pt.y);
 
         if (editorTool === 'pen') {
           // Birinchi nuqtaga yaqin joyda bosilsa -> Polygonni yopamiz
@@ -5712,6 +5874,9 @@
             }
           }
 
+          ({x:curX,y:curY}=floorPenPoint(e));
+          if(penPoints.length>=128){showToast('128 ta burchak belgilandi. Shaklni yoping.', 'warning');return;}
+          if(penPoints.at(-1)?.x===curX && penPoints.at(-1)?.y===curY)return;
           penPoints.push({ x: curX, y: curY });
           drawPenPreview(curX, curY);
 
@@ -5738,6 +5903,11 @@
         return;
       }
 
+      if(document.getElementById('floorRightAngles')?.checked&&penPoints[0].x!==penPoints.at(-1).x&&penPoints[0].y!==penPoints.at(-1).y){
+        showToast('Oxirgi burchakni birinchi nuqta bilan bir chiziqqa keltiring.','warning');return;
+      }
+      const problem=window.SoftechFloor?.polygonProblem(penPoints) ?? 'Xarita vositalari yuklanmadi. Oynani yangilang.';
+      if(problem){showToast(problem,'warning');return;}
       const minX = Math.min(...penPoints.map(p => p.x));
       const maxX = Math.max(...penPoints.map(p => p.x));
       const minY = Math.min(...penPoints.map(p => p.y));
@@ -5750,8 +5920,8 @@
       openQuickRoomModal({
         x: minX,
         y: minY,
-        width: Math.max(160, maxX - minX),
-        height: Math.max(120, maxY - minY),
+        width: maxX - minX,
+        height: maxY - minY,
         polygonPoints: pointsCopy
       });
     }
@@ -5845,8 +6015,8 @@
       if (!zone) return;
 
       activeQuickRoomBounds = {
-        x: zone.x || 40,
-        y: zone.y || 40,
+        x: zone.x ?? 40,
+        y: zone.y ?? 40,
         width: zone.width || 360,
         height: zone.height || 240,
         polygonPoints: zone.polygon_points ? (typeof zone.polygon_points === 'string' ? JSON.parse(zone.polygon_points) : zone.polygon_points) : null
@@ -5917,7 +6087,7 @@
       try {
         if (editId) {
           // PUT /api/zones/:id
-          const res = await fetch(`/api/zones/${editId}`, {
+          const res = await floorMutation(`/api/zones/${editId}`, {
             method: 'PUT',
             headers: {
               'Content-Type': 'application/json',
@@ -5946,7 +6116,7 @@
         } else {
           // POST /api/zones
           const bounds = activeQuickRoomBounds || { x: 40, y: 40, width: 360, height: 240 };
-          const res = await fetch('/api/zones', {
+          const res = await floorMutation('/api/zones', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -6137,7 +6307,7 @@
       }
 
       try {
-        const res = await fetch('/api/computers', {
+        const res = await floorMutation('/api/computers', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -6237,6 +6407,7 @@
               </div>
             </div>
 
+            ${roomControls(zone)}
             ${!isPoly ? `
               <div class="grid grid-cols-2 gap-2">
                 <div>
@@ -6530,7 +6701,14 @@
     function updateZoneProperty(zoneId, prop, value) {
       const zone = (zonesData || []).find(z => z.id === zoneId);
       if (!zone) return;
-      zone[prop] = value;
+      if(prop==='x'||prop==='y'){
+        if(!Number.isFinite(value))return;
+        const delta=value-zone[prop];
+        for(const pc of computersData)if(pc.zoneId===zoneId)pc[prop]+=delta;
+      }
+      zone[prop]=value;
+      if(prop==='zone_type')computersData.filter(pc=>pc.zoneId===zoneId).forEach(pc=>assignDeskRoom(pc,zone));
+      pushHistorySnapshot();
       renderFloorPlan();
     }
 
@@ -6539,8 +6717,9 @@
       if (!pc) return;
       if (prop === 'zoneId') assignDeskRoom(pc, zonesData.find(room => room.id === value));
       else pc[prop] = value;
+      pushHistorySnapshot();
       renderFloorPlan();
-      renderInspector();
+      if(!['name','ipAddress','ip_address'].includes(prop))renderInspector();
     }
 
     // ========================================================================
@@ -6689,7 +6868,7 @@
         const pc = computersData.find(c => c.id === id || String(c.pcNumber) === String(id));
         const targetId = pc ? pc.id : id;
         try {
-          const res = await fetch(`/api/computers/${targetId}`, {
+          const res = await floorMutation(`/api/computers/${targetId}`, {
             method: 'DELETE',
             headers: { 'Authorization': `Bearer ${authToken}` }
           });
@@ -6818,9 +6997,10 @@
     }
 
     function offerNewRoomAssignment(room) {
-      const desks = computersData.filter(pc => !pc.zoneId && !pc.activeSession &&
-        findZoneAtPoint(pc.x + 52, pc.y + 41, [room]) &&
-        !findZoneAtPoint(pc.x + 52, pc.y + 41, zonesData.filter(z => z.id !== room.id)));
+      const desks=computersData.filter(pc=>{
+        if(pc.zoneId||pc.activeSession)return false;
+        try{return window.SoftechFloor.landing(zonesData,computersData,pc)?.id===room.id;}catch{return false;}
+      });
       if (!desks.length) return;
       const names = desks.map(pc => pc.name || pc.id).join(', ');
       if (confirm('“' + room.name + '” xonasiga biriktirilsinmi? ' + names + '. O‘zgarish uchun xaritani saqlang.')) {
@@ -6871,6 +7051,11 @@
         if (scrollEl) scrollEl.style.cursor = 'grab';
       }
 
+      if(isMainLayoutEdit && editorTool==='pen' && penPoints.length && (e.key==='Backspace' || ((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!e.shiftKey))){
+        e.preventDefault();penPoints.pop();clearDrawPreview();
+        if(penPoints.length)drawPenPreview(penPoints.at(-1).x,penPoints.at(-1).y);
+        return;
+      }
       // Ctrl + Z (Undo)
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
@@ -6940,26 +7125,12 @@
     // SAVE & ZONE REST APIS
     // ========================================================================
     async function saveFloorPlanLayout() {
-      const desksPayload = computersData.map((pc, idx) => {
-        let num = Number(pc.pcNumber);
-        if (!num || isNaN(num) || num <= 0) {
-          const match = String(pc.id || pc.name || '').match(/(\d+)$/);
-          num = match ? parseInt(match[1], 10) : (idx + 1);
-        }
-        return {
-          computerId: num,
-          pcNumber: num,
-          id: pc.id,
-          name: pc.name,
-          ipAddress: (pc.ipAddress || pc.ip_address || '').trim(),
-          type: (pc.zone === 'PLAYSTATION' || String(pc.name).toLowerCase().includes('ps')) ? 'PS5' : 'PC',
-          x: pc.x !== undefined && pc.x !== null ? Math.round(pc.x) : (100 + (num % 5) * 140),
-          y: pc.y !== undefined && pc.y !== null ? Math.round(pc.y) : (100 + Math.floor((num - 1) / 5) * 120),
-          rotation: pc.rotation || 0,
-          zoneId: pc.zoneId || null,
-          isVisible: 1
-        };
-      });
+      if(!isMainLayoutEdit||!floorVersion||floorWriting)return;
+      if(penPoints.length||isDrawingRect){showToast('Avval chizmani tugating yoki Esc ni bosing.','warning');return;}
+      const desksPayload=computersData.map(({id,pcNumber,name,ipAddress,x,y,rotation,zoneId})=>({
+        id,pcNumber,name,ipAddress,x,y,rotation:rotation??0,zoneId:zoneId??null
+      }));
+      floorWriting=true;
 
       try {
         const res = await fetch('/api/layout/save', {
@@ -6969,6 +7140,7 @@
             'Authorization': `Bearer ${authToken}`
           },
           body: JSON.stringify({
+            layoutVersion:floorVersion,
             zones: zonesData,
             computers: desksPayload
           })
@@ -6976,15 +7148,15 @@
 
         if (res.ok) {
           showToast('✓ Zal xaritasi va zonalari muvaffaqiyatli saqlandi!', 'success');
+          floorVersion=null;floorWriting=false;
           toggleMainLayoutEdit(false);
-          fetchData();
         } else {
           const err = await res.json();
           showToast(err.error || 'Xaritani saqlashda xatolik', 'error');
         }
       } catch (err) {
         showToast('Server bilan bog\'lanishda xatolik: ' + err.message, 'error');
-      }
+      }finally{floorWriting=false;}
     }
 
     async function deleteFloorZone(zoneId, e) {
@@ -6997,7 +7169,7 @@
       if (!confirm(`Haqiqatan ham "${zoneName}" xonasini o'chirmoqchimisiz?\nUndagi stollar xaritada saqlanib qoladi.`)) return;
 
       try {
-        const res = await fetch(`/api/layout/zones/${zoneId}`, {
+        const res = await floorMutation(`/api/layout/zones/${zoneId}`, {
           method: 'DELETE',
           headers: {
             'Authorization': `Bearer ${authToken}`
@@ -7007,6 +7179,7 @@
         if (res.ok) {
           showToast(`✓ "${zoneName}" xonasi o'chirildi`, 'info');
           zonesData = zonesData.filter(z => z.id !== zoneId);
+          computersData.filter(pc=>pc.zoneId===zoneId).forEach(pc=>assignDeskRoom(pc,null));
           selectedZoneId = null;
           pushHistorySnapshot();
           renderFloorPlan();
@@ -7068,7 +7241,7 @@
       const zone = document.getElementById('quickPcZone')?.value || 'STANDARD';
 
       try {
-        const res = await fetch('/api/admin/computers', {
+        const res = await floorMutation('/api/admin/computers', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -7084,6 +7257,7 @@
         });
 
         if (res.ok) {
+          if(isMainLayoutEdit){computersData.push((await res.json()).computer);resetFloorHistory();renderFloorPlan();}
           closeModal('addPcModal');
           showToast(`✓ ${name} muvaffaqiyatli qo'shildi!`, 'success');
           fetchData();
@@ -7102,6 +7276,7 @@
     function openSettingsModal() {
       if (!currentUser) return;
       document.getElementById('clubSetupEntry').hidden = currentUser.role !== 'club_owner';
+      document.getElementById('tabBtn-clientPCs').hidden = currentUser.role !== 'club_owner';
       document.getElementById('settingsModal').classList.remove('hidden');
       renderAdminComputersTable();
       vipSettingsDirty = false;
@@ -7122,7 +7297,42 @@
       }
     }
 
+    let menuRevision=null, menuRequest=0;
+    function describeGameMenu(){
+      document.getElementById('gameMenuMode').textContent=document.getElementById('gameMenuOn').checked
+        ? 'Yoqilganda mijoz o‘yinlar katalogini ko‘radi. RunPad bilan birga yoqmang.'
+        : 'O‘chiq bo‘lsa, Windows ish stoli yoki mavjud RunPad ishlaydi.';
+    }
+    function saveGameMenu(){
+      if(currentUser?.role!=='club_owner'||menuRevision===null||document.getElementById('gameMenuForm').disabled)return;
+      const enabled=document.getElementById('gameMenuOn').checked;
+      const folders=document.getElementById('gameMenuFolders').value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+      if(enabled&&!confirm('Klubdagi barcha mos klientlarda Softech menyusi yoqiladi. Faol seanslar tugashini kutadi. Davom etasizmi?'))return;
+      requestGameMenu({enabled,folders,revision:menuRevision});
+    }
+    async function requestGameMenu(input){
+      if(currentUser?.role!=='club_owner')return;
+      const seq=++menuRequest,token=authToken,form=document.getElementById('gameMenuForm'),msg=document.getElementById('gameMenuStatus');
+      if(!input)menuRevision=null;
+      form.disabled=true;
+      msg.textContent=input?'Saqlanmoqda…':'Kassa sozlamasi yuklanmoqda…';
+      const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),10000);
+      try{
+        const res=await fetch('/api/admin/game-menu',{method:input?'PUT':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:input?JSON.stringify(input):undefined,signal:abort.signal});
+        const result=await res.json();
+        if(seq!==menuRequest||token!==authToken||currentUser?.role!=='club_owner')return;
+        if(!res.ok){if(res.status===409)menuRevision=null;msg.textContent=result.error||'Sozlamani tekshiring.';return;}
+        const {menu}=result;
+        document.getElementById('gameMenuOn').checked=menu.enabled;
+        document.getElementById('gameMenuFolders').value=menu.folders.join('\n');
+        menuRevision=menu.revision;
+        describeGameMenu();
+        msg.textContent=(input?'Saqlandi. ':'')+(menu.enabled?'O‘yinlar oynasi yoqilgan.':'O‘yinlar oynasi o‘chiq.')+' Oflayn kompyuterlar qayta ulanganda sozlamani oladi.';
+      }catch{if(seq===menuRequest){menuRevision=null;msg.textContent='Kassa bilan aloqani tekshiring va bo‘limni qayta oching.';}}
+      finally{clearTimeout(timeout);if(seq===menuRequest&&token===authToken)form.disabled=menuRevision===null;}
+    }
     function switchSettingsTab(tabKey) {
+      if(tabKey==='clientPCs'&&currentUser?.role!=='club_owner')return;
       document.querySelectorAll('.settings-tab-btn').forEach(btn => {
         btn.classList.remove('border-[#38bdf8]', 'text-white');
         btn.classList.add('border-transparent', 'text-[#a1a1aa]');
@@ -7133,7 +7343,7 @@
         activeBtn.classList.remove('border-transparent', 'text-[#a1a1aa]');
       }
 
-      ['computers', 'tariffs', 'clients', 'staff'].forEach(k => {
+      ['computers', 'tariffs', 'clients', 'staff','clientPCs'].forEach(k => {
         const tabEl = document.getElementById(`tabContent-${k}`);
         if (tabEl) {
           if (k === tabKey) tabEl.classList.remove('hidden');
@@ -7141,7 +7351,9 @@
         }
       });
 
-      if (tabKey === 'tariffs') {
+      if(tabKey==='clientPCs'){
+        requestGameMenu();
+      } else if (tabKey === 'tariffs') {
         renderVipSettings();
         loadDynamicSchedules();
 
@@ -7320,12 +7532,13 @@
 
       // 2. Serverda mavjud kompyuterni o'chirish (DELETE /api/computers/:id)
       try {
-        const res = await fetch(`/api/computers/${targetServerId}`, {
+        const res = await floorMutation(`/api/computers/${targetServerId}`, {
           method: 'DELETE',
           headers: { 'Authorization': `Bearer ${authToken}` }
         });
 
         if (res.ok) {
+          if(isMainLayoutEdit)resetFloorHistory();
           await fetchData();
           if (typeof renderAdminComputersTable === 'function') renderAdminComputersTable();
           if (typeof renderFloorPlan === 'function') renderFloorPlan();
@@ -8100,6 +8313,7 @@
     async function loadDashboard() {
       try {
         const requestToken = authToken;
+        const requestedFloor=isMainLayoutEdit&&typeof floorVersion==='string'?floorVersion:null;
         const signal = globalThis.AbortSignal?.timeout?.(10000);
         const read = async url => {
           const response = await fetch(url, { headers: { 'Authorization': `Bearer ${requestToken}` }, signal, cache: 'no-store' });
@@ -8123,6 +8337,7 @@
 
         tariffsData = tariffsRes;
         renderStats(statsRes);
+        if(isMainLayoutEdit&&requestedFloor)followSavedFloor(layoutRes,compRes,requestedFloor);
 
         // Agar admin hozir xaritani erkin tahrirlash (Designer Mode) holatida bo'lsa,
         // fon yangilanishlari uning sudrab turgan stollari yoki yangi qoralamalarini buzmasligi kerak
@@ -9668,6 +9883,11 @@
   <script src="app.js"></script>
   <link rel="stylesheet" href="/booking-ui.css">
   <link rel="stylesheet" href="/online-booking.css">
+  <script src="/desk-assistance.js"></script>
+  <link rel="stylesheet" href="/order-queue.css">
+  <script src="/order-queue.js"></script>
+  <link rel="stylesheet" href="/cash-control.css">
+  <script src="/cash-control.js"></script>
   <script src="/booking-reminders.js"></script>
   <script src="/online-booking.js"></script>
   <script src="/booking-moves.js"></script>

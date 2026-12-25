@@ -2,20 +2,24 @@ import {setupConnection} from './setup-connection.js';
 export const steps=['rooms','computers','tariffs','review'];
 export const dayNames=['Du','Se','Ch','Pa','Ju','Sh','Ya'];
 export const newId=prefix=>prefix+'_'+crypto.randomUUID();
-export function inside(point,room){
-  if(!room.polygonPoints)return point.x>=room.x&&point.y>=room.y&&point.x<room.x+room.width&&point.y<room.y+room.height;
-  let hit=false;const p=room.polygonPoints;
-  for(let i=0,j=p.length-1;i<p.length;j=i++)if((p[i].y>point.y)!==(p[j].y>point.y)&&point.x<(p[j].x-p[i].x)*(point.y-p[i].y)/(p[j].y-p[i].y)+p[i].x)hit=!hit;
-  return hit;
-}
+export {inside} from './desk-layout.js';
+import {freePlaces,placementProblem} from './desk-layout.js';
+
 export function placeInRoom(draft,pc,roomId){
-  const room=draft.rooms.find(r=>r.id===roomId);pc.roomId=room?.id||'';
-  if(!room)return;
-  const others=draft.computers.filter(c=>c.id!==pc.id&&c.roomId===roomId);
-  for(let y=room.y+60;y<room.y+room.height-20;y+=65)for(let x=room.x+45;x<room.x+room.width-20;x+=70){
-    const point={x,y};if(inside(point,room)&&!others.some(c=>Math.hypot(c.x-x,c.y-y)<50)){Object.assign(pc,point);return;}
-  }
-  pc.x=room.x+room.width/2;pc.y=room.y+room.height/2;
+  const room=draft.rooms.find(r=>r.id===roomId);
+  if(!room){pc.roomId='';return;}
+  if(pc.roomId===roomId&&!placementProblem(draft,pc))return;
+  const [point]=freePlaces(draft,room,{exclude:[pc.id],limit:1,pc});
+  if(!point)throw Error('Bo‘sh joy topilmadi. Xonani kattalashtiring yoki boshqa xonani tanlang.');
+  Object.assign(pc,point,{roomId});
+}
+export function arrangeRoom(draft,roomId){
+  const room=draft.rooms.find(r=>r.id===roomId);
+  const pcs=draft.computers.filter(p=>p.roomId===roomId).sort((a,b)=>a.number-b.number);
+  if(!room||!pcs.length)return;
+  const places=freePlaces(draft,room,{exclude:pcs.map(c=>c.id),limit:pcs.length,pc:pcs.find(c=>/ps/i.test(c.name))});
+  if(places.length<pcs.length)throw Error('Barcha kartalar sig‘madi. Xonani kattalashtiring. Avvalgi joylashuv saqlandi.');
+  pcs.forEach((pc,i)=>Object.assign(pc,places[i]));
 }
 export function moveRoom(draft,id,x,y){
   const room=draft.rooms.find(r=>r.id===id);if(!room)return;
@@ -23,12 +27,20 @@ export function moveRoom(draft,id,x,y){
   if(room.polygonPoints)room.polygonPoints=room.polygonPoints.map(p=>({x:p.x+dx,y:p.y+dy}));
   for(const pc of draft.computers.filter(c=>c.roomId===id)){pc.x+=dx;pc.y+=dy;}
 }
-export function addComputer(draft,roomId){
-  if(draft.computers.length>=500)throw Error('500 tadan ko‘p PC qo‘shib bo‘lmaydi.');
-  const taken=new Set(draft.computers.map(c=>c.number));let number=1;while(taken.has(number))number++;
-  const pc={id:newId('pc'),number,name:'PC-'+String(number).padStart(2,'0'),roomId:'',ip:'',mac:'',x:0,y:0};
-  placeInRoom(draft,pc,roomId||draft.rooms[0]?.id);draft.computers.push(pc);draft.expectedComputers=draft.computers.length;return pc;
+export function addComputers(draft,roomId,count){
+  if(!Number.isInteger(count)||count<1||draft.computers.length+count>500)throw Error('PC sonini tekshiring.');
+  const room=draft.rooms.find(r=>r.id===(roomId||draft.rooms[0]?.id));
+  if(!room)throw Error('Kompyuterlar uchun xonani tanlang.');
+  const places=freePlaces(draft,room,{limit:count});
+  if(places.length<count)throw Error('Avtomatik joylash uchun '+places.length+' ta bo‘sh joy topildi. Sonni kamaytiring yoki xonani kattalashtiring.');
+  const taken=new Set(draft.computers.map(c=>c.number));let number=0;
+  const added=places.map(point=>{
+    do{number++;}while(taken.has(number));
+    return {id:newId('pc'),number,name:'PC-'+String(number).padStart(2,'0'),roomId:room.id,ip:'',mac:'',...point};
+  });
+  draft.computers.push(...added);draft.expectedComputers=draft.computers.length;return added;
 }
+export function addComputer(draft,roomId){return addComputers(draft,roomId,1)[0];}
 export function bindClient(draft,pcId,client){
   const pc=draft.computers.find(c=>c.id===pcId);if(!pc||!client?.connected)throw Error('Ulangan clientni tanlang.');
   const clean=value=>String(value||'').replace(/[:-]/g,'').toUpperCase();

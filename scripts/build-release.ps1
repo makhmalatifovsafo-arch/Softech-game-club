@@ -29,12 +29,16 @@ function Publish-App([string]$Project,[string]$Output,[bool]$SingleFile = $true)
     if ($LASTEXITCODE -ne 0) { throw "Publish failed: $Project" }
 }
 Publish-App 'SoftechUpdater/SoftechUpdater.csproj' $helper
+Publish-App 'Installers/Uninstall/Uninstall.csproj' (Join-Path $work 'uninstall')
 Publish-App 'NetCafeClient/NetCafeClient.csproj' $client $false
 Publish-App 'NetCafeServer/Launcher/SoftechCockpit.csproj' $server $false
 Publish-App 'NetCafeServer/Service/SoftechService.csproj' (Join-Path $work 'service')
 Copy-Item -LiteralPath (Join-Path $work 'service/SoftechService.exe') -Destination $server -Force
 Copy-Item -LiteralPath (Join-Path $helper 'SoftechUpdater.exe') -Destination $client -Force
 Copy-Item -LiteralPath (Join-Path $helper 'SoftechUpdater.exe') -Destination $server -Force
+foreach ($folder in @($client, $server)) {
+    Copy-Item -LiteralPath (Join-Path $work 'uninstall/SoftechUninstall.exe') -Destination $folder -Force
+}
 foreach ($item in @('src','public','schema.sql','start_server.bat','start-server.bat','start_server_background.vbs','diagnose-connection.mjs','diagnose-connection.cmd')) {
     Copy-Item -LiteralPath (Join-Path $projectRoot "NetCafeServer/$item") -Destination $server -Recurse
 }

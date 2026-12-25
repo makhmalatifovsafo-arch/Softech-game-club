@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import {cpSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import test from 'node:test';
@@ -167,7 +168,7 @@ test('recovery restart waits for both idle sessions and post-boot cashier checks
 test('startup leaves legacy rooms without explicit rates on their original schedule',async()=>{
   mkdirSync('.test-output',{recursive:true});
   const dir=mkdtempSync(path.resolve('.test-output/legacy-prices-'));
-  for(const name of ['src','schema.sql','package.json'])cpSync('NetCafeServer/'+name,path.join(dir,name),{recursive:true});
+  copyCashierFiles(dir,'src',true);
   const seed=new DatabaseSync(path.join(dir,'netcafe.db'));
   seed.exec(readFileSync('NetCafeServer/schema.sql','utf8'));
   seed.exec(`INSERT INTO clubs(id,name,owner_name,phone,expires_at) VALUES(1,'A','A','1','2099-01-01');

@@ -32,7 +32,14 @@ export class MobileSnapshotSync {
    const currentResults=await Promise.allSettled([['computers','/api/computers'],['cash','/api/shifts/current'],['bar','/api/bar/items']].map(async([key,path])=>{
     const r=await this.fetcher('http://127.0.0.1:'+this.localPort+path,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(10000)});
     if(!r.ok)throw Error('Mahalliy '+key+' HTTP '+r.status);
-    return {key,data:await r.json(),capturedAt};
+    const data=await r.json();
+    if(key==='cash'&&data.controls){
+      // Only the totals are needed on mobile. Keep the drawer ledger at the desk.
+      const {policy,outside,history}=data.controls;
+      data.controls={policy,outside:outside?{date:outside.date,n:outside.n,cash:outside.cash,card:outside.card}:undefined,
+        history:history?.slice(0,1).map(({id,cashier,actual,difference})=>({id,cashier,actual,difference}))};
+    }
+    return {key,data,capturedAt};
    }));
    entries.push(...currentResults.filter(result=>result.status==='fulfilled').map(result=>result.value));
    for(const failed of currentResults.filter(result=>result.status==='rejected'))console.warn('[Mobile reports] Jonli bo‘lim o‘tkazib yuborildi:',failed.reason?.message||'noma’lum xato');

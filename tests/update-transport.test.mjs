@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -11,7 +12,7 @@ import { fetchUpdateManifest, downloadUpdateFile } from '../NetCafeServer/src/se
 // checkout may contain its recovery marker but intentionally has no SQLite file.
 fs.mkdirSync('.test-output', {recursive:true});
 const fixture=fs.mkdtempSync(path.resolve('.test-output/update-status-'));
-fs.cpSync('NetCafeServer/src',path.join(fixture,'src'),{recursive:true});
+copyCashierFiles(fixture,'src');
 const { ServerUpdater } = await import(pathToFileURL(path.join(fixture,'src/services/updater.js')).href);
 const { db } = await import(pathToFileURL(path.join(fixture,'src/db.js')).href);
 after(()=>db.close());

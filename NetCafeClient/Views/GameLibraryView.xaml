@@ -1,0 +1,135 @@
+<UserControl x:Class="NetCafeClient.Views.GameLibraryView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Background="#0B0D11" FontFamily="Segoe UI" Foreground="#F2F5F7"
+ UseLayoutRounding="True" SnapsToDevicePixels="True">
+ <UserControl.Resources>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="/NetCafeClient;component/Branding/Brand.xaml"/></ResourceDictionary.MergedDictionaries>
+   <Style TargetType="ScrollBar">
+    <Setter Property="Width" Value="8"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+     <Track Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+      <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#444D5C" CornerRadius="3" Margin="2,0,0,0"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+     </Track>
+    </ControlTemplate></Setter.Value></Setter>
+   </Style>
+   <SolidColorBrush x:Key="Accent" Color="#C8FF31"/>
+   <Style TargetType="Button">
+    <Setter Property="FontSize" Value="14"/><Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Foreground" Value="#E7EBF0"/><Setter Property="Background" Value="#1A1E26"/>
+    <Setter Property="BorderBrush" Value="Transparent"/><Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Padding" Value="14,9"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Border CornerRadius="10" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" x:Name="Surface" Padding="{TemplateBinding Padding}">
+        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#C8FF31"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="White"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.76"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.45"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+   </Style>
+   <Style x:Key="Icon" TargetType="TextBlock"><Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="FontSize" Value="17"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+   <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="#0B0D11"/><Setter Property="Foreground" Value="#BBC2CD"/><Setter Property="Padding" Value="12,10"/></Style>
+  </ResourceDictionary>
+ </UserControl.Resources>
+ <Grid x:Name="CanvasGrid" Margin="44,0">
+  <Grid.RowDefinitions><RowDefinition Height="80"/><RowDefinition Height="*"/><RowDefinition Height="45"/></Grid.RowDefinitions>
+  <Grid>
+   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+    <Image Width="37" Height="37" Source="{StaticResource SoftechMark}"/>
+    <TextBlock x:Name="Wordmark" Style="{StaticResource SoftechWordmark}" VerticalAlignment="Center" FontSize="23" Margin="8,0,0,0"/>
+    <Border Width="1" Height="22" Margin="22,0" Background="#303540"/>
+    <Button x:Name="Home" Click="AllClick" Background="#232A1C" Foreground="{StaticResource Accent}">
+     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE7FC;"/><TextBlock Margin="9,0,0,0" Text="O‘yinlar"/></StackPanel>
+    </Button>
+    <Button x:Name="Bar" Click="BarClick" Style="{StaticResource Nav}" Margin="5,0">
+     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE7BF;"/><TextBlock Margin="9,0,0,0" Text="Bar"/></StackPanel>
+    </Button>
+    <Button x:Name="Call" Click="CallClick" Style="{StaticResource Nav}">
+     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xEA8F;"/><TextBlock Margin="9,0,0,0" Text="Admin chaqirish"/></StackPanel>
+    </Button>
+   </StackPanel>
+   <StackPanel x:Name="AccountGroup" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+    <TextBlock x:Name="Desk" VerticalAlignment="Center" FontWeight="Bold" FontSize="15" Margin="0,0,16,0"/>
+    <Button x:Name="Account" Click="AccountClick"><StackPanel Orientation="Horizontal">
+     <TextBlock Style="{StaticResource Icon}" Text="&#xE77B;"/>
+     <TextBlock x:Name="AccountLabel" MaxWidth="175" TextTrimming="CharacterEllipsis" Margin="9,0,0,0"/>
+    </StackPanel></Button>
+    <Button x:Name="ExitPreview" Visibility="Collapsed" ToolTip="Sinovdan chiqish (Esc)" Margin="12,0,0,0" Padding="11" Click="ExitClick"><TextBlock Style="{StaticResource Icon}" Text="&#xE711;"/></Button>
+   </StackPanel>
+  </Grid>
+  <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="Scroller" PanningMode="VerticalOnly">
+   <StackPanel>
+    <Grid x:Name="Hero" Height="305" ClipToBounds="True" SizeChanged="HeroSize">
+     <Border CornerRadius="20" Background="#1F2630"/>
+     <Image x:Name="Backdrop" Stretch="UniformToFill" HorizontalAlignment="Stretch" RenderOptions.BitmapScalingMode="HighQuality"/>
+     <Border>
+      <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0.12">
+       <GradientStop Color="#FF10151E"/><GradientStop Color="#DC10151E" Offset="0.22"/><GradientStop Color="#6710151E" Offset="0.48"/><GradientStop Color="#0010151E" Offset="0.83"/>
+      </LinearGradientBrush></Border.Background>
+     </Border>
+     <Border BorderThickness="1" CornerRadius="20" BorderBrush="#26FFFFFF"/>
+     <StackPanel Margin="38,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left" x:Name="Feature">
+      <StackPanel Orientation="Horizontal">
+       <Border Background="{StaticResource Accent}" Width="18" Height="3" CornerRadius="1" Margin="0,0,10,0"/>
+       <TextBlock x:Name="Genre" Foreground="{StaticResource Accent}" FontWeight="Bold" FontSize="13" Text="O‘YINLAR"/>
+      </StackPanel>
+      <TextBlock x:Name="Title" FontFamily="{StaticResource SoftechWordmarkFont}" FontWeight="ExtraBold" FontSize="46" TextTrimming="CharacterEllipsis" Margin="0,7,0,5" Text="Kutubxona"/>
+      <TextBlock x:Name="Hint" FontSize="15" Foreground="#DFE4EA" Margin="0,0,0,21" TextWrapping="Wrap" Text="O‘yinlar qidirilmoqda…"/>
+      <StackPanel Orientation="Horizontal">
+       <Button x:Name="Play" Click="PlayClick" Background="{StaticResource Accent}" Foreground="#111708" FontSize="16" Padding="23,12">
+        <StackPanel Orientation="Horizontal"><Path Data="M 0,0 L 12,7 L 0,14 Z" Fill="#111708" VerticalAlignment="Center"/><TextBlock x:Name="PlayLabel" Margin="11,0,0,0" Text="Kirish"/></StackPanel>
+       </Button>
+       <Button x:Name="Favorite" Click="FavoriteClick" Margin="10,0" Background="#AF252B33" Width="49" Padding="0" ToolTip="Saralanganlarga qo‘shish"><TextBlock x:Name="Star" Style="{StaticResource Icon}" FontSize="21" Text="&#xE734;"/></Button>
+      </StackPanel>
+     </StackPanel>
+     <StackPanel x:Name="Paging" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="22">
+      <Button Padding="12" Click="PrevClick" ToolTip="Oldingi o‘yin" Background="#BC101218"><TextBlock Style="{StaticResource Icon}" Text="&#xE76B;"/></Button>
+      <Button Padding="12" Margin="7,0,0,0" Click="NextClick" ToolTip="Keyingi o‘yin" Background="#BC101218"><TextBlock Style="{StaticResource Icon}" Text="&#xE76C;"/></Button>
+     </StackPanel>
+    </Grid>
+    <Grid x:Name="LibraryToolbar" Margin="0,23,0,16">
+     <StackPanel Orientation="Horizontal">
+      <TextBlock x:Name="Section" Text="Barcha o‘yinlar" VerticalAlignment="Center" FontFamily="{StaticResource SoftechWordmarkFont}" FontWeight="ExtraBold" FontSize="23"/>
+      <Border Margin="12,0,0,0" Background="#242831" CornerRadius="8" Padding="9,4" VerticalAlignment="Center"><TextBlock x:Name="Count" FontWeight="SemiBold" Foreground="#D7DCE4" Text="0"/></Border>
+     </StackPanel>
+     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+      <Button x:Name="GridMode" Visibility="Collapsed" Click="ChangeLayout" Margin="0,0,9,0" Padding="12,8" ToolTip="Ixcham ko‘rinish"><TextBlock x:Name="LayoutGlyph" Style="{StaticResource Icon}" Text="&#xECA5;"/></Button>
+      <Button Click="FilterClick" x:Name="Filter" Margin="0,0,9,0" ToolTip="Saralangan o‘yinlar"><StackPanel Orientation="Horizontal">
+       <TextBlock Style="{StaticResource Icon}" Text="&#xE734;"/><TextBlock Text="Saralangan" x:Name="FilterText" Margin="8,0,0,0"/>
+      </StackPanel></Button>
+      <Border Background="#15181F" BorderBrush="#292E37" CornerRadius="10" BorderThickness="1" Padding="12,0">
+       <DockPanel>
+        <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Foreground="#9CA6B5" Margin="0,0,10,0"/>
+        <Grid VerticalAlignment="Center">
+         <TextBlock x:Name="Placeholder" Text="O‘yin qidirish" VerticalAlignment="Center" IsHitTestVisible="False" Foreground="#ADB4C0" FontSize="14"/>
+         <TextBox x:Name="Search" MaxLength="80" FontSize="14" VerticalContentAlignment="Center" Width="180" Background="Transparent" CaretBrush="White" Foreground="White" BorderThickness="0" TextChanged="SearchChanged" KeyDown="SearchKey"/>
+        </Grid>
+       </DockPanel>
+      </Border>
+      <Button x:Name="Refresh" Click="Reload" Margin="9,0,0,0" ToolTip="O‘yinlarni qayta qidirish" Padding="12,8"><TextBlock Style="{StaticResource Icon}" Text="&#xE72C;"/></Button>
+     </StackPanel>
+    </Grid>
+    <WrapPanel x:Name="Categories" Visibility="Collapsed" AutomationProperties.Name="O‘yin bo‘limlari"/>
+    <WrapPanel x:Name="Cards"/>
+    <TextBlock x:Name="Empty" Foreground="#A9B3C2" FontSize="16" TextWrapping="Wrap" Margin="0,8,0,10"/>
+   </StackPanel>
+  </ScrollViewer>
+  <DockPanel Grid.Row="2" LastChildFill="True">
+   <TextBlock DockPanel.Dock="Right" x:Name="Clock" FontWeight="SemiBold" Margin="15,0,0,0" VerticalAlignment="Center" Foreground="#C9CED8" FontSize="15"/>
+   <Button DockPanel.Dock="Right" x:Name="Folders" Padding="10,4" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" Click="FolderClick" Content="+  O‘yin papkasi"/>
+   <Button DockPanel.Dock="Right" x:Name="Sample" VerticalAlignment="Center" Visibility="Collapsed" Padding="12,5" Margin="10,0,0,0" Click="ToggleSample" Content="20 ta o‘yin" ToolTip="Namunaviy katalogni ko‘rish"/>
+   <Button DockPanel.Dock="Right" x:Name="End" Visibility="Collapsed" VerticalAlignment="Center" Click="EndClick" Padding="12,4" Margin="12,0,0,0" Content="Seansni tugatish"/>
+   <Ellipse DockPanel.Dock="Left" Width="7" Height="7" Fill="#C8FF31" x:Name="Dot" Margin="0,0,9,0"/>
+   <TextBlock DockPanel.Dock="Left" x:Name="Status" Foreground="#B2BACA" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+   <TextBlock x:Name="Details" TextTrimming="CharacterEllipsis" TextAlignment="Right" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Accent}" FontSize="14" FontWeight="SemiBold"/>
+  </DockPanel>
+  <Border Panel.ZIndex="3" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Background="#FF242B35" BorderBrush="#637083" BorderThickness="1" Visibility="Collapsed" Padding="22,14" CornerRadius="12" Margin="14" x:Name="Toast">
+    <TextBlock Name="Message" FontSize="15" TextWrapping="Wrap" MaxWidth="550"/>
+  </Border>
+ </Grid>
+</UserControl>

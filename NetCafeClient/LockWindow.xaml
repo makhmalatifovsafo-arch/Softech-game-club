@@ -169,12 +169,12 @@
                         </Border>
 
                         <!-- Zone Badge -->
-                        <Border x:Name="BorderZoneBadge" Background="#201335" BorderBrush="#A855F7" BorderThickness="1.5" CornerRadius="12" Padding="14,6" Margin="0,0,12,0">
+                        <Border x:Name="BorderZoneBadge" Visibility="Collapsed" Background="#201335" BorderBrush="#A855F7" BorderThickness="1.5" CornerRadius="12" Padding="14,6" Margin="0,0,12,0">
                             <TextBlock x:Name="TxtZoneBadge" Text="[ VIP BOOTCAMP ]" FontSize="13" FontWeight="ExtraBold" Foreground="#C084FC" VerticalAlignment="Center"/>
                         </Border>
 
                         <!-- Hourly Tariff Widget -->
-                        <Border Background="#12131F" BorderBrush="#252538" BorderThickness="1" CornerRadius="12" Padding="14,6">
+                        <Border x:Name="TariffBadge" Visibility="Collapsed" Background="#12131F" BorderBrush="#252538" BorderThickness="1" CornerRadius="12" Padding="14,6">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="Tarif: " FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="TxtTariffRate" Text="{Binding ActiveHourlyRateDisplay}" FontSize="13" FontWeight="Bold" Foreground="#F59E0B" VerticalAlignment="Center"/>
@@ -215,7 +215,7 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel x:Name="LoginHint" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
                         <TextBlock Text="ℹ️ " FontSize="12" Foreground="#38BDF8"/>
                         <TextBlock x:Name="TxtBottomHint" Text="Mehmon sifatida o'ynash uchun kassaga murojaat qiling yoki hisobingiz orqali kiring." FontSize="11" FontWeight="Medium" Foreground="#94A3B8"/>
                     </StackPanel>
@@ -229,7 +229,24 @@
 
             <!-- 3. MARKAZIY SHISHA AUTENTIFIKATSIYA KARTASI (Member Auth Card) -->
             <Grid VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Border x:Name="CardBorder"
+                <Border x:Name="LinkPanel" Width="460" VerticalAlignment="Center" Background="#F5101420"
+                        BorderBrush="#324055" BorderThickness="1" CornerRadius="20" Padding="32,28">
+                    <StackPanel>
+                        <Border Background="#13283B" CornerRadius="15" Width="58" Height="58" HorizontalAlignment="Center">
+                            <Path Stroke="#55D9FA" StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Data="M 6,2 H 24 V 11 L 20,15 V 19 H 10 V 15 L 6,11 Z M 11,3 V 8 M 15,3 V 8 M 19,3 V 8 M 15,19 V 23 Q 15,28 20,28 H 29"/>
+                        </Border>
+                        <TextBlock x:Name="LinkTitle" Text="Kassaga ulanmoqda…" TextWrapping="Wrap" TextAlignment="Center"
+                                   Foreground="#F5F8FF" FontWeight="Bold" FontSize="23" Margin="0,18,0,10"/>
+                        <TextBlock x:Name="LinkHelp" Foreground="#C1CEE0" FontSize="15" LineHeight="23" TextWrapping="Wrap" TextAlignment="Center"/>
+                        <TextBlock x:Name="LinkHint" TextWrapping="Wrap" TextAlignment="Center" FontSize="13" Foreground="#63DEFC" Margin="0,17,0,0"/>
+                        <Button x:Name="LinkRetry" Content="Qayta tekshirish" Height="42" Width="210" Margin="0,19,0,0"
+                                FontSize="14" FontWeight="Bold" Background="#0E7490" Foreground="White" Cursor="Hand"
+                                Template="{StaticResource CyberButtonTemplate}" Click="LinkRetry_Click" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Border>
+                <Border x:Name="CardBorder" Visibility="Collapsed"
                         Width="440"
                         Background="#CC0E1019"
                         BorderBrush="#2A2A3D"

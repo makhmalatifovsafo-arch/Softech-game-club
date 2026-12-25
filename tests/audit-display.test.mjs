@@ -7,6 +7,12 @@ const source = fs.readFileSync(new URL('../NetCafeServer/src/services/auditServi
 const context = vm.createContext({});
 vm.runInContext(source.slice(source.indexOf('function resolveCategory'), source.indexOf('export function logAuditEvent')).replaceAll('export function', 'function'), context);
 const format = (action, details) => context.formatAuditEntry({action_type:action, details:JSON.stringify(details)});
+test('shift and withdrawal audit stays readable without opening a production database',()=>{
+ assert.match(format('SHIFT_CLOSE',{cashDifference:-29000}).summary,/Kamomad/);
+ assert.match(format('EXPENSE',{withdrawalId:2,amount:15000,note:'Elektr'}).summary,/№2.*15 000.*Elektr/);
+ assert.match(format('NO_SHIFT_ALERT',{channel:'CASH',amount:5000}).summary,/CASH.*5 000/);
+ assert.equal(format('SHIFT_POLICY',{required:false}).summary,'O‘chirildi');
+});
 test('audit uses recorded extension amounts and names, preserves zero and separates game/bar', () => {
  const row=format('SESSION_EXTEND',{additionalMinutes:30,additionalAmount:3500});
  assert.equal(row.impactAmount,3500);assert.match(row.summary,/30/);assert.match(row.summary,/3 500/);

@@ -1,3 +1,5 @@
+import {readMenu} from '../services/gameMenu.js';
+import {requestHelp} from '../services/deskAssistance.js';
 import {reconcileDeskPower} from '../services/outageRecovery.js';
 import { deskReceipt } from '../services/deskRecovery.js';
 import { syncKiosk,confirmKiosk } from '../services/kioskAccess.js';
@@ -9,6 +11,7 @@ import { clientSessionState } from '../services/clientSessionState.js';
 import { canClientCloseSession, isPostpaidSession } from '../services/sessionMode.js';
 import { startMemberSession, isMemberSession } from '../services/memberBilling.js';
 import { SessionScheduler } from '../services/sessionScheduler.js';
+import {trackMaintenance} from '../services/cashControl.js';
 import { createClientBarOrder } from '../services/clientBarOrders.js';
 import { db } from '../db.js';
 import { ClientManager } from '../services/clientManager.js';
@@ -35,7 +38,8 @@ export class ProtocolDispatcher {
         ? `${pricePerHour.toLocaleString('uz-UZ').replace(/,/g, ' ')} UZS / soat`
         : 'Tarif belgilanmagan',
       zoneName,
-      pcNumber: pcName
+      pcNumber: pcName,
+      gameMenu: readMenu(db,clubId)
     };
   }
 
@@ -43,7 +47,7 @@ export class ProtocolDispatcher {
     const client = ClientManager.getClientByPcId(pcId);
     if (!client) return null;
     const config = this.getClientRateConfig(pcId, clubId, pcName || client.name);
-    const signature = `${config.pricePerHour}|${config.zoneName}|${config.rateFormatted}`;
+    const signature = `${config.pricePerHour}|${config.zoneName}|${config.rateFormatted}|${config.gameMenu.revision}`;
     if (!force && client.rateSignature === signature) return config;
     if (ClientManager.send(pcId, 'CONFIG_UPDATE', config)) client.rateSignature = signature;
     return config;
@@ -63,6 +67,19 @@ export class ProtocolDispatcher {
     if (!type) return;
 
     switch (type) {
+      case 'MAINTENANCE_STARTED': {
+        const id=ClientManager.socketToPcId.get(socket);
+        const device=ClientManager.clients.get(id);
+        if(device?.socket!==socket)break;
+        const eventId=message.payload?.eventId;
+        try{
+          if(trackMaintenance(db,id,eventId)){
+            this.onMaintenance?.();
+            socket.send(JSON.stringify({type:'MAINTENANCE_RECORDED',payload:{eventId}}));
+          }
+        }catch(err){console.warn('[Maintenance notice]',err.message);}
+        break;
+      }
       case 'KIOSK_SAVED': {
         const pc=ClientManager.clients.get(ClientManager.socketToPcId.get(socket));
         if(pc?.socket===socket)confirmKiosk(db,LicenseManager.licenseData,pc,message.payload);
@@ -109,6 +126,11 @@ export class ProtocolDispatcher {
         this.handleClientLogout(socket, message.payload || message);
         break;
 
+      case 'CLIENT_HELP': {
+        const state=allowSessions&&LicenseManager.isOperational()?requestHelp(db,ClientManager,socket):null;
+        socket.send(JSON.stringify({type:'HELP_STATUS',payload:{state:state||'unavailable'}}));
+        break;
+      }
       case 'CLIENT_BAR_ORDER':
       case 'BAR_ORDER':
         this.handleClientBarOrder(socket, message.payload || message);
@@ -457,7 +479,7 @@ export class ProtocolDispatcher {
     try {
       const order = createClientBarOrder(pcId, payload || {});
       socket.send(JSON.stringify({type:'BAR_ORDER_RECEIVED',payload:order}));
-      if(!order.replayed)ClientManager.broadcast('NEW_BAR_ORDER',order);
+      if(!order.replayed)ClientManager.broadcast('NEW_BAR_ORDER',{orderId:order.id});
       ClientManager.broadcast('ADMIN_DATA_UPDATED', { timestamp:Date.now() });
     } catch (error) {
       socket.send(JSON.stringify({type:'BAR_ORDER_REJECTED',payload:{reason:error.message,requestId:payload?.requestId}}));

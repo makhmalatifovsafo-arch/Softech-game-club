@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -69,7 +70,7 @@ test('forced process termination preserves committed WAL transactions',async()=>
 
 test('failed legacy schema migration rolls back original rows and keeps a readable pre-migration snapshot',()=>{
  const root=fs.mkdtempSync(path.resolve('.test-output/db-migrate-'));
- fs.cpSync('NetCafeServer/src',path.join(root,'src'),{recursive:true});
+ copyCashierFiles(root,'src');
  fs.copyFileSync('NetCafeServer/schema.sql',path.join(root,'schema.sql'));
  const file=path.join(root,'netcafe.db'),old=new DatabaseSync(file);
  old.exec("CREATE TABLE users(id INTEGER PRIMARY KEY,username,password_hash,role,phone_number,balance,permissions,created_at); INSERT INTO users VALUES(7,'kept','hash','unsupported_legacy_role','',95000,'[]','2026-01-01')");old.close();

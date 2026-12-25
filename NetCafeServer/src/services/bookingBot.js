@@ -62,6 +62,12 @@ export function handleBookingBot(db,identity,input,options={}){
     const {id,amount,checked,requestId,reference}=input;
     const result=reviewOnlineBooking(db,user,{action:input.decision,id,amount,checked,requestId,reference},now,options.vipRate);
     if(!result.replayed)options.notify?.();
+    // Return the updated staff view in the same encrypted response. The
+    // decision is committed already, so a refresh failure must not undo it.
+    if(input.includeQueue===true){
+      try{return {...result.body,queue:{...onlineQueue(db,1,now,user),staffRole:user.role}};}
+      catch{ /* A separate queue read remains available. */ }
+    }
     return result.body;
   }
   return playerBooking(db,player,input,{...options,verifiedChat:chat});

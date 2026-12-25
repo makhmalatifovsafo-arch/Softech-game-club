@@ -99,7 +99,8 @@ try{
   assert.equal(state.draft.computers.length,3);assert.match(await page.locator('#liveStatus').innerText(),/3 ta/);
   assert.equal(await page.locator('#nextStep').isEnabled(),true,'third PC and automatically placed coordinates must not block Next');
   // Removing a draft-only PC also updates the total, then adding it restores it.
-  await page.locator(`[data-pc="${ids[2]}"]`).click();await page.locator('[data-delete-pc]').click();await page.locator('#acceptConfirm').click();await saved();
+  await page.locator(`[data-pc="${ids[2]}"]`).click();await page.locator('[data-delete-pc]').click();await page.locator('#acceptConfirm').click();
+  await page.locator(`[data-pc="${ids[2]}"]`).waitFor({state:'detached'});await saved();
   assert.equal(state.draft.expectedComputers,2);await page.locator('#addComputer').click();await page.locator('#bindClient').selectOption('3');await saved();assert.equal(state.draft.expectedComputers,3);
   await layout();
   await page.locator('#nextStep').click();await page.locator('#tariffsStage').waitFor({state:'visible'});

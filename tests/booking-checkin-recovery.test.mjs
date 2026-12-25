@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +10,7 @@ import {DatabaseSync} from 'node:sqlite';
 for(const channel of ['CASH','BALANCE'])for(const phase of ['before','after'])
 test(`booking check-in ${channel}: crash ${phase} COMMIT then retry keeps one session and one payment`,async()=>{
   fs.mkdirSync('.test-output',{recursive:true});const root=fs.mkdtempSync(path.resolve('.test-output/booking-checkin-crash-'));
-  for(const file of ['src','schema.sql','package.json'])fs.cpSync(path.join('NetCafeServer',file),path.join(root,file),{recursive:true});
+  copyCashierFiles(root,'src',true);
   const runner=path.join(root,'fixture.mjs'),marker=path.join(root,'checkpoint');
   fs.writeFileSync(runner,`
     import fs from 'node:fs';

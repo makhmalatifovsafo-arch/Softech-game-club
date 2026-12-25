@@ -5,6 +5,8 @@ import {readFileSync,existsSync,mkdirSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
 import assert from 'node:assert/strict';
 import {emptySetupDraft,normalizeSetupDraft,evaluateSetupDraft} from '../NetCafeServer/src/services/clubSetup.js';
+import {addComputers} from '../NetCafeServer/public/club-setup-model.js';
+import {placementProblem} from '../NetCafeServer/public/desk-layout.js';
 
 const root=resolve('NetCafeServer/public'),writes=[],errors=[];
 let state={revision:0,installationKind:'NEW',draft:emptySetupDraft()};
@@ -14,13 +16,13 @@ const server=createServer(async(req,res)=>{
   const json=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));};
   if(pathname.startsWith('/api/')){
     if(req.headers.authorization!=='Bearer map-fixture')return json(403,{error:'Menejer kerak'});
-    if(pathname==='/api/setup/context')return json(200,{initialDraft:baseline,fingerprint:'a'.repeat(64),clubName:'Xona chizish sinovi',maxComputers:20,liveClients:[],activeSessions:0,notices:[],otherTariffs:[]});
+    if(pathname==='/api/setup/context')return json(200,{initialDraft:baseline,fingerprint:'a'.repeat(64),clubName:'Xona chizish sinovi',maxComputers:60,liveClients:[],activeSessions:0,notices:[],otherTariffs:[]});
     if(pathname==='/api/setup/draft'){
       if(req.method==='PUT'){
         let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);
         assert.equal(body.revision,state.revision);state={...state,revision:state.revision+1,draft:normalizeSetupDraft(body.draft)};writes.push(structuredClone(state.draft));
       }
-      return json(200,{...state,readiness:evaluateSetupDraft(state.draft,{maxComputers:20})});
+      return json(200,{...state,readiness:evaluateSetupDraft(state.draft,{maxComputers:60})});
     }
     errors.push('Unexpected business endpoint: '+pathname);return json(500,{error:'Unexpected business endpoint'});
   }
@@ -99,6 +101,68 @@ try{
     await page.locator('#penTool').click();assert.equal(await page.locator('#penActions').isVisible(),true);
     await page.locator('#cancelPolygon').click();
   }
+  // Draw six right-angle walls with imprecise clicks, then exercise placement in the cut-out.
+  await page.setViewportSize({width:1366,height:900});
+  state={...state,draft:emptySetupDraft()};await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
+  await page.locator('#penTool').click();await page.locator('#rightAngles').check();
+  for(const p of [[40,40],[800,60],[780,280],[240,260],[250,600],[40,580],[40,40]])await clickPoint({x:p[0],y:p[1]});
+  await saved();const hall=state.draft.rooms[0];
+  assert.deepEqual(hall.polygonPoints.map(p=>[p.x,p.y]),[[40,40],[800,40],[800,280],[240,280],[240,600],[40,600]]);
+  await page.locator('#nextStep').click();await page.locator('#pcMapHost').waitFor();await saved();
+  await page.locator('#computerQuantity').fill('40');await page.locator('#fillComputers').click();
+  await page.locator('#pcPlacement').waitFor();assert.equal(state.draft.computers.length,0);
+  await page.locator('#computerQuantity').fill('10');await page.locator('#fillComputers').click();await saved();
+  assert.equal(state.draft.computers.length,10);
+  const pcs=structuredClone(state.draft.computers);
+  const pcMap=page.locator('#pcMapHost');await pcMap.scrollIntoViewIfNeeded();
+  const first=await pcMap.locator('[data-map-pc]').first().boundingBox();
+  const notch=await pcMap.locator('svg').evaluate(svg=>{const p=new DOMPoint(500,430).matrixTransform(svg.getScreenCTM());return {x:p.x,y:p.y};});
+  await page.mouse.move(first.x+first.width/2,first.y+first.height/2);await page.mouse.down();
+  await page.mouse.move(notch.x,notch.y,{steps:5});await page.mouse.up();
+  await page.locator('#pcPlacement').waitFor();await page.waitForTimeout(800);
+  assert.deepEqual(state.draft.computers,pcs);
+  await page.locator('#arrangeRoom').click();await page.locator('#acceptConfirm').click();
+  await page.locator('#pcPlacement').waitFor({state:'hidden'});await saved();
+  assert.deepEqual(state.draft.computers,pcs);
+  const example=emptySetupDraft();example.step='computers';
+  example.rooms.push({id:'standard',name:'Standard',type:'STANDARD',x:20,y:20,width:850,height:1010,
+    polygonPoints:[[20,20],[870,20],[870,270],[175,270],[175,1030],[20,1030]].map(([x,y])=>({x,y}))});
+  addComputers(example,'standard',20);
+  for(let i=0;i<5;i++){
+    const id='vip_'+i;
+    example.rooms.push({id,name:'VIP '+(i+1),type:'VIP',x:215,y:300+i*150,width:655,height:130});
+    addComputers(example,id,5);
+  }
+  example.computers.forEach(pc=>{pc.ip='192.168.1.'+(100+pc.number);assert.equal(placementProblem(example,pc),'');});
+  state={...state,draft:example};await page.reload();await page.locator('#pcMapHost [data-map-pc]').first().waitFor();
+  assert.equal(await pcMap.locator('[data-map-pc]').count(),45);
+  await page.locator('[data-expand-map=pcMapHost]').click();
+  await page.locator('.map-dialog[open]').waitFor();
+  await page.locator('.map-dialog[open]').screenshot({path:'.test-output/setup-map-ui/hall-45.png'});
+  await page.keyboard.press('Escape');
+  await page.locator('#computersStage #pcMapHost').waitFor();
+  assert.equal(await pcMap.locator('[data-map-pc]').count(),45);
+  // Reuse the actual cashier mouse handler against the loopback-only fixture.
+  await page.evaluate(()=>import('/floor-geometry.js').then(()=>true));
+  const source=readFileSync(resolve(root,'index.html'),'utf8');
+  const handler=source.slice(source.indexOf('    function handlePolygonDragMouseDown('),source.indexOf('    function handleDeskPlacementAtEvent('));
+  await page.addScriptTag({content:`
+    let isMainLayoutEdit=true,editorTool='select',canvasZoom=1;
+    let computersData=[{x:60,y:70,zoneId:12},{x:200,y:530,zoneId:13}];
+    function renderFloorPlan(){} function pushHistorySnapshot(){}
+    ${handler}
+  `});
+  const moved=await page.evaluate(()=>{
+    const zone={id:12};
+    const points=[[20,30],[420,30],[420,190],[180,190],[180,430],[20,430]].map(([x,y])=>({x,y}));
+    handlePolygonDragMouseDown(zone,points,new MouseEvent('mousedown',{clientX:60,clientY:60}));
+    document.dispatchEvent(new MouseEvent('mousemove',{clientX:0,clientY:100}));
+    document.dispatchEvent(new MouseEvent('mouseup'));
+    return {zone,pcs:computersData};
+  });
+  assert.deepEqual([moved.zone.x,moved.zone.y,moved.zone.width,moved.zone.height],[0,70,400,400]);
+  assert.deepEqual(moved.pcs,[{x:40,y:110,zoneId:12},{x:200,y:530,zoneId:13}]);
+  assert.equal(JSON.parse(moved.zone.polygon_points)[1].x,400);
   assert.deepEqual(errors,[]);
   console.log('PASS room drawing: corner/edge resize, cancel, PC/tariff preservation, pen, concave geometry, vertex edits, invalid shapes, pan/zoom, persistence and narrow screens');
 }finally{await browser.close();await new Promise(r=>server.close(r));}

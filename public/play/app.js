@@ -1,4 +1,6 @@
 import {makeRequest,open} from '/mobile/crypto.js';
+import {keyOf,roomNames,planFor,mapMarkup} from './seat-plan.js';
+let seatMode='map',planZoom=0.62;
 
 const tg=window.Telegram?.WebApp, $=s=>document.querySelector(s), app=$('#app'), nav=$('nav');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -22,7 +24,7 @@ const short=t=>date(t).slice(5).split('-').reverse().join('.');
 const span=r=>r.vip?`${short(r.start)} · ${time(r.start)} dan · VIP Postpaid`:`${short(r.start)} · ${time(r.start)} – ${date(r.start)===date(r.end)?'':short(r.end)+' '}${time(r.end)}`;
 const pc=n=>'PC-'+String(n).padStart(2,'0');
 const statuses={PARTIAL:'Turli holatlar',PAYMENT:'To‘lov kutilmoqda',WAITING:'Tekshiruvda',CONFIRMED:'Tasdiqlandi',APPROVED:'Tasdiqlandi',REJECTED:'Pul topilmadi',CANCELLED:'Bekor qilindi',EXPIRED:'Vaqt tugadi',WITHDRAWN:'Qaytarib olindi',RETURNED:'Pul qaytarildi',ACTIVE:'Seans boshlandi',COMPLETED:'Yakunlandi',NO_SHOW:'Mijoz kelmadi'};
-let screen='clubs',clubs=[],club,nowOffset=0,query='',city='',start,duration=60,room='',picked=[],party=2,slots,requestId,toastTimer,selected,working=false;
+let screen='clubs',clubs=[],club,nowOffset=0,query='',city='',start,duration=60,room='',picked=[],slots,requestId,toastTimer,selected,working=false;
 const now=()=>Date.now()+nowOffset;
 // Use only the signed account's history. The legacy global play-clubs list
 // cannot prove ownership and is intentionally never read.
@@ -71,47 +73,109 @@ function proofView(id){
 function toast(text){$('#notice').textContent=text;$('#notice').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#notice').hidden=true,5000);}
 const button=(action,title,cls='primary',value='')=>`<button type="button" class="${cls}" data-do="${action}" data-id="${esc(value)}">${title}</button>`;
 const empty=(title,body)=>`<div class="box empty">${icon('pc',34)}<h3>${title}</h3><p>${body}</p></div>`;
-async function run(fn){
- if(working)return;
- working=true;document.body.classList.add('busy');app.setAttribute('aria-busy','true');$('#notice').hidden=true;
- try{await fn();}catch(e){toast(e.message||'Aloqani tekshiring.');if(!app.innerHTML)app.innerHTML=empty('Ulanib bo‘lmadi','Internetni tekshirib, yangilang.');}
- finally{working=false;document.body.classList.remove('busy');app.removeAttribute('aria-busy');}
+let active,displayedSlot,clubsUntil=0;
+const keys=new Map();
+function keepKey(id,publicKey){
+ if(publicKey?.kty==='RSA'&&publicKey.n)keys.set(id,{publicKey,until:Date.now()+30000});
 }
-async function api(path,data){
- const r=await fetch('/api/mobile/'+path,{cache:'no-store',signal:AbortSignal.timeout(11000),...(data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
- const v=await r.json();if(!r.ok)throw Error(v.error||'Ulanish amalga oshmadi.');return v;
+function pending(title,detail){
+ show('opening','<section class="box flow waiting"><h2>'+esc(title)+'</h2><p>'+esc(detail)+'</p><div></div><div></div></section>');
 }
-async function relay(body){
- if(!tg?.initData)throw Error('Davom etish uchun ilovani Telegram botidan oching.');
- const id=club.id,info=await api('connection?club='+id);
- const {job,key,aad}=await makeRequest(info.publicKey,id,{method:'POST',path:'/api/player',body});
- await api('player',{...job,initData:tg.initData});
- const limit=Date.now()+31000;
- while(Date.now()<limit){
-   await new Promise(r=>setTimeout(r,850));
-   const reply=await api('result',{id:job.id,receipt:job.receipt});
-   if(reply.state==='EXPIRED')break;
-   if(reply.state!=='DONE')continue;
-   const data=await open(key,reply.result,aad+':reply');
-   if(data.status!==200)throw Error(data.body.error||'Kassa amalni qabul qilmadi.');
-   const serverNow=Date.parse(data.serverTime);
-   if(Number.isFinite(serverNow))nowOffset=serverNow-Date.now();
-   return data.body;
+async function run(fn,replace=false,background=false){
+ if(active){
+   if(active.writing||(!replace&&!active.background))return;
+   active.feedback?.remove();
+   active.controller.abort();
  }
- throw Error('Kassa javobi kechikdi. Qayta pul yubormang. Bronlarimni tekshiring.');
+ const task={controller:new AbortController(),background,writing:false};
+ const feedback=setTimeout(()=>{
+   if(active===task&&!background&&screen!=='opening'){
+     const note=document.createElement('div');
+     note.className='pending-note';note.setAttribute('role','status');
+     note.textContent=task.writing?'Tasdiq kutilmoqda…':'Ma’lumot yangilanmoqda…';
+     document.body.append(note);task.feedback=note;
+   }
+ },500);
+ active=task;
+ working=!background;
+ document.body.classList.toggle('busy',working);
+ if(working){app.setAttribute('aria-busy','true');$('#notice').hidden=true;}
+ try{await fn();}
+ catch(e){
+   if(active!==task||background)return;
+   if(screen==='opening'||!app.innerHTML)show('error',empty('Ulanib bo‘lmadi',esc(e.message||'Internetni tekshiring.'))+button('clubs','Klublarga qaytish'));
+   else toast(e.message||'Aloqani tekshiring.');
+ }finally{
+   clearTimeout(feedback);task.feedback?.remove();
+   if(active===task){
+     active=null;working=false;document.body.classList.remove('busy','saving');app.removeAttribute('aria-busy');
+   }
+ }
+}
+async function api(path,data,signal){
+ const timer=AbortSignal.timeout(11000);
+ const limit=signal&&AbortSignal.any?AbortSignal.any([timer,signal]):timer;
+ signal?.throwIfAborted();
+ const r=await fetch('/api/mobile/'+path,{cache:'no-store',signal:limit,...(data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
+ const v=await r.json();signal?.throwIfAborted();
+ if(!r.ok)throw Error(v.error||'Ulanish amalga oshmadi.');
+ return v;
+}
+async function relay(body,id=club.id,signal=active.controller.signal){
+ if(!tg?.initData)throw Error('Davom etish uchun ilovani Telegram botidan oching.');
+ const task=active;
+ if(!['slots','mine','queue'].includes(body.action)){
+   task.writing=true;document.body.classList.add('saving');
+ }
+ const cached=keys.get(id);
+ let publicKey=cached?.until>Date.now()?cached.publicKey:null;
+ for(let attempt=0;attempt<2;attempt++){
+   if(!publicKey){
+     publicKey=(await api('connection?club='+id,null,signal)).publicKey;
+     keepKey(id,publicKey);
+   }
+   const {job,key,aad}=await makeRequest(publicKey,id,{method:'POST',path:'/api/player',body});
+   const queued=await api('player',{...job,initData:tg.initData,agentN:publicKey.n},signal);
+   // Only a definite refusal before insertion permits a fresh envelope.
+   if(queued.success===false&&queued.keyChanged===true){keys.delete(id);publicKey=null;continue;}
+   const limit=Date.now()+31000;
+   let delay=140;
+   while(Date.now()<limit){
+     await new Promise(r=>setTimeout(r,delay));
+     signal.throwIfAborted();
+     const reply=await api('result',{id:job.id,receipt:job.receipt},signal);
+     if(reply.state==='EXPIRED')break;
+     if(reply.state!=='DONE'){
+       delay=Math.min(1600,Math.ceil(delay*1.65));
+       continue;
+     }
+     const data=await open(key,reply.result,aad+':reply');
+     signal.throwIfAborted();
+     if(data.status!==200)throw Error(data.body.error||'Kassa amalni qabul qilmadi.');
+     const serverNow=Date.parse(data.serverTime);
+     if(Number.isFinite(serverNow))nowOffset=serverNow-Date.now();
+     return data.body;
+   }
+   keys.delete(id);
+   throw Error('Kassa javobi kechikdi. Qayta pul yubormang. Bronlarimni tekshiring.');
+ }
+ throw Error('Kassa qayta ulanmoqda. Qayta tekshiring.');
 }
 function show(page,html){
  const changed=screen!==page;screen=page;app.innerHTML=html;
  if(changed)window.scrollTo(0,0);
  nav.innerHTML=[['clubs','pc','Klublar'],['mine','list','Bronlarim'],['profile','user','Profil']].map(([key,i,t])=>button(key,icon(i)+t,(page==='details'?'clubs':page==='ticket'?'mine':page==='review'?'profile':page)===key?'active':'')).join('');
- if(['details','ticket','review'].includes(page))tg?.BackButton?.show();else tg?.BackButton?.hide();
+ if(['opening','details','ticket','review'].includes(page))tg?.BackButton?.show();else tg?.BackButton?.hide();
 }
 async function fetchClubs(){
- const data=await api('clubs');
+ const data=await api('clubs?keys=1',null,active.controller.signal);
+ for(const c of data.clubs)keepKey(Number(c.id),data.publicKeys?.[c.id]);
+ clubsUntil=Date.now()+12000;
  clubs=data.clubs.map(c=>Number(c.id)===22&&c.name?.trim()==='Yangi Game Club'?{...c,name:'Iskaloto'}:c);
  nowOffset=data.now-Date.now();
 }
 async function openQrClub(){
+ const signal=active.controller.signal;
  if(!qrClub){
    show('qr',empty('Klub havolasi yaroqsiz','QR kodni qayta skanerlang yoki klubni ro‘yxatdan tanlang.')+button('clubs','Barcha klublar'));
    return;
@@ -127,21 +191,25 @@ async function openQrClub(){
    const target=clubs.find(c=>String(c.id)===qrClub);
    if(target)return await choose(target);
    show('qr',empty('№'+qrClub+' klub hozir onlayn bron qabul qilmayapti','Keyinroq aynan shu klubni qayta tekshiring.')+qrActions());
- }catch{
+ }catch(e){
+   if(signal.aborted)throw e;
    show('qr',empty('Klub №'+qrClub+' bilan aloqa o‘rnatilmadi','Internetni tekshirib, qayta urinib ko‘ring.')+qrActions());
  }
 }
 function qrActions(){
  return '<div class="flow">'+button('qr-retry','Qayta tekshirish')+button('clubs','Barcha klublar','secondary')+'</div>';
 }
-async function directory(){
+async function directory(force=false){
  if(!tg?.initData){
    show('clubs',`<section class="hero"><img src="/play/pad.svg" alt=""><small>SOFTECH PLAY</small><h1>O‘yin uchun<br>joy tanlang</h1><p>Telegram orqali klub va kompyuterni band qiling.</p></section>
      <section class="box flow"><h3>Telegram orqali kirish</h3><p>@softechplay_bot ichida Start, so‘ng «Bron qilish» tugmasini bosing.</p>
      <a href="https://t.me/softechplay_bot" class="primary open-bot" rel="noopener">Telegram’da ochish ${icon('arrow',18)}</a></section>`);
    nav.hidden=true;return;
  }
- await fetchClubs();
+ if(force||Date.now()>=clubsUntil){
+   if(!app.innerHTML)pending('Klublar','Ochiq klublar yuklanmoqda…');
+   await fetchClubs();
+ }
  if(!clubs.some(c=>c.city===city))city='';
  show('clubs',`<section class="hero"><img src="/play/pad.svg" alt=""><small>GAME CLUB</small><h1>O‘yin uchun<br>joy tanlang</h1><p>Klub, vaqt va kompyuterni o‘zingiz tanlang.</p></section>
  <label class="search">${icon('search')}<input id="q" type="search" placeholder="Klub yoki shaharni qidirish" aria-label="Qidirish" value="${esc(query)}"></label>
@@ -155,6 +223,7 @@ function list(){
 const end=()=>start+duration*60000;
 const interval=()=>({start:new Date(start).toISOString(),...(duration===0?{vip:true}:{end:new Date(end()).toISOString()})});
 async function choose(c){
+ pending(c.name,'Bo‘sh kompyuterlar va tariflar tekshirilmoqda…');
  club=c;remember(c);room='';duration=60;start=Math.ceil((now()+900000)/900000)*900000;
  await loadSlots();
 }
@@ -163,35 +232,15 @@ async function loadSlots(){
  const data=await relay({action:'slots',...interval()});
  if(duration===0&&!data.vip)throw Error('Klub serveri VIP bronni qo‘llamaydi.');
  slots=data;picked=[];requestId=crypto.randomUUID();
- if(!data.pcs.some(p=>p.room===room))room=data.pcs[0]?.room||'';
+ displayedSlot={start:selectedTime,duration};
+ if(!data.pcs.some(p=>keyOf(p)===room))room=data.pcs.length?keyOf(data.pcs[0]):'';
  start=selectedTime;details();
-}
-// Prefer an uninterrupted row on the actual room map. PC numbers are
-// offered separately when there is no reliable layout.
-function nearby(choices,count){
- const free=choices.filter(p=>p.free),mapped=choices.filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y));
- const hasMap=new Set(mapped.map(p=>p.x+','+p.y)).size>=2;
- const candidates=[];
- if(hasMap){
-   for(const axis of ['x','y']){
-     const cross=axis==='x'?'y':'x';
-     for(const p of mapped){
-       const line=mapped.filter(q=>Math.abs(q[cross]-p[cross])<=28&&q[axis]>=p[axis]).sort((a,b)=>a[axis]-b[axis]).slice(0,count);
-       if(line.length===count&&line.every((q,i)=>q.free&&(!i||(q[axis]>line[i-1][axis]&&q[axis]-line[i-1][axis]<=180))))
-         candidates.push({line,distance:line.at(-1)[axis]-line[0][axis]});
-     }
-   }
-   return {line:candidates.sort((a,b)=>a.distance-b.distance)[0]?.line,hasMap};
- }
- for(let i=0;i<=free.length-count;i++){
-   const line=free.slice(i,i+count);
-   if(line.every((p,j)=>p.number===line[0].number+j))return {line,hasMap};
- }
- return {hasMap};
 }
 function details(){
  const old=$('#order'),oldFields=old?Object.fromEntries(new FormData(old)):null;
- const choices=slots.pcs.filter(p=>p.room===room),rooms=[...new Set(slots.pcs.map(p=>p.room))];
+ const choices=slots.pcs.filter(p=>keyOf(p)===room),rooms=roomNames(slots.pcs);
+ const plan=planFor(choices,slots.rooms),mapOn=plan&&seatMode==='map';
+ const oldMap=$('.seat-map'),scroll=oldMap&&oldMap.dataset.room===room?[oldMap.scrollLeft,oldMap.scrollTop]:[0,0];
  const deposit=slots.deposit*picked.length;
  const total=picked.some(p=>p.estimate==null)?null:picked.reduce((n,p)=>n+p.estimate,0);
  const times=Array.from({length:96},(_,i)=>Date.parse(date(start)+'T00:00:00+05:00')+i*900000).filter(v=>v>now()+300000&&v<=now()+604800000);
@@ -202,11 +251,12 @@ function details(){
  <div class="row"><label>Boshlanishi<select id="start">${times.map(t=>`<option value="${t}" ${t===start?'selected':''}>${time(t)}</option>`).join('')}</select></label><label>Seans turi va vaqt<select id="duration"><option value="0" ${duration===0?'selected':''}>VIP Postpaid</option>${[30,60,90,120,180,240].map(m=>`<option value="${m}" ${m===duration?'selected':''}>${m%60?m+' daqiqa':m/60+' soat'}</option>`).join('')}</select></label></div>
  ${duration===0?'<p class="hint">VIP Postpaid · Tugash vaqti ochiq. Hisob seans ochilgandan yopilguncha amaldagi tarif bo‘yicha yuradi. Keyingi broni bor PC’ni tanlab bo‘lmaydi.</p>':''}
  <div class="line"><h2>Kompyuter tanlang</h2><small>${choices.filter(p=>p.free).length} ta bo‘sh</small></div>
- ${rooms.length>1?`<div class="rail">${rooms.map(r=>button('room',esc(r),r===room?'on':'',r)).join('')}</div>`:`<b>${esc(room)}</b>`}
- ${slots.multi&&choices.length>=2?`<div class="party"><label>O‘yinchilar<select id="party">${Array.from({length:Math.min(choices.length,100)-1},(_,i)=>`<option ${party===i+2?'selected':''}>${i+2}</option>`).join('')}</select></label>${button('near','Yaqin PC’larni tanlash','secondary')}</div>`:''}
- <div class="grid">${choices.map(p=>`<button aria-pressed="${picked.includes(p)}" class="${picked.includes(p)?'on':''}" data-do="seat" data-id="${esc(p.id)}" ${p.free?'':'disabled'}>${icon('pc',24)}${pc(p.number)}</button>`).join('')}</div>
- ${!choices.some(p=>p.free)?'<p class="hint warn">Boshqa xona yoki vaqtni tanlang.</p>':'<small class="slot">Kulrang kompyuterlar bron uchun yopiq</small>'}
- ${picked.length?`<form id="order" class="flow box"><div class="line"><h3>${picked.length} ta PC</h3><b>${span({start,end:end(),vip:duration===0})}</b></div><div class="chosen">${picked.map(p=>button('unpick',esc(p.room)+' · '+pc(p.number)+' ×','secondary',p.id)).join('')}</div><p>${duration===0?'Guruhning boshlang‘ich soatlik tarifi':'Taxminiy o‘yin narxi'} · ${money(total)}<br>Depozit seans hisobidan ayriladi. Kutish muddati ${slots.graceMinutes} daqiqa.</p>
+ ${rooms.size>1?`<div class="rail seat-rooms">${[...rooms].map(([id,label])=>button('room',esc(label),id===room?'on':'',id)).join('')}</div>`:`<b>${esc(rooms.get(room))}</b>`}
+ ${plan?`<div class="plan-tools">${button('map','Xarita',mapOn?'on':'')}${button('list','Ro‘yxat',!mapOn?'on':'')}
+ ${mapOn?'<button type="button" data-do="smaller" aria-label="Kichraytirish">−</button><button type="button" data-do="larger" aria-label="Kattalashtirish">+</button>':''}</div>`:''}
+ ${mapOn?mapMarkup(plan,picked,planZoom,esc):`<div class="grid">${choices.map(p=>`<button aria-pressed="${picked.includes(p)}" class="${picked.includes(p)?'on':''}" data-do="seat" data-id="${esc(p.id)}" ${p.free?'':'disabled'}>${icon('pc',24)}${pc(p.number)}</button>`).join('')}</div>`}
+ ${!choices.some(p=>p.free)?'<p class="hint warn">Boshqa xona yoki vaqtni tanlang.</p>':mapOn?'':'<small class="slot">Kulrang kompyuterlar bron uchun yopiq</small>'}
+ ${picked.length?`<form id="order" class="flow box"><div class="line"><h3>${picked.length} ta PC</h3><b>${span({start,end:end(),vip:duration===0})}</b></div><div class="chosen">${picked.map(p=>button('unpick',esc(rooms.get(keyOf(p)))+' · '+pc(p.number)+' ×','secondary',p.id)).join('')}</div><p>${duration===0?'Guruhning boshlang‘ich soatlik tarifi':'Taxminiy o‘yin narxi'} · ${money(total)}<br>Depozit seans hisobidan ayriladi. Kutish muddati ${slots.graceMinutes} daqiqa.</p>
  <div class="hint">${contact(slots)}</div>
  <label>Ismingiz<input required name="name" aria-label="Ismingiz" autocomplete="given-name" minlength="2" maxlength="60" placeholder="Ism"></label>
  <label>Telefon raqamingiz<input required name="phone" aria-label="Telefon raqamingiz" type="tel" autocomplete="tel" inputmode="tel" placeholder="+998 90 123 45 67"></label>
@@ -214,10 +264,12 @@ function details(){
  ${picked.length>1?`<small>${picked.length} × ${money(slots.deposit)} · Bitta o‘tkazma qiling.</small>`:''}
  <small>Davom etsangiz, ismingiz va raqamingiz tanlangan klubga bron uchun beriladi.</small>
  <button class="primary">To‘lovga o‘tish ${icon('arrow',18)}</button></form>`:''}</div>`);
- $('#start').onchange=e=>run(()=>changeTime(+e.target.value,duration));
- $('#duration').onchange=e=>run(()=>changeTime(start,+e.target.value));
+ $('#start').onchange=e=>run(()=>changeTime(+e.target.value,duration),true);
+ $('#duration').onchange=e=>run(()=>changeTime(start,+e.target.value),true);
  $('.days .on')?.scrollIntoView({inline:'center',block:'nearest'});
- if($('#party'))$('#party').onchange=e=>{party=Number(e.target.value);};
+ $('.seat-rooms .on')?.scrollIntoView({inline:'nearest',block:'nearest'});
+ const map=$('.seat-map');
+ if(map){map.dataset.room=room;map.scrollTo(...scroll);}
  if(oldFields&&$('#order'))for(const key of ['name','phone'])$('#order').elements[key].value=oldFields[key]||'';
  if(picked.length)$('#order').onsubmit=e=>{e.preventDefault();const form=Object.fromEntries(new FormData(e.target));
  const digits=form.phone.replace(/[ ()-]/g,'');
@@ -226,12 +278,19 @@ function details(){
  }
  form.phone=digits.length===9?'+998'+digits:digits.startsWith('+')?digits:'+'+digits;
  run(async()=>{
- const r=await relay({...form,action:'submit',requestId,...(picked.length===1?{pc:picked[0].id}:{pcs:picked.map(p=>p.id)}),deposit,...interval()});ticket(r);
+ const roomIds=picked.every(p=>Number.isSafeInteger(p.roomId))?picked.map(p=>p.roomId):undefined;
+ const r=await relay({...form,action:'submit',requestId,roomIds,...(picked.length===1?{pc:picked[0].id}:{pcs:picked.map(p=>p.id)}),deposit,...interval()});ticket(r);
  });};
 }
 async function changeTime(t,d){
- const before=[start,duration];start=t;duration=d;
- try{await loadSlots();}catch(e){[start,duration]=before;details();throw e;}
+ const signal=active.controller.signal;
+ start=t;duration=d;
+ if(t===displayedSlot.start&&d===displayedSlot.duration){details();return;}
+ try{await loadSlots();}
+ catch(e){
+   if(!signal.aborted){start=displayedSlot.start;duration=displayedSlot.duration;details();}
+   throw e;
+ }
 }
 const seatNames=r=>(r.seats||[r]).map(p=>pc(p.pc)).join(', ');
 function item(r){
@@ -271,7 +330,10 @@ function disconnected(known,error){
    ${empty('Bronlar yuklanmadi',esc(error.message))}${proofView(club.id)}${button('refresh','Qayta tekshirish')}</div>`);
 }
 async function mine(id=club?.id){
+ const signal=active.controller.signal;
+ pending('Bronlarim','Bronlar holati tekshirilmoqda…');
  if(!profileLoaded)await loadProfile();
+ signal.throwIfAborted();
  const known=recent();
  if(!known.length&&!profileLoaded)return show('mine',empty('Bronlarni tekshirib bo‘lmadi','Telegram orqali qayta kiring yoki qayta tekshiring.')+button('refresh','Qayta tekshirish'));
  const preferred=known.find(c=>c.id===id);
@@ -279,17 +341,33 @@ async function mine(id=club?.id){
  // The last visited club may only have been browsed. Search a small number
  // of recent clubs on first open, without polling every club in the profile.
  const candidates=preferred?[preferred]:known.slice(0,3);
- let data,failed;
- for(const candidate of candidates){
-   club=candidate;
-   try{data=await relay({action:'mine'});}
-   catch(error){
-     if(lastProof(club.id).length)return disconnected(known,error);
-     failed??={club,error};data=null;continue;
-   }
-   if(data.requests.length)break;
- }
- if(!data?.requests.length&&failed){club=failed.club;return disconnected(known,failed.error);}
+ // A single offline cashier must not hold up bookings from other clubs.
+ // Stagger the reads so the usual first match needs just one request.
+ const group=new AbortController();
+ const cancel=()=>group.abort();
+ signal.addEventListener('abort',cancel,{once:true});
+ const failures=[],emptyResults=[];
+ let match;
+ try{
+   match=await Promise.any(candidates.map(async(candidate,index)=>{
+     if(index)await new Promise(done=>setTimeout(done,index*400));
+     group.signal.throwIfAborted();
+     let result;
+     try{result=await relay({action:'mine'},candidate.id,group.signal);}
+     catch(error){failures[index]={candidate,error};throw error;}
+     if(result.requests.length)return {candidate,data:result};
+     emptyResults[index]={candidate,data:result};
+     throw Error('No reservations');
+   }));
+ }catch{
+   signal.throwIfAborted();
+   const failed=failures.find(f=>f&&lastProof(f.candidate.id).length)||failures.find(Boolean);
+   if(failed){club=failed.candidate;return disconnected(known,failed.error);}
+   match=emptyResults.find(Boolean);
+ }finally{signal.removeEventListener('abort',cancel);cancel();}
+ signal.throwIfAborted();
+ club=match.candidate;
+ const data=match.data;
  saveProof(club.id,data.requests,true);
  show('mine',`<div class="flow"><h1>Bronlarim</h1><div class="rail">${known.map(c=>button('history',esc(c.name),club.id===c.id?'on':'',c.id)).join('')}</div>
  ${data.requests.map(r=>`<section class="box flow">${item(r)}${button('ticket',r.state==='PAYMENT'?'To‘lovga qaytish':'Batafsil','secondary',r.id)}</section>`).join('')||empty('Bu klubda bron topilmadi',known.length>1?'Yuqoridan boshqa klubni tanlab tekshiring.':'Shu klubda yangi bron qilishingiz mumkin.')}${button('clubs','Klublarga o‘tish','secondary')}</div>`);
@@ -323,8 +401,8 @@ function profile(){
  };
  $('#linkStaff').onsubmit=e=>{e.preventDefault();const data=Object.fromEntries(new FormData(e.target));run(async()=>{club={id:+data.club};await relay({action:'pair',code:data.code});toast('Telegram ulandi. Botdan sinov xabarini kuting.');await review();});};
 }
-async function review(){
- const data=await relay({action:'queue'});
+async function review(updated){
+ const data=updated??await relay({action:'queue'});
  if(['administrator','club_owner'].includes(data.staffRole)){
    staffLinks=staffLinks.filter(s=>s.club!==club.id);
    staffLinks.push({club:club.id,role:data.staffRole});
@@ -337,23 +415,35 @@ async function review(){
  for(const f of document.querySelectorAll('[data-review]'))f.onsubmit=e=>{
    e.preventDefault();const r=data.requests.find(x=>x.id===+f.dataset.review),decision=e.submitter.value;
    if(!confirm(`${seatNames(r)} · ${money(r.deposit)}\n${e.submitter.textContent}?`))return;
-   run(async()=>{await relay({action:'review',decision,id:r.id,requestId:crypto.randomUUID(),amount:r.deposit,checked:true,reference:f.elements.ref.value});await review();});
+   run(async()=>{
+     const result=await relay({action:'review',includeQueue:true,decision,id:r.id,requestId:crypto.randomUUID(),amount:r.deposit,checked:true,reference:f.elements.ref.value});
+     f.remove();
+     try{await review(result.queue);}
+     catch{toast('Qaror saqlandi. Qolgan so‘rovlarni ko‘rish uchun navbatni yangilang.');}
+   });
  };
 }
 async function refresh(){
+ const signal=active.controller.signal;
  if(screen==='qr')return openQrClub();
- if(screen==='clubs')return directory();
+ if(['clubs','error','opening'].includes(screen))return directory(true);
+ if(screen==='profile'){await loadProfile();if(!signal.aborted)profile();return;}
  if(screen==='mine')return mine();
  if(screen==='review')return review();
  if(screen==='details')return loadSlots();
  if(screen==='ticket')return openTicket(selected.id);
 }
 async function openTicket(id){
+ const task=active;
  let data;
  try{data=await relay({action:'mine'});}
- catch(error){return disconnected(recent(),error);}
+ catch(error){
+   if(task.controller.signal.aborted||task.background)return;
+   return disconnected(recent(),error);
+ }
+ if(task.background&&$('#claim input:focus'))return;
  const row=data.requests.find(r=>r.id===id);
- if(!row)return mine();
+ if(!row){if(task.background)return;return mine();}
  const sender=$('#claim input')?.value;
  ticket(row);
  if(sender&&$('#claim input'))$('#claim input').value=sender;
@@ -378,12 +468,8 @@ document.addEventListener('click',e=>{
    return changeTime(Math.min(Math.floor((now()+604800000)/900000)*900000,Math.max(t,Math.ceil((now()+900000)/900000)*900000)),duration);
  }
  case 'room':room=id;return details();
- case 'near':{
-   const size=Number($('#party').value),result=nearby(slots.pcs.filter(p=>p.room===room),size);
-   if(!result.line)return toast('Bir qatorda yetarli bo‘sh PC topilmadi. Qo‘lda tanlang.');
-   picked=result.line;requestId=crypto.randomUUID();details();
-   return toast(result.hasMap?'Xaritada bir qatordagi PC’lar tanlandi.':'Xarita yetarli emas. Ketma-ket raqamlar tanlandi, joylashuvni klubdan tekshiring.');
- }
+ case 'map':case 'list':seatMode=b.dataset.do;return details();
+ case 'larger':case 'smaller':planZoom=Math.max(.60,Math.min(1.4,planZoom+(b.dataset.do==='larger' ? .20 : -.20)));return details();
  case 'unpick':
  case 'seat':{
    const p=slots.pcs.find(x=>x.id===id);
@@ -396,10 +482,10 @@ document.addEventListener('click',e=>{
  case 'copy':if(!selected.card||selected.paymentPaused||selected.deadline<=now())return refresh();await navigator.clipboard.writeText(selected.card);return toast('Karta raqami nusxalandi.');
  case 'withdraw':if(confirm('Pul o‘tkazmagan bo‘lsangiz, so‘rovni bekor qilasizmi?'))ticket(await relay({action:'withdraw',id:selected.id}));break;
  }
- });
+ },!!b.closest('nav')||['clubs','profile','mine','history','day'].includes(b.dataset.do));
 });
-$('#home').onclick=()=>run(directory);$('#refresh').innerHTML=icon('reload');$('#refresh').onclick=()=>run(refresh);
-tg?.ready();tg?.expand();tg?.BackButton?.onClick(()=>run(()=>screen==='ticket'?mine():directory()));
+$('#home').onclick=()=>run(directory,true);$('#refresh').innerHTML=icon('reload');$('#refresh').onclick=()=>run(refresh);
+tg?.ready();tg?.expand();tg?.BackButton?.onClick(()=>run(()=>screen==='ticket'?mine():directory(),true));
 function expireCard(){
  const timer=$('#remaining');
  if(timer&&screen==='ticket'&&selected?.state==='PAYMENT'){
@@ -414,12 +500,14 @@ function expireCard(){
 }
 document.addEventListener('visibilitychange',expireCard);
 setInterval(expireCard,1000);
-setInterval(()=>{if(!document.hidden&&!working&&screen==='ticket'&&['PAYMENT','WAITING','CONFIRMED','PARTIAL','ACTIVE'].includes(selected.state)&&!$('#claim input:focus'))run(refresh);},15000);
+setInterval(()=>{if(!document.hidden&&!active&&screen==='ticket'&&['PAYMENT','WAITING','CONFIRMED','PARTIAL','ACTIVE'].includes(selected.state)&&!$('#claim input:focus'))run(refresh,false,true);},15000);
 loadProfile().then(()=>{if(screen==='profile'&&!working&&!$('#linkStaff input:focus')&&!$('details[open]'))profile();});
 run(async()=>{
  if(tg?.initData&&qs.has('review')){club={id:Number(qs.get('review'))};return review();}
  if(tg?.initData&&qs.has('history')){
+   const signal=active.controller.signal;
    await loadProfile();
+   signal.throwIfAborted();
    const id=Number(qs.get('history'));
    if(historyClubs.some(c=>c.id===id))return mine(id);
    return mine();

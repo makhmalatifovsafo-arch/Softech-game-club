@@ -531,21 +531,22 @@ function renderReportShiftsTable(shifts) {
   if (shifts.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="10" class="p-8 text-center text-zinc-500 font-sans">
+        <td colspan="11" class="p-8 text-center text-zinc-500 font-sans">
           Ushbu tanlangan oraliqda smenalar ochilmagan.
         </td>
       </tr>`;
     return;
   }
 
+  const local=t=>t?new Date(t.replace(' ','T')+(/^[\d-]+[ T][\d:]+$/.test(t)?'Z':'')).toLocaleString('uz-UZ',{dateStyle:'short',timeStyle:'short'}):'—';
   tbody.innerHTML = shifts.map(sh => {
-    const opTime = sh.openedAt ? sh.openedAt.replace('T', ' ').substring(0, 16) : '--';
-    const clTime = sh.closedAt ? sh.closedAt.replace('T', ' ').substring(0, 16) : '<span class="text-emerald-400 font-bold animate-pulse font-sans">OCHIQ</span>';
+    const opTime = local(sh.openedAt);
+    const clTime = local(sh.closedAt);
     
-    let diffHtml = '<span class="text-zinc-500 font-sans">0 UZS</span>';
+    let diffHtml = '<span class="text-zinc-500 font-sans">—</span>';
     if (sh.isClosed) {
       if (sh.difference > 0) {
-        diffHtml = `<span class="text-emerald-400 font-bold">+${formatUzs(sh.difference)} (Ortiqcha)</span>`;
+        diffHtml = `<span class="text-amber-300 font-bold">+${formatUzs(sh.difference)} (Ortiqcha)</span>`;
       } else if (sh.difference < 0) {
         diffHtml = `<span class="text-rose-400 font-bold">${formatUzs(sh.difference)} (Kamomad)</span>`;
       } else {
@@ -560,12 +561,13 @@ function renderReportShiftsTable(shifts) {
     return `
       <tr class="hover:bg-zinc-800/40 transition">
         <td class="p-3.5 text-zinc-400 font-bold">#${sh.id}</td>
-        <td class="p-3.5 text-white font-medium font-sans">${sh.cashierName}</td>
+        <td class="p-3.5 text-white font-medium font-sans">${escapeHtml(sh.cashierName)}${sh.closedBy?'<br>Yopdi · '+escapeHtml(sh.closedBy):''}${sh.note?'<br>'+escapeHtml(sh.note):''}</td>
         <td class="p-3.5 text-zinc-400">${opTime}</td>
         <td class="p-3.5 text-zinc-400">${clTime}</td>
         <td class="p-3.5 text-zinc-300">${formatUzs(sh.startCash)}</td>
-        <td class="p-3.5 text-emerald-400">${formatUzs(sh.systemCash)}</td>
+        <td class="p-3.5 text-emerald-400">${formatUzs(sh.systemCash)}${sh.expenses?`<small class="block text-amber-300">Xarajat −${formatUzs(sh.expenses)}</small>`:''}${sh.collected?`<small class="block text-sky-300">Inkassatsiya −${formatUzs(sh.collected)}</small>`:''}</td>
         <td class="p-3.5 text-purple-400">${formatUzs(sh.systemCard)}</td>
+        <td class="p-3.5 text-sky-300">${formatUzs(sh.expectedCash)}</td>
         <td class="p-3.5 text-white font-bold">${sh.isClosed ? formatUzs(sh.endCash) : '--'}</td>
         <td class="p-3.5">${diffHtml}</td>
         <td class="p-3.5 text-right">${statusBadge}</td>
@@ -577,7 +579,7 @@ function renderReportShiftsTable(shifts) {
  * Tablar o'rtasida o'tish
  */
 function switchReportTab(tab) {
-  if (!['sessions', 'bar', 'payments'].includes(tab)) tab = 'sessions';
+  if (!['sessions', 'bar', 'payments','shifts'].includes(tab)) tab = 'sessions';
   reportActiveTab = tab;
   ['sessions', 'bar', 'shifts', 'payments'].forEach(t => {
     const cont = document.getElementById(`reportTabContent-${t}`);
@@ -796,6 +798,16 @@ function exportReportsCSV() {
   });
   csv += `\n`;
 
+  const csvField=value=>{
+    const s=String(value??'').replace(/[\r\n\t]+/g,' ').replaceAll('"','""');
+    return '"'+(/^\s*[=+@-]/.test(s)?"'":'')+s+'"';
+  };
+  csv+='SMENALAR\nSmena,Ochgan,Yopgan,Ochildi (UTC),Yopildi (UTC),Boshlang‘ich,Sof naqd,Karta,Xarajat,Inkassatsiya,Kutilgan,Sanaldi,Farq,Izoh\n';
+  for(const sh of reportDataCache.shifts||[]){
+    csv+=[sh.id,csvField(sh.cashierName),csvField(sh.closedBy),csvField(sh.openedAt),csvField(sh.closedAt),sh.startCash,sh.systemCash,
+      sh.systemCard,sh.expenses||0,sh.collected||0,sh.expectedCash,sh.isClosed?sh.endCash:'',sh.isClosed?sh.difference:'',csvField(sh.note)].join(',')+'\n';
+  }
+  csv+='\n';
   // 4. Audit Trail Table
   csv += `3. KUNLIK TO'LIQ AMALLAR TARIXI (AUDIT JURNALI - IMMUTABLE ZERO-DELETION)\n`;
   csv += `ID,Vaqt,Sana,Kategoriya,Amal Turi,Sarlavha,Stol/Obyekt,Xodim,Tafsilotlar,Moliyaviy Ta'siri\n`;
@@ -817,59 +829,8 @@ function exportReportsCSV() {
   if (typeof showToast === 'function') showToast('✓ Excel / CSV hisoboti muvaffaqiyatli yuklab olindi', 'success');
 }
 
-async function closeShiftPrompt() {
-  const token = typeof authToken !== 'undefined' ? authToken : (localStorage.getItem('softech_token') || '');
-  try {
-    const shiftRes = await fetch('/api/shifts/current', {
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    const shiftData = await shiftRes.json();
-    if (!shiftData.hasOpenShift) {
-      alert('Ayni paytda ochiq smena mavjud emas.');
-      return;
-    }
+function closeShiftPrompt() { window.openShiftControl?.(); }
 
-    const s = shiftData.shift;
-    const confirmMsg = `Haqiqatan ham joriy smenani yopmoqchimisiz?\n\n` +
-      `• O'yin seanslari: ${formatUzs(s.gameRevenue || 0)}\n` +
-      `• Bar (Stollardan): ${formatUzs(s.barInSessionSales || 0)}\n` +
-      `• Bar (To'g'ridan-to'g'ri): ${formatUzs(s.barDirectSales || 0)}\n` +
-      `• Jami Bar: ${formatUzs(s.totalBarSales || 0)}\n` +
-      `• Kassa Naqd: ${formatUzs(s.systemCash || 0)} (Kutilayotgan: ${formatUzs(s.expectedCash || 0)})\n` +
-      `• Kassa Karta: ${formatUzs(s.systemCard || 0)}\n` +
-      `• JAMI TUSHUM: ${formatUzs(s.totalRevenue || 0)}`;
-
-    if (!confirm(confirmMsg)) return;
-
-    const actualCashStr = prompt(`Topshirilayotgan haqiqiy naqd pul summasi (UZS):`, s.expectedCash);
-    if (actualCashStr === null) return;
-    const endCash = parseFloat(actualCashStr) || s.expectedCash;
-
-    const closeRes = await fetch('/api/shifts/current', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        action: 'close',
-        endCash
-      })
-    });
-
-    if (closeRes.ok) {
-      if (typeof showToast === 'function') showToast('✓ Smena muvaffaqiyatli yopildi va kassa hisoboti saqlandi', 'success');
-      loadFinancialReports();
-    } else {
-      const err = await closeRes.json();
-      alert(err.error || 'Smenani yopishda xatolik');
-    }
-  } catch (err) {
-    alert('Smenani yopishda xatolik: ' + err.message);
-  }
-}
-
-// ============================================================================
 // STATS & VISUAL ANALYTICS MODULE (CHART.JS)
 // ============================================================================
 window.softechCharts = {
@@ -1257,6 +1218,7 @@ let barClients = [];
  * Bar sahifasini ishga tushirish va ma'lumotlarni yuklash
  */
 async function renderBarView() {
+  window.refreshOrderQueue?.();
   populateBarOccupiedPcs();
   populateBarClients();
   await Promise.all([
@@ -1899,6 +1861,11 @@ function renderBarRecentOrders() {
       destBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">${isCard ? 'Karta / Click' : 'Naqdga sotildi'}</span>`;
     }
 
+    if(ord.fulfillment){
+      const state={NEW:'Kassir javobi kutilmoqda',ACCEPTED:'Qabul qilindi',ON_WAY:'Yetkazilmoqda',DELIVERED:'Yetkazildi',REJECTED:'Rad etildi'}[ord.fulfillment];
+      const pay=ord.paymentStatus==='PAID'?' · To‘langan':ord.approvalStatus==='CONFIRMED'?' · To‘lanmagan':'';
+      destBadge='<span class="text-amber-300 text-xs">'+escapeHtml(formatPcLabel(ord.computerId)+' · '+state+pay)+'</span>';
+    }
     return `
       <div class="flex items-center justify-between p-2.5 rounded-xl bg-[#09090b] border border-[#27272a] hover:border-zinc-700 transition text-xs">
         <div class="flex items-center gap-2.5 overflow-hidden flex-1 mr-2">
@@ -2105,7 +2072,38 @@ function formatAuditLogEvent(log) {
   const actor=log.actorUsername||d.actorUsername;
   const channels={CLIENT_BALANCE:'Shaxsiy balans',BALANCE:'Balans',CARD:'Karta',CASH:'Naqd',ON_PC_SESSION:'Seans hisobiga'};
   const money=n=>Number(n||0).toLocaleString('uz-UZ')+' so‘m';
-  if(/^(ONLINE_)?BOOKING_/.test(type)){
+  if(['NO_SHIFT_ALERT','SHIFT_POLICY','EXPENSE','COLLECTION','SHIFT_OPEN','SHIFT_CLOSE','REFUND_ALERT','STOP_ALERT','MAINTENANCE_ON'].includes(type)){
+    category=type==='MAINTENANCE_ON'?'SYSTEM':'FINANCE';
+    icon=category==='SYSTEM'?'🛠':type.endsWith('_ALERT')?'⚠':'💵';
+    badgeText={NO_SHIFT_ALERT:'Smenasiz pul amali',SHIFT_POLICY:'Majburiy smena',EXPENSE:'Xarajat',COLLECTION:'Inkassatsiya',SHIFT_OPEN:'Smena ochildi',SHIFT_CLOSE:'Smena yopildi',REFUND_ALERT:'Qaytimni tekshiring',STOP_ALERT:'Ko‘p bekor qilish',MAINTENANCE_ON:'Texnik xizmat yoqildi'}[type];
+    badgeColor=type.endsWith('_ALERT')||d.cashDifference?'bg-amber-500/20 text-amber-300':'bg-sky-500/20 text-sky-300';
+    let text='';
+    if(type==='SHIFT_CLOSE'){
+      const delta=Number(d.cashDifference);
+      text='Kutilgan '+money(d.expectedCash)+' · Sanaldi '+money(d.endCash)+(d.note?' · '+d.note:'');
+      amountStr=delta===0?'Mos':(delta<0?'Kamomad ':'Ortiqcha ')+money(Math.abs(delta));
+      amountClass=delta<0?'text-rose-300':delta>0?'text-amber-300':'text-emerald-300';
+    }else if(type==='SHIFT_OPEN'){text='Boshlang‘ich naqd';amountStr=money(d.startCash);}
+    else if(type==='EXPENSE'||type==='COLLECTION'){text='№'+d.withdrawalId+' · '+d.note;amountStr='−'+money(d.amount);}
+    else if(type==='SHIFT_POLICY')text=d.required?'Yoqildi':'O‘chirildi';
+    else if(type==='NO_SHIFT_ALERT'){text='№'+d.movementId+' · '+d.channel;amountStr=money(d.amount);}
+    else if(type==='REFUND_ALERT'){text=d.bookingId?'Bron depoziti':d.fast?'Tez qaytim':'Yirik qaytim';amountStr=money(d.amount);}
+    else if(type==='STOP_ALERT')text=d.window+' daqiqada '+d.count+' ta seans bekor qilindi yoki qaytim bilan erta yopildi';
+    else text='Texnik xizmat rejimi yoqildi';
+    narrative=escapeHtml([actor||d.cashier,text].filter(Boolean).join(' · '));
+  }else if(type.startsWith('BAR_ORDER_')){
+    category='BAR';icon='🛒';
+    badgeText={BAR_ORDER_NEW:'Yangi buyurtma',BAR_ORDER_ACCEPTED:'Qabul qilindi',BAR_ORDER_REJECTED:'Rad etildi',
+      BAR_ORDER_ON_WAY:'Yetkazilmoqda',BAR_ORDER_DELIVERED:'Yetkazildi',BAR_ORDER_PAID:'Bar to‘lovi olindi'}[type]||'Bar buyurtmasi';
+    const paid=type==='BAR_ORDER_PAID';
+    badgeColor=paid?'bg-emerald-500/20 text-emerald-300':type==='BAR_ORDER_REJECTED'?'bg-rose-500/20 text-rose-300':'bg-sky-500/20 text-sky-300';
+    amountStr=(paid&&d.paymentMethod!=='CLIENT_BALANCE'?'+':'')+money(d.totalAmount);
+    amountClass=paid?'text-emerald-300':'text-zinc-300';
+    const method=d.payments?.map(p=>channels[p.payment_method]+' '+money(p.amount)).join(' + ')||channels[d.paymentMethod];
+    narrative=escapeHtml(['#'+d.orderId,d.items?.join(', '),method,d.checkout?'Seans yopilganda':null,
+      d.paymentStatus==='PENDING_AT_CHECKOUT'&&d.fulfillment!=='NEW'?'To‘lanmagan':null,
+      d.note?'Izoh · '+d.note:null,d.reason?'Sabab · '+d.reason:null,actor].filter(Boolean).join(' · '));
+  } else if(/^(ONLINE_)?BOOKING_/.test(type)){
     category='BOOKINGS';icon='📅';badgeColor='bg-violet-500/20 text-violet-300';
     badgeText={BOOKING_CREATED:'Bron yaratildi',BOOKING_CHECKED_IN:'Brondan seans ochildi',BOOKING_COMPLETED:'Bron yakunlandi',
       BOOKING_CANCELLED:'Bron bekor qilindi',BOOKING_NO_SHOW:'Mijoz kelmadi',BOOKING_MOVED:'Bron ko‘chirildi',
@@ -2267,14 +2265,15 @@ function formatAuditLogEvent(log) {
       badgeColor = 'bg-purple-500/20 text-purple-300 border border-purple-500/30';
       const totalAmt = Number(d.totalAmount || 0);
       const itemsList = Array.isArray(d.items) ? d.items.join(', ') : 'Bar mahsuloti';
-      const payM = d.paymentMethod === 'ON_PC_SESSION' ? 'Stolga yozildi' : (d.paymentMethod || 'CASH');
+      const payM = channels[d.paymentMethod]||'Usul qayd etilmagan';
 
-      if (d.computerId) {
+      if (d.computerId||d.pcNumber) {
         narrative = `${targetPc} ga ${escapeHtml(itemsList)} sotildi (${payM}).`;
       } else {
         narrative = `Alohida savdo: ${escapeHtml(itemsList)} (${payM}).`;
       }
-      amountStr = `+${totalAmt.toLocaleString()} UZS`;
+      if(actor)narrative+=' · '+escapeHtml(actor);
+      amountStr = (d.paymentStatus==='PENDING_AT_CHECKOUT'?'Qarz · ':'')+money(totalAmt);
       amountClass = 'text-purple-400 font-bold';
       break;
     }
@@ -2575,11 +2574,12 @@ function handleLiveAuditLog(newLog) {
  */
 function historyMatchesCategory(log, category) {
   const type = log.eventType || log.actionType;
-  if(category==='CANCELLED')return ['BOOKING_CANCELLED','ONLINE_BOOKING_WITHDRAWN','ONLINE_BOOKING_REJECTED','BOOKING_NO_SHOW'].includes(type);
-  if(category==='FINANCE'&&['BOOKING_FUNDS_CAPTURE','BOOKING_FUNDS_REFUND','ONLINE_BOOKING_RETURNED'].includes(type))return true;
-  const group = /^(ONLINE_)?BOOKING_/.test(type)?'BOOKINGS':['SESSION_START','START_SESSION','SESSION_STOP','STOP_SESSION','SESSION_INTERRUPTED','SESSION_EXTEND','PC_SWAP'].includes(type) ? 'SESSIONS'
+  if(category==='CANCELLED')return ['BAR_ORDER_REJECTED','BOOKING_CANCELLED','ONLINE_BOOKING_WITHDRAWN','ONLINE_BOOKING_REJECTED','BOOKING_NO_SHOW'].includes(type);
+  if(category==='FINANCE'&&['BAR_ORDER_PAID','BOOKING_FUNDS_CAPTURE','BOOKING_FUNDS_REFUND','ONLINE_BOOKING_RETURNED'].includes(type))return true;
+  const group = /^(ONLINE_)?BOOKING_/.test(type)?'BOOKINGS':/^BAR_ORDER_/.test(type)?'BAR':
+    ['SESSION_START','START_SESSION','SESSION_STOP','STOP_SESSION','SESSION_INTERRUPTED','SESSION_EXTEND','PC_SWAP'].includes(type) ? 'SESSIONS'
     : ['BAR_SALE','BAR_ORDER','NEW_BAR_ORDER'].includes(type) ? 'BAR'
-    : ['REFUND','STOP_EARLY_REFUND'].includes(type) ? 'FINANCE' : 'SYSTEM';
+    : ['REFUND','STOP_EARLY_REFUND','NO_SHIFT_ALERT','SHIFT_POLICY','EXPENSE','COLLECTION','SHIFT_OPEN','SHIFT_CLOSE','STOP_ALERT','REFUND_ALERT'].includes(type) ? 'FINANCE' : 'SYSTEM';
   return category === 'ALL' || category === group;
 }
 function selectHistoryCard(category) {
@@ -2601,7 +2601,7 @@ function filterHistoryCategory(cat) {
     const text = btn.textContent;
     const matches = (cat === 'ALL' && text.includes('Barchasi'))
       || (cat === 'SESSIONS' && text.includes('Seanslar'))
-      || (cat === 'BAR' && text.includes('Bar'))
+      || (cat === 'BAR' && text.includes('Bar '))
       || (cat === 'BOOKINGS' && text.includes('Bronlar'))
       || (cat === 'CANCELLED' && text.includes('Bekor qilingan'))
       || (cat === 'FINANCE' && text.includes('Kassa'))
@@ -2834,6 +2834,7 @@ function initAdminWebSocket() {
     adminWebSocket = new WebSocket(wsUrl);
 
     adminWebSocket.onopen = () => {
+      window.refreshDeskAssistance?.();
       console.log('⚡ [AdminWS] Real-time kanalga ulandi (/ws)');
       try {
         adminWebSocket.send(JSON.stringify({
@@ -2842,14 +2843,8 @@ function initAdminWebSocket() {
           timestamp: Date.now()
         }));
       } catch {}
-      fetch('/api/bar/orders?limit=500',{headers:{Authorization:'Bearer '+(typeof authToken!=='undefined'?authToken:localStorage.getItem('softech_token')||'')}})
-        .then(r=>r.ok?r.json():null).then(data=>{
-          for(const order of data?.orders || []) if(order.approvalStatus==='PENDING' && order.paymentStatus!=='CANCELLED') {
-            handleIncomingBarOrder({...order,orderId:order.id,pcNumber:'PC-'+order.computerId,
-              paymentOption:order.paymentMethod==='CLIENT_BALANCE'?'FROM_MEMBER_BALANCE':order.paymentMethod,
-              items:order.items.map(it=>({name:it.item_name,quantity:it.quantity,price:it.unit_price}))});
-          }
-        }).catch(()=>{});
+      window.refreshOrderQueue?.();
+      window.refreshShiftIndicator?.();
     };
 
     adminWebSocket.onmessage = (event) => {
@@ -2857,9 +2852,15 @@ function initAdminWebSocket() {
         const msg = JSON.parse(event.data);
         const eventType = msg.event || msg.type;
 
-        if (eventType === 'NEW_BAR_ORDER') {
-          handleIncomingBarOrder(msg.payload || msg);
+        if (eventType === 'HELP_QUEUE_CHANGED') {
+          window.refreshDeskAssistance?.();
+        } else if (eventType === 'NEW_BAR_ORDER'||eventType==='BAR_ORDER_STATUS_CHANGED') {
+          window.refreshOrderQueue?.();
+          if(currentAppView==='history')loadAuditHistory();
+          if(currentAppView==='bar'){loadBarOrders();loadBarProducts();}
         } else if (eventType === 'ADMIN_DATA_UPDATED' || eventType === 'COMPUTERS_UPDATED') {
+          if(eventType==='ADMIN_DATA_UPDATED')window.refreshShiftIndicator?.();
+          if(document.querySelector('.orderPanel[open]'))window.refreshOrderQueue?.();
           // The map and bar subscriptions receive the same commit notification.
           if (typeof queueDashboardRefresh === 'function') queueDashboardRefresh();
           else if (typeof fetchData === 'function') fetchData();
@@ -2893,255 +2894,7 @@ function initAdminWebSocket() {
   }
 }
 
-/**
- * Yangi Bar Buyurtmasi kelganda chiroyli ovoz va suzuvchi xabarnoma (Order Toast) chiqarish
- */
-const displayedBarOrders = new Set();
-function handleIncomingBarOrder(order) {
-  if (!order || displayedBarOrders.has(order.orderId)) return;
-  displayedBarOrders.add(order.orderId);
-  const safe=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  order={...order,note:safe(order.note),pcNumber:safe(order.pcNumber),
-    items:(order.items||[]).map(it=>({...it,name:safe(it.name || it.itemName)}))};
 
-  // 1. Web Audio API Two-Tone Chime
-  playBarOrderChime();
-
-  // 2. Order Toast Container
-  let container = document.getElementById('barOrderToastContainer');
-  if (!container) {
-    container = document.createElement('div');
-    container.id = 'barOrderToastContainer';
-    container.className = 'fixed top-6 right-6 z-[9999] flex flex-col gap-3 pointer-events-auto max-w-sm sm:max-w-md w-full';
-    document.body.appendChild(container);
-  }
-
-  // To'lov turi matnini formatlash
-  let paymentText = 'Kompyuter hisobiga qo\'shiladi';
-  if (order.paymentOption === 'FROM_MEMBER_BALANCE') paymentText = 'Mijoz balansidan yechiladi';
-  else if (order.paymentOption === 'CASH_TO_ADMIN' || order.paymentOption === 'CASH') paymentText = 'Naqd / Kassirga to\'lanadi';
-
-  const orderId = order.orderId || Date.now();
-  const orderNumber = order.orderNumber || `BAR-${Date.now().toString(36).toUpperCase()}`;
-  const pcNumber = order.pcNumber || 'PC-??';
-  const totalAmount = Number(order.totalAmount || 0);
-
-  // Mahsulotlar ro'yxati HTML
-  let itemsHtml = '';
-  if (Array.isArray(order.items) && order.items.length > 0) {
-    itemsHtml = order.items.map(it => {
-      const q = it.quantity || it.count || 1;
-      const n = it.name || it.itemName || 'Tovar';
-      const p = Number(it.price || it.unitPrice || 0);
-      return `<li class="flex items-center justify-between text-xs py-0.5 border-b border-zinc-800/40">
-        <span class="text-zinc-200"><span class="text-amber-400 font-bold">${q}x</span> ${n}</span>
-        <span class="font-mono text-zinc-400">${p.toLocaleString()} UZS</span>
-      </li>`;
-    }).join('');
-  } else {
-    itemsHtml = `<li class="text-xs text-zinc-400">Buyurtma tarkibi mavjud</li>`;
-  }
-
-  const toastId = `bar_toast_${orderId}_${Math.random().toString(36).substring(2, 6)}`;
-  const toast = document.createElement('div');
-  toast.id = toastId;
-  toast.className = 'transform translate-y-[-16px] opacity-0 transition-all duration-300 ease-out p-4 rounded-2xl bg-[#12131D]/95 border border-amber-500/40 backdrop-blur-2xl shadow-2xl shadow-amber-500/10 text-white relative overflow-hidden';
-
-  toast.innerHTML = `
-    <!-- Glowing neon header line -->
-    <div class="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-300"></div>
-
-    <!-- Header: Title & Close -->
-    <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-zinc-800/80">
-      <div class="flex items-center gap-2">
-        <span class="text-lg">🛒</span>
-        <div class="flex items-center gap-1.5">
-          <span class="text-xs font-black tracking-wide text-white uppercase">YANGI BAR BUYURTMASI:</span>
-          <span class="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-black font-mono animate-pulse">${pcNumber}</span>
-        </div>
-      </div>
-      <button class="toast-close-btn p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition text-xs font-bold" title="Yopish">✕</button>
-    </div>
-
-    <!-- Items List -->
-    <div class="my-2.5">
-      <ul class="space-y-1">
-        ${itemsHtml}
-      </ul>
-    </div>
-
-    <!-- Optional Note -->
-    ${order.note ? `
-      <div class="mb-2.5 px-2.5 py-1.5 rounded-lg bg-zinc-900/80 border border-zinc-800/80 text-[11px] text-amber-200/90 flex items-start gap-1.5">
-        <span class="text-amber-400">💬</span>
-        <span>${order.note}</span>
-      </div>
-    ` : ''}
-
-    <!-- Total Sum & Payment Type -->
-    <div class="flex items-center justify-between text-xs py-2 px-2.5 rounded-xl bg-zinc-900/60 border border-zinc-800/60 mb-3">
-      <span class="text-zinc-400 font-medium">Jami Summa:</span>
-      <div class="text-right">
-        <div class="font-mono font-black text-emerald-400 text-sm">${totalAmount.toLocaleString()} UZS</div>
-        <div class="text-[10px] text-zinc-400">To'lov turi: <span class="text-sky-300 font-semibold">${paymentText}</span></div>
-      </div>
-    </div>
-
-    <!-- Action Buttons -->
-    <div class="action-buttons-group flex items-center gap-2">
-      <button class="btn-reject flex-1 py-2 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer">
-        <span>❌ Rad etish</span>
-      </button>
-
-      <button class="btn-confirm flex-1 py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-black text-xs font-extrabold transition shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-1 cursor-pointer">
-        <span>✅ TASDIQLASH</span>
-      </button>
-    </div>
-
-    <!-- Rejection Reason Submenu (Yashirin) -->
-    <div class="reject-options-group hidden mt-2.5 p-2 rounded-xl bg-zinc-900 border border-rose-500/30 space-y-1.5">
-      <div class="text-[10px] font-bold text-zinc-400 uppercase">Rad etish sababi:</div>
-      <div class="grid grid-cols-2 gap-1.5">
-        <button data-reason="Mahsulot tugagan" class="btn-reject-reason py-1.5 px-2 rounded-lg bg-zinc-800 hover:bg-rose-900/30 text-[11px] text-zinc-300 hover:text-rose-200 border border-zinc-700/60 transition text-left">
-          📦 Mahsulot tugagan
-        </button>
-        <button data-reason="Mijoz xato buyurtma berdi" class="btn-reject-reason py-1.5 px-2 rounded-lg bg-zinc-800 hover:bg-rose-900/30 text-[11px] text-zinc-300 hover:text-rose-200 border border-zinc-700/60 transition text-left">
-          👤 Xato buyurtma
-        </button>
-        <button data-reason="Kassa band / Texnik sabab" class="btn-reject-reason py-1.5 px-2 rounded-lg bg-zinc-800 hover:bg-rose-900/30 text-[11px] text-zinc-300 hover:text-rose-200 border border-zinc-700/60 transition text-left col-span-2">
-          ⏳ Boshqa sabab
-        </button>
-      </div>
-      <button class="btn-cancel-reject text-[10px] text-zinc-400 hover:text-white underline pt-0.5 block text-center w-full">Ortga qaytish</button>
-    </div>
-  `;
-
-  container.prepend(toast);
-
-  // Smooth slide-in
-  requestAnimationFrame(() => {
-    toast.classList.remove('translate-y-[-16px]', 'opacity-0');
-  });
-
-  const closeToast = () => {
-    displayedBarOrders.delete(orderId);
-    toast.classList.add('opacity-0', 'translate-y-[-16px]');
-    setTimeout(() => toast.remove(), 300);
-  };
-
-  // 1. Close button
-  toast.querySelector('.toast-close-btn').addEventListener('click', closeToast);
-
-  // 2. [✅ TASDIQLASH] tugmasi
-  const btnConfirm = toast.querySelector('.btn-confirm');
-  btnConfirm.addEventListener('click', async () => {
-    btnConfirm.disabled = true;
-    btnConfirm.innerHTML = `<span class="animate-spin inline-block mr-1">🔄</span> Tasdiqlanmoqda...`;
-
-    try {
-      const token = typeof authToken !== 'undefined' ? authToken : (localStorage.getItem('softech_token') || '');
-      const res = await fetch('/api/bar/orders/confirm', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          orderId,
-          orderNumber,
-          pcNumber,
-          paymentOption: order.paymentOption,
-          totalAmount: order.totalAmount
-        })
-      });
-
-      const data = await res.json();
-      if (res.ok && data.success) {
-        toast.innerHTML = `
-          <div class="flex items-center gap-2.5 py-3 text-emerald-400 font-bold text-xs">
-            <span class="text-xl">✅</span>
-            <div>
-              <div class="text-white font-extrabold">${pcNumber} buyurtmasi tasdiqlandi!</div>
-              <div class="text-[11px] text-emerald-400/90 font-mono">${totalAmount.toLocaleString()} UZS hisobga qo'shildi.</div>
-            </div>
-          </div>
-        `;
-        toast.classList.remove('border-amber-500/40');
-        toast.classList.add('border-emerald-500/60');
-
-        if (typeof fetchData === 'function') fetchData();
-        setTimeout(closeToast, 2500);
-      } else {
-        alert(data.error || 'Tasdiqlashda xatolik yuz berdi');
-        btnConfirm.disabled = false;
-        btnConfirm.innerHTML = `<span>✅ TASDIQLASH</span>`;
-      }
-    } catch (err) {
-      alert('Tarmoq xatosi: ' + err.message);
-      btnConfirm.disabled = false;
-      btnConfirm.innerHTML = `<span>✅ TASDIQLASH</span>`;
-    }
-  });
-
-  // 3. [❌ Rad etish] tugmasi
-  const btnReject = toast.querySelector('.btn-reject');
-  const actionGroup = toast.querySelector('.action-buttons-group');
-  const rejectGroup = toast.querySelector('.reject-options-group');
-  const btnCancelReject = toast.querySelector('.btn-cancel-reject');
-
-  btnReject.addEventListener('click', () => {
-    actionGroup.classList.add('hidden');
-    rejectGroup.classList.remove('hidden');
-  });
-
-  btnCancelReject.addEventListener('click', () => {
-    rejectGroup.classList.add('hidden');
-    actionGroup.classList.remove('hidden');
-  });
-
-  // Sabab tanlanganda rad etishni yuborish
-  toast.querySelectorAll('.btn-reject-reason').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const reason = btn.getAttribute('data-reason') || 'Mahsulot tugagan';
-      rejectGroup.innerHTML = `<div class="text-center py-2 text-xs text-zinc-400 font-medium">Rad etilmoqda...</div>`;
-
-      try {
-        const token = typeof authToken !== 'undefined' ? authToken : (localStorage.getItem('softech_token') || '');
-        const res = await fetch('/api/bar/orders/reject', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify({
-            orderId,
-            orderNumber,
-            pcNumber,
-            reason
-          })
-        });
-
-        toast.innerHTML = `
-          <div class="flex items-center gap-2.5 py-3 text-rose-400 font-bold text-xs">
-            <span class="text-xl">❌</span>
-            <div>
-              <div class="text-white font-extrabold">${pcNumber} buyurtmasi rad etildi</div>
-              <div class="text-[11px] text-zinc-400">Sabab: ${reason}</div>
-            </div>
-          </div>
-        `;
-        toast.classList.remove('border-amber-500/40');
-        toast.classList.add('border-rose-500/60');
-
-        if (typeof fetchData === 'function') fetchData();
-        setTimeout(closeToast, 2200);
-      } catch (err) {
-        alert('Tarmoq xatosi: ' + err.message);
-        closeToast();
-      }
-    });
-  });
-}
 
 // Admin Dashboard yuklanganda WebSocket oqimini yoqish
 if (document.readyState === 'loading') {

@@ -55,7 +55,7 @@ const server=http.createServer(async(req,res)=>{
    if(path==='/api/analytics/platform')return res.end(JSON.stringify({success:true,summary:{}}));
    if(path==='/api/analytics/booking-bot')return res.end(JSON.stringify(await bookingStats({db},new URL(req.url,base).searchParams.get('days'))));
    const filename={'/analytics.js':'public/views/analytics.js','/tailwind.js':'public/vendor/tailwind-3.4.17.js','/layout.css':'public/layout.css','/cash.js':'NetCafeServer/public/online-booking.js','/play/':'public/play/index.html',
-    '/play/app.js':'public/play/app.js','/play/app.css':'public/play/app.css','/play/pad.svg':'public/play/pad.svg',
+    '/play/app.js':'public/play/app.js','/play/seat-plan.js':'public/play/seat-plan.js','/play/app.css':'public/play/app.css','/play/pad.svg':'public/play/pad.svg',
     '/mobile/crypto.js':'public/mobile/crypto.js'}[path];
    if(!filename){res.writeHead(404);res.end();return;}
    res.setHeader('Content-Type',({html:'text/html',js:'text/javascript',css:'text/css',svg:'image/svg+xml'})[filename.split('.').pop()]+'; charset=utf-8');
@@ -157,6 +157,30 @@ try{
  await p.waitForSelector('[data-do=club]');
  assert.equal(await p.locator('[data-do=club]').count(),3);
  await shot(p,'clubs');
+ // Hold one response in transit. Navigation must work without the cashier,
+ // and a late reply must never replace the user's next screen.
+ let release,firstRead,connectionLookups=0;
+ const stalled=new Promise(done=>release=done),seen=new Promise(done=>firstRead=done);
+ p.on('request',r=>{if(r.url().includes('/api/mobile/connection?'))connectionLookups++;});
+ await p.route('**/api/mobile/result',async route=>{
+   firstRead();await stalled;await route.continue().catch(()=>{});
+ },{times:1});
+ await p.click('[data-do=club][data-id="1"]');
+ await p.locator('.waiting').waitFor();
+ await seen;
+ await p.click('nav [data-do=profile]',{timeout:2000});
+ await p.locator('#linkStaff').waitFor({state:'attached'});
+ release();
+ await p.click('nav [data-do=clubs]');
+ await p.click('[data-do=club][data-id="1"]');
+ await p.waitForSelector('#duration');
+ await p.selectOption('#duration','90');
+ await p.selectOption('#duration','120');
+ await p.waitForFunction(()=>!document.body.classList.contains('busy'));
+ assert.equal(await p.inputValue('#duration'),'120');
+ assert.equal(connectionLookups,0);
+ await p.click('nav [data-do=clubs]');
+ console.log('PASS delayed replies, immediate navigation, latest duration and shared connection key');
  async function order(pc){
    await p.click('[data-do=club][data-id="1"]');
    await p.waitForSelector('[data-do=seat]');
@@ -188,7 +212,9 @@ try{
  await p.click('#refresh');await p.getByText('Tasdiqlandi',{exact:true}).waitFor();
  assert.match(await p.innerText('body'),/VIP Postpaid/);
  await p.click('#home');await p.click('[data-do=club][data-id="1"]');
- await p.click('[data-do=near]');
+ await p.click('[data-do=seat][data-id="pc-3"]');
+ await p.click('[data-do=seat][data-id="pc-4"]');
+ assert.equal(await p.locator('#party,[data-do=near]').count(),0);
  await p.waitForSelector('#order');
  assert.equal(await p.locator('[aria-pressed=true]').count(),2);
  await p.click('[data-do=seat][data-id="pc-5"]');
@@ -205,7 +231,10 @@ try{
  await staff.fill('[name=ref]','BANK-333');
  assert.match(await staff.innerText('[data-review]'),/PC-03/);
  assert.match(await staff.innerText('[data-review]'),/PC-04/);
+ let approvalRequests=0;
+ staff.on('request',req=>{if(req.url().endsWith('/api/mobile/player'))approvalRequests++;});
  await staff.click('[value=approve]');await staff.getByText('Navbat bo‘sh').waitFor();
+ assert.equal(approvalRequests,1,'staff decision and updated queue use one job');
  await p.click('#refresh');await p.getByText('Tasdiqlandi',{exact:true}).waitFor();
  assert.equal(local.prepare("SELECT COUNT(*) n FROM bookings WHERE group_id IS NOT NULL").get().n,2);
  assert.equal(local.prepare("SELECT SUM(amount) n FROM booking_funds WHERE channel='CARD'").get().n,40000);
@@ -272,9 +301,42 @@ try{
  assert.match(await poster.innerText('#app'),/№22/);
  assert.equal(await poster.locator('[data-do=club]').count(),0);
  await shot(poster,'qr-iskaloto-local');
+ local.exec(`ALTER TABLE grid_layout ADD COLUMN x INTEGER;
+ ALTER TABLE grid_layout ADD COLUMN y INTEGER;
+ ALTER TABLE zones ADD COLUMN polygon_points TEXT;
+ INSERT INTO zones(id,name,x,y,width,height,polygon_points) VALUES(91,'VIP',0,0,360,240,
+ '[{"x":0,"y":0},{"x":360,"y":0},{"x":360,"y":120},{"x":240,"y":120},{"x":240,"y":240},{"x":0,"y":240}]'),
+ (92,'VIP',0,0,360,240,NULL);
+ UPDATE grid_layout SET zone_id=91,x=(computer_id-3)*120,y=0 WHERE computer_id BETWEEN 3 AND 5;
+ UPDATE grid_layout SET zone_id=92,x=(computer_id-6)*120,y=0 WHERE computer_id BETWEEN 6 AND 8;`);
+ await poster.reload();
+ await poster.getByText('VIP · №91',{exact:true}).click();
+ assert.equal(await poster.locator('.seat-map button').count(),3);
+ assert.equal(await poster.locator('.seat-map polygon').count(),1);
+ await poster.click('[data-do=larger]');
+ await poster.click('[data-do=list]');assert.equal(await poster.locator('.grid [data-do=seat]').count(),3);
+ await poster.click('[data-do=map]');
+ await poster.locator('.seat-map').evaluate(el=>el.scrollIntoView({block:'center'}));
+ await shot(poster,'vip-floor');
+ await poster.getByText('VIP · №92',{exact:true}).click();
+ assert.equal(await poster.locator('[data-id=pc-3]').count(),0);
+ assert.equal(await poster.locator('#party,[data-do=near]').count(),0);
+ const clickSeat=n=>poster.click('[data-do=seat][data-id="pc-'+n+'"]');
+ await clickSeat(6);await clickSeat(8);
+ assert.equal(await poster.locator('.seat-map [aria-pressed=true]').count(),2);
+ await poster.click('[data-do=list]');
+ assert.equal(await poster.locator('.grid [aria-pressed=true]').count(),2);
+ await clickSeat(8);
+ assert.equal(await poster.locator('.grid [aria-pressed=true]').count(),1);
+ await clickSeat(7);await poster.click('[data-do=map]');
+ await clickSeat(6);await clickSeat(6);
+ assert.equal(await poster.locator('.seat-map [aria-pressed=true]').count(),2);
+ await poster.locator('.seat-map').evaluate(el=>el.scrollIntoView({block:'center'}));
+ await shot(poster,'vip-selected');
+ assert.ok(await poster.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  console.log('PASS club_22 poster, offline retry, direct launch and Iskaloto seats');
  assert.deepEqual(errors,[]);
- console.log('OK: directory, encrypted relay, pairing, deposit, cashier and Telegram approvals, two adjacent seats and one group transfer');
+ console.log('OK: directory, encrypted relay, pairing, deposit, cashier and Telegram approvals, manual multi-selection in map and list and one group transfer');
 }catch(error){
  for(const ctx of browser?.contexts()||[])for(const p of ctx.pages()){
    if(p.url().includes('/analytics'))console.log((await p.innerText('body')).slice(0,490));

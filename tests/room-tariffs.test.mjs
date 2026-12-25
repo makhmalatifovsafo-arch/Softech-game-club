@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +8,7 @@ import {spawnSync} from 'node:child_process';
 test('room tariff changes drive real quotes, preserve history, reject conflicts and never revive deleted prices',()=>{
   fs.mkdirSync('.test-output',{recursive:true});
   const root=fs.mkdtempSync(path.resolve('.test-output/room-tariffs-'));
-  fs.cpSync('NetCafeServer/src',path.join(root,'src'),{recursive:true});
+  copyCashierFiles(root,'src');
   fs.copyFileSync('NetCafeServer/schema.sql',path.join(root,'schema.sql'));
   fs.writeFileSync(path.join(root,'case.mjs'),`
     import assert from 'node:assert/strict';

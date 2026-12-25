@@ -25,9 +25,19 @@ class UiLayoutSmoke
             }
             var login = new LockWindow { IsAllowClosing = true };
             login.SetServerStatus(false);
+            login.SetPcNumber(5);
+            login.SetLinkState(DeskLink.Cable);
+            Render(login, 1366, 768, "lan-1366");
+            login.SetLinkState(DeskLink.Cashier);
+            Render(login, 1024, 768, "cashier-1024");
+            login.SetZoneInfo("Standard",12000,"12 000 UZS / soat");
+            login.SetServerStatus(true);
             Render(login, 1366, 768, "login-1366");
+            login.SetServerStatus(false);
             login.SetBookingReserved(true);
             login.ShowEmergencyLockdown("DEVICE_CHECK", "Kassani tekshiring");
+            if(((System.Windows.Controls.TextBlock)login.FindName("LinkHelp")).Text!="Kassani tekshiring")
+                throw new Exception("Network screen obscured a real license warning");
             login.ShowError("Kechikkan javob");
             var button=(System.Windows.Controls.Button)login.FindName("BtnLogin");
             var text=(System.Windows.Controls.TextBlock)login.FindName("TxtError");

@@ -1,3 +1,10 @@
+2026-12-25: 1.3.27 Softech o‘yinlar menyusi va kassa boshqaruvi
+- Klientlarda o‘yinlar menyusi dastlab o‘chiq. Menejer kassadagi Sozlamalar → Klient kompyuterlar bo‘limida uni yoqishi va qo‘shimcha o‘yin papkalarini kiritishi mumkin. Kassa va klientlarni yangilang. Mavjud RunPad yoki Windows rejimini saqlash uchun menyuni o‘chiq qoldiring.
+- Klientda tarmoq, kassa bilan aloqa va login tayyorligi tekshiriladi. O‘yinlar katalogida janrlar, qidiruv, bar, hisob va admin chaqirish bor.
+- Kassada smena yakuni, qaytimlar, buyurtmalar hamda bron depozitlari bo‘yicha nazorat yaxshilandi.
+- Xona xaritasini chizish va tahrirlash, Softech Play’da joy tanlash va bron sahifalarini ochish yaxshilandi.
+- Windows uchun o‘chirish dasturi qo‘shildi. Oddiy o‘chirishda klub ma’lumotlari saqlanadi.
+
 2026-12-24: 1.3.26 Softech Play va kassada bron boshqaruvi
 - Klub QR kodidan bron oynasiga o‘tish va Telegram’da avvalgi bronlarni topish yaxshilandi.
 - Kassada bronni faollashtirish, depozitni tekshirish va klub kontaktlarini sozlash qulaylashdi.

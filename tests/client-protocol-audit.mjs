@@ -9,7 +9,7 @@ const assets=http.createServer((req,res)=>{
 });
 assets.listen(0,'127.0.0.1');await once(assets,'listening');
 const server=new WebSocketServer({host:'127.0.0.1',port:0});await once(server,'listening');let connections=0,hellos=0;let failure;let messageAcks=0;
-server.on('connection',socket=>{const index=++connections;socket.on('message',raw=>{const m=JSON.parse(raw);
+server.on('connection',socket=>{const index=++connections;socket.on('message',async raw=>{const m=JSON.parse(raw);
  if(m.type==='MESSAGE_DISPLAYED'){if(m.payload.messageId!=='notice-'+index)failure='Wrong message receipt';messageAcks++;return;}
  if(m.type==='CLIENT_MEMBER_LOGOUT'){
   if(m.payload.sessionId!=='paid-session')failure='Logout must identify the active session';
@@ -32,11 +32,16 @@ server.on('connection',socket=>{const index=++connections;socket.on('message',ra
  if(m.type!=='CLIENT_HELLO')return;hellos++;if(m.pcNumber!=='PC-07')failure='Wrong PC identity';
  if(m.payload?.ipAddress!=='127.0.0.1'||m.ip!==m.payload.ipAddress)failure='Client did not use local server route';
  if(m.payload?.bookingScreenVersion!==1)failure='Booking screen capability missing';
+ // An open socket without a cashier response must not expose member login.
+ if(index===1)await new Promise(resolve=>setTimeout(resolve,5200));
  const send=(type,payload)=>socket.send(JSON.stringify({type,payload}));
  send('SEND_MESSAGE',{messageId:'notice-'+index,title:'Admin',message:'Hello <b>literal</b>\nSecond line'});
- send('CONFIG_UPDATE',{zoneName:'VIP',pricePerHour:12000});
+ send('CONFIG_UPDATE',{zoneName:'UNCONFIRMED',pricePerHour:5000});
  const now=Date.now();
  send('BOOKING_STATE',{pcNumber:7,serverNow:now,reserved:true});
+ send('CONFIG_UPDATE',{pcNumber:'PC-08',zoneName:'WRONG',pricePerHour:4000});
+ send('CONFIG_UPDATE',{pcNumber:'PC-07'});
+ send('CONFIG_UPDATE',{pcNumber:'PC-07',zoneName:'VIP',pricePerHour:12000,gameMenu:{enabled:index===1,revision:index,folders:['D:\\ClubGames']}});
  send('BOOKING_STATE',{pcNumber:8,serverNow:now+2,reserved:false});
  send('BOOKING_STATE',{pcNumber:7,serverNow:now-1,reserved:false});
  send('BOOKING_STATE',{pcNumber:7,serverNow:now+1,reserved:false});

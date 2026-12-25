@@ -37,6 +37,23 @@ test('cashier history distinguishes a reported transfer from confirmation, witho
   send(db,withdraw);send(db,withdraw);
   assert.equal(db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action_type='ONLINE_BOOKING_WITHDRAWN'").get().n,1);
 });
+test('moving into a different VIP room of the same name stops both stale submission and stale confirmation',t=>{
+ const db=setup(t);
+ db.exec("INSERT INTO zones(id,name) VALUES(101,'VIP'),(102,'VIP'); INSERT INTO grid_layout(computer_id,zone_id) VALUES(1,101)");
+ const stale={...order(),roomIds:[102]};
+ assert.throws(()=>send(db,stale),/boshqa xonaga/);
+ assert.throws(()=>send(db,{...stale,roomIds:[]}),/Xonani/);
+ const input={...order(),roomIds:[101]};
+ const id=claim(db,input);
+ db.exec("UPDATE grid_layout SET zone_id=102 WHERE computer_id=1");
+ assert.equal(send(db,input).id,id);
+ assert.throws(()=>send(db,{...input,roomIds:[102]}),/o‘zgargan/);
+ assert.throws(()=>reviewOnlineBooking(db,owner,decision(id),now),/xona o‘zgargan/);
+ assert.equal(db.prepare('SELECT state FROM online_booking_requests WHERE id=?').get(id).state,'WAITING');
+ assert.equal(db.prepare('SELECT count(*) n FROM booking_funds').get().n,0);
+ db.exec("UPDATE grid_layout SET zone_id=101 WHERE computer_id=1");
+ assert.ok(reviewOnlineBooking(db,owner,decision(id),now).body.bookingId);
+});
 test('idle locked kiosks use the map rate, hidden PCs and unresolved outages are excluded',t=>{
   const db=setup(t);
   db.exec(`UPDATE computers SET status='LOCKED';

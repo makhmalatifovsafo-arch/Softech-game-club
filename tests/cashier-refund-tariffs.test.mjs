@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -6,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 
 test('cash/card prepaid refunds follow purchased tariff periods, including extensions and fractional minutes',async()=>{
   fs.mkdirSync('.test-output',{recursive:true});const dir=fs.mkdtempSync(path.resolve('.test-output/cashier-refund-'));
-  for(const f of ['src','schema.sql','package.json'])fs.cpSync(path.join('NetCafeServer',f),path.join(dir,f),{recursive:true});
+  copyCashierFiles(dir,'src',true);
   process.env.NODE_ENV='test';const load=f=>import(pathToFileURL(path.join(dir,'src',f)).href);
   const {db,initDatabase}=await load('db.js');initDatabase();
   try{

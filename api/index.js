@@ -1,4 +1,5 @@
 import { kioskPublicKey } from '../src/services/kioskSigning.js';
+import { erasureEndpoint } from '../src/services/clubErasure.js';
 import { randomUUID } from 'node:crypto';
 import { handleBookingStats } from '../src/services/bookingAudience.js';
 import { handleMobileRoute } from '../src/services/mobileRelay.js';
@@ -90,6 +91,7 @@ export default async function handler(req, res) {
   try {
     // Mobile and other routers must see the same resolved path, including query filters.
     req.url = pathname + url.search;
+    if(pathname==='/api/club-erasure')return erasureEndpoint(req,res,SupabaseCloudService.getClient(),getParsedBody);
     if(await handleServerDiagnostics(req,res,{client:SupabaseCloudService.getClient()},(request,response)=>{
       if(getAuthUser(request))return true;
       sendJson(response,401,{success:false,error:'Ruxsat berilmagan'});return false;

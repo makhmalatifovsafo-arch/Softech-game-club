@@ -27,15 +27,21 @@ export function playerKey(clubId,id,token){
   return crypto.createHmac('sha256',token).update('online-booking:'+clubId+':'+id).digest('hex');
 }
 
-export async function openClubs(relay,now=Date.now()){
+export async function openClubs(relay,now=Date.now(),includeKeys=false){
   const since=new Date(now-35000).toISOString();
   const agents=relay.db
     ?relay.db.prepare('SELECT club_id,public_key,last_seen FROM mobile_agents WHERE last_seen>?').all(since)
     :await relay.query(relay.client.from('mobile_agents').select('club_id,public_key,last_seen').gt('last_seen',since));
-  const ids=agents.filter(a=>{
-    try{return (typeof a.public_key==='string'?JSON.parse(a.public_key):a.public_key)?.onlineBooking===true && Date.parse(a.last_seen)>now-35000;}
-    catch{return false;}
-  }).map(a=>Number(a.club_id)).filter(id=>Number.isSafeInteger(id)&&id>0);
+  const keys=new Map();
+  for(const a of agents){
+    const id=Number(a.club_id);
+    if(!Number.isSafeInteger(id)||id<1||!(Date.parse(a.last_seen)>now-35000))continue;
+    try{
+      const key=typeof a.public_key==='string'?JSON.parse(a.public_key):a.public_key;
+      if(key?.onlineBooking===true)keys.set(id,key);
+    }catch{} // A malformed announcement cannot make a club bookable.
+  }
+  const ids=[...keys.keys()];
   const clubs=[];
   for(let i=0;i<ids.length;i+=100){
     const batch=ids.slice(i,i+100);
@@ -47,5 +53,15 @@ export async function openClubs(relay,now=Date.now()){
         clubs.push({id:Number(c.id),name:c.name,city:c.city});
     }
   }
-  return {clubs:clubs.sort((a,b)=>a.name.localeCompare(b.name,'uz')),now};
+  clubs.sort((a,b)=>a.name.localeCompare(b.name,'uz'));
+  if(!includeKeys)return {clubs,now};
+  // Send only public connection fields already available via /connection.
+  // Bound the extra directory payload even for a very large catalog.
+  const publicKeys={};
+  for(const {id} of clubs.slice(0,32)){
+    const k=keys.get(id);
+    if(k?.kty==='RSA'&&k.e==='AQAB'&&typeof k.n==='string'&&k.n.length>=342&&k.n.length<=1024)
+      publicKeys[id]={kty:'RSA',e:k.e,n:k.n,alg:'RSA-OAEP-256',ext:true};
+  }
+  return {clubs,now,publicKeys};
 }

@@ -1,6 +1,10 @@
 // Draft-only geometry. Room/PC IDs, connections and tariffs are never replaced.
 export const MIN_ROOM_SIZE = 120;
 export const MAX_ROOM_SIZE = 10000;
+export function penCorner(last,p,orthogonal){
+  if(!last||!orthogonal)return p;
+  return Math.abs(p.x-last.x)>=Math.abs(p.y-last.y)?{x:p.x,y:last.y}:{x:last.x,y:p.y};
+}
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 
 export function polygonBounds(points) {

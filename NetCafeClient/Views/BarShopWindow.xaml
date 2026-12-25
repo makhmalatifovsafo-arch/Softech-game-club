@@ -14,6 +14,7 @@
         MouseDown="Window_MouseDown"
         FontFamily="Segoe UI, Inter, Arial"
         TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
         RenderOptions.ClearTypeHint="Enabled">
 
     <Window.Resources>
@@ -57,7 +58,7 @@
             <Setter Property="Foreground" Value="#94A3B8"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="Padding" Value="9,7"/>
             <Setter Property="MinHeight" Value="40"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -88,11 +89,6 @@
                                 </Setter>
                                 <Setter TargetName="tabBorder" Property="BorderBrush" Value="#38BDF8"/>
                                 <Setter Property="Foreground" Value="White"/>
-                                <Setter TargetName="tabBorder" Property="Effect">
-                                    <Setter.Value>
-                                        <DropShadowEffect Color="#0284C7" BlurRadius="12" Opacity="0.6" ShadowDepth="0"/>
-                                    </Setter.Value>
-                                </Setter>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -154,9 +150,6 @@
             BorderThickness="1.5"
             CornerRadius="20"
             SnapsToDevicePixels="True">
-        <Border.Effect>
-            <DropShadowEffect Color="#000000" BlurRadius="45" Opacity="0.85" ShadowDepth="12"/>
-        </Border.Effect>
 
         <Grid>
             <Grid.RowDefinitions>
@@ -180,7 +173,7 @@
                     <!-- Chap Taraf: Logotip va Sarlavha -->
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                         <Border Background="#1E1B4B" BorderBrush="#6366F1" BorderThickness="1" CornerRadius="10" Padding="8,5" Margin="0,0,12,0">
-                            <TextBlock Text="🛒" FontSize="16" VerticalAlignment="Center"/>
+                            <TextBlock Text="🛒" FontSize="16" Foreground="#B0D9FF" VerticalAlignment="Center"/>
                         </Border>
                         <StackPanel VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">
@@ -300,9 +293,9 @@
                                 <RadioButton Content="✨ Barchasi" Style="{StaticResource BarCategoryTabStyle}" IsChecked="True" Checked="CategoryTab_Checked" Tag="ALL"/>
                                 <RadioButton Content="⚡ Energetiklar" Style="{StaticResource BarCategoryTabStyle}" Checked="CategoryTab_Checked" Tag="ENERGETIK"/>
                                 <RadioButton Content="🥤 Ichimliklar" Style="{StaticResource BarCategoryTabStyle}" Checked="CategoryTab_Checked" Tag="ICHIMLIK"/>
-                                <RadioButton Content="🍟 Gazaklar &amp; Chipslar" Style="{StaticResource BarCategoryTabStyle}" Checked="CategoryTab_Checked" Tag="SNACK"/>
+                                <RadioButton Content="🍟 Gazaklar" ToolTip="Gazaklar va chipslar" Style="{StaticResource BarCategoryTabStyle}" Checked="CategoryTab_Checked" Tag="SNACK"/>
                                 <RadioButton Content="🍔 Fast-Food" Style="{StaticResource BarCategoryTabStyle}" Checked="CategoryTab_Checked" Tag="FASTFOOD"/>
-                                <RadioButton Content="☕ Qaynoq Kofe" Style="{StaticResource BarCategoryTabStyle}" Checked="CategoryTab_Checked" Tag="KOFE"/>
+                                <RadioButton Content="☕ Qahva" Style="{StaticResource BarCategoryTabStyle}" Checked="CategoryTab_Checked" Tag="KOFE"/>
                             </StackPanel>
                         </ScrollViewer>
                     </StackPanel>
@@ -326,9 +319,6 @@
                                             BorderThickness="1.5"
                                             CornerRadius="14"
                                             SnapsToDevicePixels="True">
-                                        <Border.Effect>
-                                            <DropShadowEffect Color="#000000" BlurRadius="10" Opacity="0.4" ShadowDepth="3"/>
-                                        </Border.Effect>
 
                                         <Grid>
                                             <Grid.RowDefinitions>
@@ -347,7 +337,7 @@
                                                     </LinearGradientBrush>
                                                 </Border.Background>
                                                 <Grid>
-                                                    <TextBlock Text="{Binding IconEmoji}" FontSize="42" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{Binding IconEmoji}" FontFamily="Segoe UI Emoji" Foreground="#D8EEFF" FontSize="42" HorizontalAlignment="Center" VerticalAlignment="Center"/>
 
                                                     <!-- Badge (HOT, XIT) -->
                                                     <Border Background="{Binding BadgeColor}"
@@ -361,7 +351,8 @@
                                                     </Border>
 
                                                     <!-- Hajmi / Portsiya (Chap pastda) -->
-                                                    <Border Background="#80000000" CornerRadius="4" Padding="5,1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8">
+                                                    <Border Background="#80000000" CornerRadius="4" Padding="5,1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8"
+                                                            Visibility="{Binding HasVolume, Converter={StaticResource BoolToVis}}">
                                                         <TextBlock Text="{Binding Volume}" FontSize="9" FontWeight="SemiBold" Foreground="#94A3B8"/>
                                                     </Border>
                                                 </Grid>
@@ -379,7 +370,7 @@
                                                     <!-- Nomi -->
                                                     <TextBlock Grid.Row="0"
                                                                Text="{Binding Name}"
-                                                               FontSize="12"
+                                                               FontSize="14"
                                                                FontWeight="Bold"
                                                                Foreground="White"
                                                                TextTrimming="CharacterEllipsis"/>
@@ -398,20 +389,27 @@
                                                             Tag="{Binding}"
                                                             Click="BtnAddToCart_Click"
                                                             Cursor="Hand"
-                                                            Height="28"
+                                                            AutomationProperties.Name="{Binding Name, StringFormat={}{0} · Savatga qo‘shish}"
+                                                            Height="36"
                                                             VerticalAlignment="Bottom">
                                                         <Button.Template>
                                                             <ControlTemplate TargetType="{x:Type Button}">
-                                                                <Border x:Name="btnBorder" Background="#1E293B" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="7">
+                                                                    <Border x:Name="btnBorder" Background="#7DDCFF" BorderBrush="#7DDCFF" BorderThickness="1" CornerRadius="8" SnapsToDevicePixels="True">
                                                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                                        <TextBlock Text="+ " FontSize="12" FontWeight="Bold" Foreground="#38BDF8"/>
-                                                                        <TextBlock Text="Savatga" FontSize="11" FontWeight="Bold" Foreground="#38BDF8"/>
+                                                                            <Path Data="M0 5 H10 M5 0 V10" Stroke="#071526" StrokeThickness="2" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                                            <TextBlock Text="Savatga" FontSize="15" FontWeight="Bold" Foreground="#071526" TextOptions.TextRenderingMode="ClearType"/>
                                                                     </StackPanel>
                                                                 </Border>
                                                                 <ControlTemplate.Triggers>
                                                                     <Trigger Property="IsMouseOver" Value="True">
-                                                                        <Setter TargetName="btnBorder" Property="Background" Value="#0284C7"/>
-                                                                        <Setter TargetName="btnBorder" Property="BorderBrush" Value="#00F0FF"/>
+                                                                            <Setter TargetName="btnBorder" Property="Background" Value="#BBEFFF"/>
+                                                                            <Setter TargetName="btnBorder" Property="BorderBrush" Value="#BBEFFF"/>
+                                                                        </Trigger>
+                                                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                                                            <Setter TargetName="btnBorder" Property="BorderBrush" Value="#FFFFFF"/>
+                                                                        </Trigger>
+                                                                        <Trigger Property="IsPressed" Value="True">
+                                                                            <Setter TargetName="btnBorder" Property="Background" Value="#38BDF8"/>
                                                                     </Trigger>
                                                                 </ControlTemplate.Triggers>
                                                             </ControlTemplate>
@@ -474,7 +472,7 @@
                                     VerticalAlignment="Center"
                                     HorizontalAlignment="Center"
                                     Visibility="Visible">
-                            <TextBlock Text="🛒" FontSize="42" HorizontalAlignment="Center" Opacity="0.3" Margin="0,0,0,10"/>
+                            <TextBlock Text="🛒" FontSize="42" Foreground="#7386A2" Opacity="0.85" HorizontalAlignment="Center" Margin="0,0,0,10"/>
                             <TextBlock Text="Savatingiz bo'sh" FontSize="14" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center"/>
                             <TextBlock Text="Katalogdan mahsulotlarni tanlang" FontSize="11" Foreground="#475569" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                         </StackPanel>
@@ -563,7 +561,7 @@
 
                             <!-- Eslatma maydoni -->
                             <Border Background="#161826" BorderBrush="#25283C" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,8,0,0">
-                                <TextBox x:Name="TxtOrderNote"
+                                <TextBox x:Name="TxtOrderNote" MaxLength="240"
                                          Background="Transparent"
                                          BorderThickness="0"
                                          Foreground="White"
@@ -590,6 +588,7 @@
 
                             <Button Grid.Row="1"
                                     x:Name="BtnSubmitOrder"
+                                    Content="BUYURTMA BERISH"
                                     Height="42"
                                     Cursor="Hand"
                                     Click="BtnSubmitOrder_Click">
@@ -604,7 +603,7 @@
                                             </Border.Background>
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                 <TextBlock Text="✓ " FontSize="14" FontWeight="Black" Foreground="White"/>
-                                                <TextBlock Text="BUYURTMA BERISH" FontSize="13" FontWeight="Bold" Foreground="White"/>
+                                                <TextBlock Text="{TemplateBinding Content}" FontSize="13" FontWeight="Bold" Foreground="White"/>
                                             </StackPanel>
                                         </Border>
                                         <ControlTemplate.Triggers>
@@ -642,8 +641,8 @@
                             <TextBlock Text="✓" FontSize="32" FontWeight="Black" Foreground="#34D399" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
 
-                        <TextBlock Text="Buyurtmangiz Qabul Qilindi!" FontSize="18" FontWeight="Black" Foreground="White" HorizontalAlignment="Center" Margin="0,0,0,6"/>
-                        <TextBlock Text="Administrator tasdiqlashi kutilmoqda..." FontSize="13" FontWeight="SemiBold" Foreground="#38BDF8" HorizontalAlignment="Center" Margin="0,0,0,16"/>
+                        <TextBlock x:Name="OrderHeading" Text="Buyurtma yuborildi" FontSize="18" FontWeight="Black" Foreground="White" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                        <TextBlock x:Name="OrderCaption" Text="Administrator tasdiqlashi kutilmoqda..." FontSize="13" FontWeight="SemiBold" Foreground="#38BDF8" HorizontalAlignment="Center" Margin="0,0,0,16"/>
 
                         <!-- Details Box -->
                         <Border Background="#181B2B" CornerRadius="12" Padding="16" Margin="0,0,0,20">

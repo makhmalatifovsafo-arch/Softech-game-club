@@ -1,4 +1,6 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
+import crypto from 'node:crypto';
 import {seedReceiver} from './online-fixture.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +10,7 @@ import {DatabaseSync} from 'node:sqlite';
 
 test('booking deposits use ordinary pricing/checkout: holds, sources, refund confirmation, replay, VIP, bar and reports',async()=>{
   fs.mkdirSync('.test-output',{recursive:true});const dir=fs.mkdtempSync(path.resolve('.test-output/booking-funds-'));
-  for(const file of ['src','schema.sql','package.json'])fs.cpSync(path.join('NetCafeServer',file),path.join(dir,file),{recursive:true});
+  copyCashierFiles(dir,'src',true);
   process.env.NODE_ENV='test';const load=file=>import(pathToFileURL(path.join(dir,'src',file)).href);
   const {db,initDatabase}=await load('db.js');initDatabase();
   const realNow=Date.now;let now=Math.floor(realNow()/60000)*60000;Date.now=()=>now;
@@ -288,5 +290,40 @@ test('booking deposits use ordinary pricing/checkout: holds, sources, refund con
     assert.equal(closedVip.amountCollected,0);
     assert.equal(later().status,'CONFIRMED');
 
+    // Online card deposit + actual kiosk order through the shared ledger.
+    const {createClientBarOrder,confirmClientBarOrder,moveClientOrder,payPendingBarOrder}=await load('services/clientBarOrders.js');
+    const item=Number(db.prepare("INSERT INTO bar_items(club_id,name,sell_price,stock_quantity) VALUES(1,'Bar meal',25000,8)").run().lastInsertRowid);
+    now=Math.ceil(now/900000)*900000;
+    reviewOnlineBooking(db,{...actor,role:'club_owner'},{action:'publish',enabled:true,contact:'+998900000001',address:'Test manzil',deposit:10000,
+      requestId:'online-settings-kiosk',card:'0000000000000000',recipient:'Test'},now-900000);
+    for(const [minutes,isVip,separate,expected] of [[60,false,false,25000],[90,true,false,30000],[30,true,false,20000],[60,false,true,0]]){
+      const when=now-900000,key=crypto.randomUUID(),desk=pc(),guest=crypto.randomBytes(32).toString('hex');
+      const ticket=playerBooking(db,guest,{action:'submit',pc:desk,start:iso(now),...(isVip?{vip:true}:{end:iso(now+3600000)}),
+        deposit:10000,requestId:key,name:'Guest',phone:'+998900000000'},{now:when,vipRate});
+      playerBooking(db,guest,{action:'paid',id:ticket.id,sender:'4567',deposit:10000},{now:when});
+      const {bookingId}=reviewOnlineBooking(db,actor,{action:'approve',id:ticket.id,requestId:crypto.randomUUID(),
+        checked:true,reference:'KIOSK-'+ticket.id,amount:10000},when,vipRate).body;
+      const opened=checkin(row({id:bookingId}),isVip?{mode:'postpaid',paymentType:'POSTPAID'}:{});
+      assert.equal(opened.result.body.additionalPayment,0);
+      const payload={items:[{id:item,quantity:1}],sessionId:opened.id,paymentMethod:separate?'CASH_TO_ADMIN':'ON_PC_SESSION',requestId:key};
+      const order=createClientBarOrder(desk,payload);
+      assert.equal(createClientBarOrder(desk,payload).id,order.id);
+      assert.equal(ledger.getSessionCheckoutPreview(opened.id,1).barBill,0);
+      confirmClientBarOrder(db.prepare('SELECT * FROM bar_orders WHERE id=?').get(order.id),1,actor.id);
+      moveClientOrder(order.id,1,'dispatch',actor.id);moveClientOrder(order.id,1,'deliver',actor.id);
+      if(separate)payPendingBarOrder(order.id,1,'CASH',actor.id);
+      now+=minutes*60000;
+      const bill=ledger.getSessionCheckoutPreview(opened.id,1);
+      assert.equal(bill.gameBill,minutes*10000/60);
+      assert.equal(bill.barBill,separate?0:25000);
+      assert.equal(bill.amountToCollect,expected);
+      const closed=ledger.executeSessionCheckout({target:opened.id,clubId:1,cashierUserId:actor.id,paymentMethod:'CASH'});
+      assert.equal(closed.amountCollected,expected);
+      assert.equal(closed.refundAmount,0);
+      assert.equal(db.prepare("SELECT sum(amount) total FROM transactions WHERE session_id=?").get(opened.id).total,bill.gameBill+25000);
+      assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action_type='BAR_ORDER_PAID' AND json_extract(details,'$.orderId')=?").get(order.id).n,1);
+      assert.throws(()=>payPendingBarOrder(order.id,1,'CASH',actor.id));
+      console.log('PASS Telegram deposit 10000, minutes',minutes,'VIP',isVip,'separate bar',separate,'due',closed.amountCollected);
+    }
   }finally{Date.now=realNow;db.close();}
 });

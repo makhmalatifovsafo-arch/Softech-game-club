@@ -905,7 +905,7 @@ public partial class ShellWindow : Window, System.ComponentModel.INotifyProperty
 
         barWindow.OnOrderPlaced += (summary, total, paymentOption, note) =>
         {
-            ShowToast($"🛒 Buyurtmangiz qabul qilindi ({total:N0} UZS)! Xodim tez orada olib keladi.", isWarning: false);
+            ShowToast($"🛒 Buyurtma yuborildi ({total:N0} UZS). Kassir javobini kuting.", isWarning: false);
             OnBarOrderSubmitted?.Invoke(summary, total);
         };
 

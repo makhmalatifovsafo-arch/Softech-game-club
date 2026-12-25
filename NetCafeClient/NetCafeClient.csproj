@@ -31,6 +31,8 @@
     <Page Include="../Shared/Branding/Brand.xaml" Link="Branding/Brand.xaml" />
     <Resource Include="../Shared/Branding/Fonts/*" Link="Branding/Fonts/%(Filename)%(Extension)" />
     <Compile Include="../Shared/Networking/ServerAddress.cs" Link="Networking/ServerAddress.cs" />
+    <Compile Include="../Shared/Security/KioskPolicyRecovery.cs" Link="Security/KioskPolicyRecovery.cs"/>
+    <Compile Include="../Shared/Networking/ClientRemovalChannel.cs" Link="Networking/ClientRemovalChannel.cs"/>
     <None Update="config.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

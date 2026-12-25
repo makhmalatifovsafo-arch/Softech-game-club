@@ -33,6 +33,9 @@ for (const [kind, asset] of [['client', 'SoftechClient.zip'], ['server', 'Softec
     fs.renameSync(path.join(work, entry), path.join(dir, entry));
   }
   execute(dotnet, [validator, '--validate', dir, version, kind]);
+  const installedFiles=JSON.parse(fs.readFileSync(path.join(dir,'update-package.json'),'utf8')).files;
+  assert.ok(installedFiles['SoftechUninstall.exe'] && fs.statSync(path.join(dir,'SoftechUninstall.exe')).size>0,
+    kind+' archive must include the verified Windows uninstaller');
   const probe = JSON.parse(execute(path.join(dir, 'SoftechUpdater.exe'), ['--probe-idle']));
   assert.equal(typeof probe.idleSeconds, 'number');
   console.log('PASS release archive integrity and native helper: ' + kind);

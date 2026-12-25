@@ -1,7 +1,8 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {pathToFileURL} from 'node:url';import {spawnSync} from 'node:child_process';
 test('member prepaid debits once, retains price through restart, refunds once and keeps purchased time',async()=>{
  fs.mkdirSync('.test-output',{recursive:true});const dir=fs.mkdtempSync(path.resolve('.test-output/prepaid-'));
- for(const file of ['src','schema.sql','package.json'])fs.cpSync(path.join('NetCafeServer',file),path.join(dir,file),{recursive:true});
+ copyCashierFiles(dir,'src',true);
  process.env.NODE_ENV='test';const dbUrl=pathToFileURL(path.join(dir,'src/db.js')).href;
  const moduleUrl=pathToFileURL(path.join(dir,'src/services/memberBilling.js')).href;
  const {db,initDatabase}=await import(dbUrl);initDatabase();

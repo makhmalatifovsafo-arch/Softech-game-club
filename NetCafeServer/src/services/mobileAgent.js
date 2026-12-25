@@ -18,6 +18,9 @@ export function allowedMobileRequest(request){
  if(u.pathname==='/api/sessions/transfer-preview'&&request.method==='GET')return [...u.searchParams.keys()].every(k=>['fromComputerId','toComputerId'].includes(k))&&!!u.searchParams.get('fromComputerId')&&!!u.searchParams.get('toComputerId');
  if(u.pathname==='/api/bookings'&&request.method==='GET')return [...u.searchParams.keys()].every(k=>['date','offset','computer','refunds','bookingId','groupId'].includes(k));
  if(request.method==='POST'&&(['/api/bookings/allocation-preview','/api/bookings/move','/api/bookings/move-preview'].includes(u.pathname)||/^\/api\/booking-groups\/[a-f0-9-]{36}\/(check-in-preview|check-in|checkout-preview|checkout)$/.test(u.pathname)))return true;
+ if(u.pathname==='/api/audit-logs'&&request.method==='GET'&&u.searchParams.has('beforeId'))
+   return [...u.searchParams.keys()].every(k=>['limit','beforeId'].includes(k))&&u.searchParams.getAll('beforeId').length===1&&
+     /^[1-9]\d*$/.test(u.searchParams.get('beforeId'))&&Number.isSafeInteger(Number(u.searchParams.get('beforeId')));
  if([...u.searchParams.keys()].some(k=>!['from','to','date','category','search','limit'].includes(k)))return false;
  if(mobileManagerSetting(request.path,request.method))return true;
  if(u.pathname==='/api/booking-settings')return ['GET','PUT'].includes(request.method);
@@ -30,7 +33,8 @@ export function allowedMobileRequest(request){
 export class MobileAgent{
  constructor({db,getLicense,getCloudUrl,isOperational,localPort,staffSession,logout,resolveCloudSession,onMutation,onlineBooking,playerBooking,bookingStaff,nextBookingAlert,acknowledgeBookingAlert,fetcher=cloudFetch}){Object.assign(this,{db,getLicense,getCloudUrl,isOperational,localPort,staffSession,logout,resolveCloudSession,onMutation,onlineBooking,playerBooking,bookingStaff,nextBookingAlert,acknowledgeBookingAlert,fetcher});db.exec('CREATE TABLE IF NOT EXISTS mobile_agent_identity(id INTEGER PRIMARY KEY,private_key TEXT NOT NULL);CREATE TABLE IF NOT EXISTS mobile_local_receipts(id TEXT PRIMARY KEY,club_id INTEGER NOT NULL,result TEXT,acked INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL);CREATE TABLE IF NOT EXISTS mobile_login_attempts(username TEXT PRIMARY KEY,attempts INTEGER NOT NULL,reset_at INTEGER NOT NULL)');let row=db.prepare('SELECT private_key FROM mobile_agent_identity WHERE id=1').get();if(!row){const {privateKey}=crypto.generateKeyPairSync('rsa',{modulusLength:2048});row={private_key:JSON.stringify(privateKey.export({format:'jwk'}))};db.prepare('INSERT INTO mobile_agent_identity VALUES(1,?)').run(row.private_key);}this.privateKey=JSON.parse(row.private_key);this.publicKey={kty:'RSA',n:this.privateKey.n,e:this.privateKey.e,alg:'RSA-OAEP-256',ext:true};}
  advertisedKey(){
-   return this.onlineBooking?.() ? {...this.publicKey,onlineBooking:true} : this.publicKey;
+   this.acceptingBookings=!!this.onlineBooking?.();
+   return this.acceptingBookings ? {...this.publicKey,onlineBooking:true} : this.publicKey;
  }
  async execute(job,clubId){const old=this.db.prepare('SELECT * FROM mobile_local_receipts WHERE id=?').get(job.id);if(old?.result)return;let decoded;try{decoded=await readRequest(this.privateKey,clubId,job);}catch{return;}
  const {key,aad,request:r}=decoded;const save=async(status,body)=>{const result=await seal(key,{status,body,serverTime:new Date().toISOString()},aad+':reply');this.db.prepare('UPDATE mobile_local_receipts SET result=? WHERE id=?').run(JSON.stringify(result),job.id);};
@@ -75,10 +79,43 @@ export class MobileAgent{
  if(this.flushReply){
   const replies=this.db.prepare('SELECT id,result FROM mobile_local_receipts WHERE club_id=? AND result IS NOT NULL AND acked=0 LIMIT 10').all(id).map(r=>({id:r.id,result:JSON.parse(r.result)}));
   if(replies.length){
-   const delivered=await this.fetcher(this.getCloudUrl()+'/api/mobile/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({signedLicense,publicKey:this.advertisedKey(),results:replies}),signal:AbortSignal.timeout(10000)});
+   const delivered=await this.fetcher(this.getCloudUrl()+'/api/mobile/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({signedLicense,publicKey:this.advertisedKey(),results:replies,receiptsOnly:true}),signal:AbortSignal.timeout(10000)});
    if(delivered.ok){const receipt=await delivered.json();for(const ack of receipt.acknowledged||[])this.db.prepare('UPDATE mobile_local_receipts SET acked=1 WHERE id=? AND club_id=?').run(ack,id);}
   }
- }this.db.prepare('DELETE FROM mobile_local_receipts WHERE created_at<? AND acked=1').run(Date.now()-86400000);this.db.prepare('DELETE FROM mobile_login_attempts WHERE reset_at<?').run(Date.now());}catch{/* Retain replies for the next successful poll. */}finally{this.running=false;}}
- start(){this.stopLive?.();this.stopLive=connectLive({WebSocketImpl:WebSocket,getTicket:async()=>{if(!this.isOperational())return {enabled:false};const r=await this.fetcher(this.getCloudUrl()+'/api/mobile/live',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({signedLicense:this.getLicense(),publicKey:this.advertisedKey()}),signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('Live authentication failed');return r.json();},onSignal:()=>this.tick()});this.stopped=false;const run=async()=>{await this.tick();if(!this.stopped){const delay=this.flushReply?0:process.env.NODE_ENV==='test'?100:Date.now()-(this.lastActivity||0)<60000?2000:5000;this.timer=setTimeout(run,delay);this.timer.unref();}};run();}
+ }this.db.prepare('DELETE FROM mobile_local_receipts WHERE created_at<? AND acked=1').run(Date.now()-86400000);this.db.prepare('DELETE FROM mobile_login_attempts WHERE reset_at<?').run(Date.now());}catch{/* Retain replies for the next successful poll. */}finally{this.running=false;if(this.urgent){this.urgent=false;this.requestSoon();}}}
+ requestSoon(){
+   if(this.stopped)return;
+   if(this.running){this.urgent=true;return;}
+   void this.tick();
+ }
+ pollDelay(){
+   if(this.flushReply)return 0;
+   if(process.env.NODE_ENV==='test')return 100;
+   const idle=Date.now()-(this.lastActivity||0);
+   if(this.acceptingBookings&&!this.liveReady){
+     if(idle<15000)return 650;
+     return idle<60000?1250:2500;
+   }
+   return idle<60000?2000:5000;
+ }
+ start(){
+   this.stopLive?.();clearTimeout(this.timer);this.stopped=false;
+   this.stopLive=connectLive({WebSocketImpl:WebSocket,getTicket:async()=>{
+     this.liveReady=false;
+     if(!this.isOperational())return {enabled:false};
+     const r=await this.fetcher(this.getCloudUrl()+'/api/mobile/live',{method:'POST',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({signedLicense:this.getLicense(),publicKey:this.advertisedKey()}),signal:AbortSignal.timeout(10000)});
+     if(!r.ok)throw Error('Live authentication failed');
+     return r.json();
+   },onSignal:event=>{
+     this.liveReady=true;
+     if(event==='jobs'||event==='connected')this.requestSoon();
+   }});
+   const run=async()=>{
+     await this.tick();
+     if(!this.stopped){this.timer=setTimeout(run,this.pollDelay());this.timer.unref();}
+   };
+   run();
+ }
  stop(){this.stopLive?.();this.stopped=true;clearTimeout(this.timer);}
 }

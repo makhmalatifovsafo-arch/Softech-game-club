@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +8,7 @@ import {spawnSync} from 'node:child_process';
 test('customer credential edits preserve money, reject cross-tenant/staff targets and revoke old tokens',()=>{
  fs.mkdirSync('.test-output',{recursive:true});
  const dir=fs.mkdtempSync(path.resolve('.test-output/customer-credentials-'));
- fs.cpSync('NetCafeServer/src',path.join(dir,'src'),{recursive:true});
+ copyCashierFiles(dir,'src');
  fs.copyFileSync('NetCafeServer/schema.sql',path.join(dir,'schema.sql'));
  fs.writeFileSync(path.join(dir,'case.mjs'),`
  import assert from 'node:assert/strict';

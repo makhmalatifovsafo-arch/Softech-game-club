@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>SoftechUninstall</AssemblyName>
+    <ApplicationIcon>../../NetCafeClient/app.ico</ApplicationIcon>
+    <ApplicationManifest>../ClientSetup/app.manifest</ApplicationManifest>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Page Include="../../Shared/Branding/Brand.xaml" Link="Branding/Brand.xaml" />
+    <Resource Include="../../Shared/Branding/Fonts/*" Link="Branding/Fonts/%(Filename)%(Extension)" />
+    <Compile Include="../../Shared/Updates/UninstallRegistration.cs" Link="UninstallRegistration.cs"/>
+    <Compile Include="../../Shared/Updates/ServerService.cs" Link="ServerService.cs"/>
+    <Compile Include="../../Shared/Updates/UpdatePlan.cs" Link="UpdatePlan.cs"/>
+    <Compile Include="../../Shared/Security/EmergencyPassword.cs" Link="EmergencyPassword.cs"/>
+    <Compile Include="../../NetCafeClient/EmergencyAccessGuard.cs" Link="EmergencyAccessGuard.cs"/>
+    <Compile Include="../../Shared/Security/KioskPolicyRecovery.cs" Link="Security/KioskPolicyRecovery.cs"/>
+    <Compile Include="../../Shared/Networking/ClientRemovalChannel.cs" Link="Networking/ClientRemovalChannel.cs"/>
+  </ItemGroup>
+</Project>

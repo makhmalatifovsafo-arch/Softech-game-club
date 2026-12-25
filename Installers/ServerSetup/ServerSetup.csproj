@@ -18,6 +18,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../Shared/Updates/UninstallRegistration.cs" Link="Updates/UninstallRegistration.cs" />
     <Compile Include="../../Shared/Updates/LicensePreflight.cs" Link="Updates/LicensePreflight.cs" />
     <Compile Include="../../Shared/Updates/UpdatePlan.cs" Link="Updates/UpdatePlan.cs" />
     <Compile Include="../../Shared/Updates/ServerService.cs" Link="Updates/ServerService.cs" />

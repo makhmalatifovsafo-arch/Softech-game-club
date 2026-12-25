@@ -1,3 +1,4 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +9,7 @@ import {once} from 'node:events';
 function fixture(){
   fs.mkdirSync('.test-output',{recursive:true});
   const dir=fs.mkdtempSync(path.resolve('.test-output/financial-restart-'));
-  for(const name of ['src','schema.sql','package.json'])fs.cpSync(path.join('NetCafeServer',name),path.join(dir,name),{recursive:true});
+  copyCashierFiles(dir,'src',true);
   return dir;
 }
 async function crashAfterCommit(dir,body){

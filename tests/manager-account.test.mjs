@@ -1,8 +1,9 @@
+import {copyCashierFiles} from './cashier-fixture-files.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {pathToFileURL} from 'node:url';import {DatabaseSync} from 'node:sqlite';
 import {ManagerAccountService} from '../src/services/managerAccountService.js';
 test('super admin manager provisioning is bound, persistent, replay-safe and revokes old logins',async()=>{
  fs.mkdirSync('.test-output',{recursive:true});const dir=fs.mkdtempSync(path.resolve('.test-output/manager-'));
- for(const file of ['src','schema.sql','package.json'])fs.cpSync(path.join('NetCafeServer',file),path.join(dir,file),{recursive:true});
+ copyCashierFiles(dir,'src',true);
  process.env.NODE_ENV='production';
  const {db,initDatabase}=await import(pathToFileURL(path.join(dir,'src/db.js')));initDatabase();
  const {applyManagerAccount,getManagerRevision}=await import(pathToFileURL(path.join(dir,'src/services/localOwnerSetup.js')));
@@ -41,7 +42,7 @@ test('super admin manager provisioning is bound, persistent, replay-safe and rev
 
 test('administrator can be provisioned first, without a manager, and rotates independently',async()=>{
  const dir=fs.mkdtempSync(path.resolve('.test-output/staff-'));
- for(const file of ['src','schema.sql','package.json'])fs.cpSync(path.join('NetCafeServer',file),path.join(dir,file),{recursive:true});
+ copyCashierFiles(dir,'src',true);
  process.env.NODE_ENV='production';
  const {db,initDatabase}=await import(pathToFileURL(path.join(dir,'src/db.js')));initDatabase();
  const {applyManagerAccount,applyAdministratorAccount,getAdministratorRevision}=await import(pathToFileURL(path.join(dir,'src/services/localOwnerSetup.js')));

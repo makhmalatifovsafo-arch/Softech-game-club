@@ -379,6 +379,22 @@ test(cloudSource + ': isolated cloud and club server start and accept a client h
       assert.equal(ready.status,200);assert.equal((await ready.json()).required,false);
       assert.equal((await fetch(localUrl+'/api/shifts/current',{headers})).status,200);
       console.log('PASS offline recovery through signed command, restarted server, manager login, open cashier, unchanged session ledger');
+      const url=localUrl+'/api/shifts/current';
+      const {shift:active}=await (await fetch(url,{headers})).json();
+      const close=()=>fetch(url,{method:'POST',headers:{...jsonHeaders,...headers},body:JSON.stringify({
+        action:'close',shiftId:active.id,revision:active.revision,endCash:0,note:'Test close'
+      })});
+      const closed=await close();assert.equal(closed.status,200);
+      const {closedShift}=await closed.json();
+      assert.equal(closedShift.endCash,0);assert.equal(closedShift.cashDifference,0-active.expectedCash);
+      assert.equal((await close()).status,409);
+      assert.equal((await (await fetch(url,{headers})).json()).controls.history[0].note,'Test close');
+      const report=await fetch(localUrl+'/api/reports/financial',{headers});
+      assert.equal(report.status,200);
+      const shiftReceipt=(await report.json()).shifts.find(s=>s.id===active.id);
+      assert.equal(shiftReceipt.expectedCash,active.expectedCash);assert.equal(shiftReceipt.endCash,0);
+      assert.equal(shiftReceipt.difference,closedShift.cashDifference);assert.equal(shiftReceipt.note,'Test close');
+      console.log('PASS real shift close with counted zero, history, and repeat protection');
     }finally{testDb.close();}
   } finally {
     clearInterval(clientHeartbeat);

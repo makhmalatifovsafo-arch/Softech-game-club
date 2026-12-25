@@ -5,6 +5,7 @@ import { localLoginThrottle } from './services/loginThrottle.js';
 import { ClubSetupDrafts, evaluateSetupDraft, setupLiveClients } from './services/clubSetup.js';
 import { roomTariffState, saveRoomTariffs } from './services/roomTariffs.js';
 import { clubSetupContext } from './services/clubSetupContext.js';
+import { readFloor, saveFloor, guardFloor, roomShape, pcZone } from './services/floorLayout.js';
 import { clubSetupStatus, finalizeClubSetup } from './services/clubSetupFinalize.js';
 import { localRecoveryRequest } from './services/cashierRecovery.js';
 import { checkUpgradeLicense } from './services/licensePreflight.js';
@@ -26,7 +27,9 @@ import { hasPerpetualLicense } from './services/offlinePolicy.js';
 import { autoWakeComputer } from './services/autoWake.js';
 import { normalizeMacAddress } from './services/macAddress.js';
 import { MobileAgent } from './services/mobileAgent.js';
+import {drawer,changeShift,shiftStatus,outsideReport,nextOwnerNotice,ackOwnerNotice} from './services/cashControl.js';
 import { bookingStaff, handleBookingBot, pairCashier, nextBookingAlert, acknowledgeBookingAlert } from './services/bookingBot.js';
+import { helpQueue,takeHelp } from './services/deskAssistance.js';
 import { onlineQueue, onlineSettings } from './services/onlineBooking.js';
 import { reviewOnlineBooking } from './services/bookingFoundation.js';
 import { MobileSnapshotSync } from './services/mobileSnapshotSync.js';
@@ -40,7 +43,7 @@ import {bookingFunds} from './services/bookingFunds.js';
 import { assertBookingAvailability, ARRIVAL_HINT_MS } from './services/bookingAvailability.js';
 import { prepareCashierSession, cashierSessionQuote, startCashierSession } from './services/cashierSessionStart.js';
 import { startMemberSession, isMemberSession, settleMemberUsage, freezePrepaidRates, prepaidRefund } from './services/memberBilling.js';
-import { confirmClientBarOrder, payPendingBarOrder } from './services/clientBarOrders.js';
+import { confirmClientBarOrder, payPendingBarOrder, moveClientOrder } from './services/clientBarOrders.js';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -54,6 +57,7 @@ import { ClientManager } from './services/clientManager.js';
 import { HeartbeatMonitor } from './services/heartbeatMonitor.js';
 import { SessionScheduler } from './services/sessionScheduler.js';
 import { startDeskDiscovery } from './services/deskRecovery.js';
+import {readMenu,saveMenu} from './services/gameMenu.js';
 import { ProtocolDispatcher } from './handlers/protocolDispatcher.js';
 import {
   hashPassword,
@@ -305,7 +309,7 @@ function handleRequest(req, res) {
     }
     const respond=(body)=>{
       try {
-        const state=req.method==='PUT'?setupDrafts.save(clubId,req.user.id,body?.revision,body?.draft,body?.baseFingerprint):setupDrafts.read(clubId);
+        const state=req.method==='PUT'?setupDrafts.save(clubId,req.user.id,body?.revision,body?.draft,body?.baseFingerprint,clubSetupContext(db,clubId)):setupDrafts.read(clubId);
         const readiness=evaluateSetupDraft(state.draft,{maxComputers:Number(LicenseManager.licenseData?.maxPcs),
           heartbeatTimeoutMs:HeartbeatMonitor.TIMEOUT_MS,liveClients:setupLiveClients(db,clubId,ClientManager.getAllClients())});
         sendJson(res,200,{...state,readiness});
@@ -730,20 +734,30 @@ function handleRequest(req, res) {
       const validZoneId = (zoneId && typeof zoneId === 'number') ? zoneId : null;
 
       try {
-        db.prepare(`
-          INSERT INTO computers (id, club_id, pc_number, name, ip_address, mac_address, zone, status)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'OFFLINE')
-        `).run(id, effectiveClubId, pcNumber, name, ipAddress, cleanMac, validZone);
+        const advance=guardFloor(db,effectiveClubId,req,res);
+        const room=validZoneId&&db.prepare('SELECT zone_type FROM zones WHERE id=? AND club_id=?').get(validZoneId,effectiveClubId);
+        if(zoneId&&!room)throw Error('Xona topilmadi.');
+        const deskZone=room?pcZone(room.zone_type):validZone;
+        const posX = (x !== undefined && x !== null) ? Number(x) : (60 + ((pcNumber - 1) % 5) * 120);
+        const posY = (y !== undefined && y !== null) ? Number(y) : (100 + Math.floor((pcNumber - 1) / 5) * 110);
+        if(!Number.isFinite(posX)||!Number.isFinite(posY))throw Error('PC koordinatalarini tekshiring.');
+        db.exec('BEGIN IMMEDIATE');
+        try{
+          db.prepare(`
+            INSERT INTO computers (id, club_id, pc_number, name, ip_address, mac_address, zone, zone_id, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OFFLINE')
+          `).run(id, effectiveClubId, pcNumber, name, ipAddress, cleanMac, deskZone, validZoneId);
 
-        const col = (pcNumber - 1) % 5;
-        const row = Math.floor((pcNumber - 1) / 5);
-        const posX = (x !== undefined && x !== null) ? Number(x) : (60 + col * 120);
-        const posY = (y !== undefined && y !== null) ? Number(y) : (100 + row * 110);
-        db.prepare(`
-          INSERT OR REPLACE INTO grid_layout (club_id, computer_id, grid_x, grid_y, x, y, rotation, zone_id, is_visible)
-          VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1)
-        `).run(effectiveClubId, pcNumber, col, row, posX, posY, validZoneId);
+          const col = (pcNumber - 1) % 5;
+          const row = Math.floor((pcNumber - 1) / 5);
+          db.prepare(`
+            INSERT OR REPLACE INTO grid_layout (club_id, computer_id, grid_x, grid_y, x, y, rotation, zone_id, is_visible)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1)
+          `).run(effectiveClubId, pcNumber, col, row, posX, posY, validZoneId);
 
+          db.exec('COMMIT');
+        }catch(error){db.exec('ROLLBACK');throw error;}
+        advance();
         broadcastAdminUpdate();
         sendJson(res, 201, {
           success: true,
@@ -754,7 +768,7 @@ function handleRequest(req, res) {
             name,
             ipAddress,
             macAddress: cleanMac,
-            zone: validZone,
+            zone: deskZone,
             x: posX,
             y: posY,
             rotation: 0,
@@ -766,7 +780,7 @@ function handleRequest(req, res) {
           }
         });
       } catch (err) {
-        sendJson(res, 400, { error: 'Kompyuter qo\'shishda xatolik: ' + err.message });
+        sendJson(res, err.status||400, { error: 'Kompyuter qo\'shishda xatolik: ' + err.message });
       }
     });
     return;
@@ -857,6 +871,7 @@ function handleRequest(req, res) {
         return;
       }
 
+      const advance=guardFloor(db,pc.club_id,req,res);
       // 1. Faol seans tekshiruvi: Agar kompyuterda ayni paytda o'yin sessiyasi ketayotgan bo'lsa, o'chirish taqiqlanadi
       const activeSession = db.prepare(`
         SELECT id FROM sessions 
@@ -908,11 +923,12 @@ function handleRequest(req, res) {
         throw txErr;
       }
 
+      advance();
       broadcastAdminUpdate();
       sendJson(res, 200, { success: true, deletedId: pc.id, name: pc.name });
     } catch (err) {
       console.error('Kompyuterni o\'chirishda xatolik:', err);
-      sendJson(res, 400, { error: 'O\'chirishda xatolik: ' + err.message });
+      sendJson(res, err.status||400, { error: 'O\'chirishda xatolik: ' + err.message });
     }
     return;
   }
@@ -922,182 +938,19 @@ function handleRequest(req, res) {
     if (!authenticate(req, res, { allowExpiredClub: true })) return;
     const clubId = getTenantClubId(req) || 1;
 
-    const zones = db.prepare('SELECT id, club_id, name, zone_type, x, y, width, height, color, polygon_points FROM zones WHERE club_id = ? ORDER BY id ASC').all(clubId);
-    const layoutRows = db.prepare(`
-      SELECT g.computer_id, g.grid_x, g.grid_y, g.x, g.y, g.rotation, g.zone_id, g.is_visible,
-             c.name as computer_name, c.status, c.zone
-      FROM grid_layout g
-      LEFT JOIN computers c ON c.pc_number = g.computer_id AND c.club_id = g.club_id
-      WHERE g.club_id = ? AND g.computer_id > 0
-      ORDER BY g.computer_id ASC
-    `).all(clubId);
-
-    const computers = layoutRows.map((r) => ({
-      computerId: r.computer_id,
-      name: r.computer_name || `PC-${String(r.computer_id).padStart(2, '0')}`,
-      status: r.status || 'AVAILABLE',
-      zone: r.zone || 'STANDARD',
-      gridX: r.grid_x ?? 0,
-      gridY: r.grid_y ?? 0,
-      x: (r.x !== undefined && r.x !== null && r.x > 0) ? r.x : (r.grid_x !== undefined && r.grid_x !== null ? r.grid_x * 120 + 40 : 40),
-      y: (r.y !== undefined && r.y !== null && r.y > 0) ? r.y : (r.grid_y !== undefined && r.grid_y !== null ? r.grid_y * 120 + 40 : 40),
-      rotation: r.rotation ?? 0,
-      zoneId: r.zone_id ?? null,
-      isVisible: r.is_visible ?? 1,
-    }));
-
-    sendJson(res, 200, {
-      success: true,
-      zones,
-      computers,
-      canvasWidth: 1800,
-      canvasHeight: 1100
-    });
+    sendJson(res,200,readFloor(db,clubId));
     return;
   }
 
-  // 9. POST /api/layout/save, POST /api/layout, PUT /api/admin/layout — 2D Xarita va Zonalarni to'liq saqlash
-  if ((url.pathname === '/api/layout/save' || url.pathname === '/api/layout' || url.pathname === '/api/admin/layout') && (req.method === 'POST' || req.method === 'PUT')) {
+  if (['/api/layout/save','/api/layout','/api/admin/layout'].includes(url.pathname) && ['POST','PUT'].includes(req.method)) {
     if (!authenticate(req, res, { roles: ['superadmin', 'club_owner'], permission: 'layout:manage' })) return;
     const clubId = getTenantClubId(req) || 1;
-
-    readBody(req, (body) => {
-      try {
-        // A) Xonalar/Zonalarni saqlash (agar yuborilgan bo'lsa)
-        const zoneIdMap = new Map();
-
-        if (Array.isArray(body.zones)) {
-          for (const z of body.zones) {
-            const zName = z.name || 'Yangi Xona';
-            let normZone = String(z.zoneType || z.zone_type || '').toUpperCase();
-            if (normZone === 'PLAYSTATION') normZone = 'PS5';
-            if (normZone === 'BOOTCAMP') normZone = 'BOOTCAMP_5V5';
-            const zType = ['STANDARD', 'VIP', 'BOOTCAMP_5V5', 'PS5'].includes(normZone) ? normZone : 'STANDARD';
-            const zX = parseInt(z.x, 10) || 40;
-            const zY = parseInt(z.y, 10) || 40;
-            const zW = Math.max(120, parseInt(z.width, 10) || 360);
-            const zH = Math.max(100, parseInt(z.height, 10) || 240);
-            const zColor = z.color || '#38bdf8';
-            const polyPoints = z.polygon_points || z.polygonPoints 
-              ? (typeof (z.polygon_points || z.polygonPoints) === 'string' ? (z.polygon_points || z.polygonPoints) : JSON.stringify(z.polygon_points || z.polygonPoints))
-              : null;
-
-            let existing = null;
-            if (z.id && typeof z.id === 'number' && z.id > 0) {
-              existing = db.prepare('SELECT id FROM zones WHERE id = ? AND club_id = ?').get(z.id, clubId);
-            }
-
-            if (existing) {
-              db.prepare(`
-                UPDATE zones 
-                SET name = ?, zone_type = ?, x = ?, y = ?, width = ?, height = ?, color = ?, polygon_points = ?
-                WHERE id = ? AND club_id = ?
-              `).run(zName, zType, zX, zY, zW, zH, zColor, polyPoints, z.id, clubId);
-              zoneIdMap.set(z.id, z.id);
-            } else {
-              const ins = db.prepare(`
-                INSERT INTO zones (club_id, name, zone_type, x, y, width, height, color, polygon_points)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-              `).run(clubId, zName, zType, zX, zY, zW, zH, zColor, polyPoints);
-              const realId = Number(ins.lastInsertRowid);
-              if (z.id) {
-                zoneIdMap.set(z.id, realId);
-              }
-            }
-          }
-        }
-
-        // O'chirilgan zonalarni tozalash (xavfsiz barcha bog'liqliklar bilan)
-        if (Array.isArray(body.deletedZoneIds) && body.deletedZoneIds.length > 0) {
-          for (const delId of body.deletedZoneIds) {
-            deleteZoneSafely(delId, clubId);
-          }
-        }
-
-        // B) Kompyuter stollari koordinatalarini saqlash
-        const computersPayload = Array.isArray(body.computers) 
-          ? body.computers 
-          : (Array.isArray(body.layout) ? body.layout : (Array.isArray(body) ? body : []));
-
-        for (const item of computersPayload) {
-          // Robust pc_number extraction from number, 'pc_1_2', 'pc_new_123_2', or item.pcNumber
-          let compNum = null;
-          if (typeof item.pcNumber === 'number' && !isNaN(item.pcNumber) && item.pcNumber > 0) {
-            compNum = item.pcNumber;
-          } else if (typeof item.computerId === 'number' && !isNaN(item.computerId) && item.computerId > 0) {
-            compNum = item.computerId;
-          } else {
-            const rawStr = String(item.pcNumber || item.computerId || item.id || '');
-            const parsed = parseInt(rawStr, 10);
-            if (!isNaN(parsed) && parsed > 0) {
-              compNum = parsed;
-            } else {
-              const match = rawStr.match(/(\d+)$/);
-              if (match) compNum = parseInt(match[1], 10);
-            }
-          }
-
-          if (!compNum || compNum <= 0) {
-            const maxRow = db.prepare('SELECT MAX(pc_number) as maxNum FROM computers WHERE club_id = ? AND pc_number > 0').get(clubId);
-            compNum = (maxRow?.maxNum || 0) + 1;
-          }
-
-          const posX = item.x !== undefined ? parseInt(item.x, 10) : (item.gridX !== undefined ? item.gridX * 120 + 40 : 40);
-          const posY = item.y !== undefined ? parseInt(item.y, 10) : (item.gridY !== undefined ? item.gridY * 120 + 40 : 40);
-          const rot = [0, 90, 180, 270].includes(parseInt(item.rotation, 10)) ? parseInt(item.rotation, 10) : 0;
-          let zoneId = (item.zoneId && typeof item.zoneId === 'number') ? item.zoneId : null;
-          if (zoneId && zoneIdMap.has(zoneId)) {
-            zoneId = zoneIdMap.get(zoneId);
-          }
-          const gridX = item.gridX !== undefined ? item.gridX : Math.floor(posX / 120);
-          const gridY = item.gridY !== undefined ? item.gridY : Math.floor(posY / 120);
-          const isVis = item.isVisible !== undefined ? (item.isVisible ? 1 : 0) : 1;
-          const rawIp = (item.ipAddress || item.ip_address || item.ip || '').trim() || null;
-
-          // Qidiruv: id yoki pc_number orqali
-          let existingPc = db.prepare('SELECT id, ip_address, pc_number, name FROM computers WHERE (id = ? OR pc_number = ?) AND club_id = ?').get(item.id || '', compNum, clubId);
-
-          if (!existingPc) {
-            const pcIdStr = (item.id && !String(item.id).startsWith('pc_new_')) ? item.id : `pc_${clubId}_${compNum}`;
-            const pcType = String(item.type || '').toUpperCase();
-            const pcName = item.name || (pcType === 'PS5' || pcType === 'PLAYSTATION' ? `PS-${String(compNum).padStart(2, '0')}` : `PC-${String(compNum).padStart(2, '0')}`);
-            const pcZone = (pcType === 'PS5' || pcType === 'PLAYSTATION') ? 'PLAYSTATION' : 'STANDARD';
-            db.prepare(`
-              INSERT OR IGNORE INTO computers (id, club_id, pc_number, name, ip_address, status, zone, zone_id)
-              VALUES (?, ?, ?, ?, ?, 'AVAILABLE', ?, ?)
-            `).run(pcIdStr, clubId, compNum, pcName, rawIp, pcZone, zoneId);
-          } else {
-            db.prepare(`
-              UPDATE computers 
-              SET name = COALESCE(?, name),
-                  ip_address = COALESCE(?, ip_address),
-                  zone_id = ?
-              WHERE id = ? AND club_id = ?
-            `).run(item.name || null, rawIp, zoneId, existingPc.id, clubId);
-          }
-
-          db.prepare(`
-            INSERT OR REPLACE INTO grid_layout (club_id, computer_id, grid_x, grid_y, x, y, rotation, zone_id, is_visible)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(clubId, compNum, gridX, gridY, posX, posY, rot, zoneId, isVis);
-
-          if (zoneId) {
-            const matchedZone = db.prepare('SELECT zone_type FROM zones WHERE id = ? AND club_id = ?').get(zoneId, clubId);
-            if (matchedZone) {
-              let compZone = 'STANDARD';
-              if (matchedZone.zone_type === 'VIP') compZone = 'VIP';
-              else if (matchedZone.zone_type === 'PS5' || matchedZone.zone_type === 'PLAYSTATION') compZone = 'PLAYSTATION';
-              else if (matchedZone.zone_type === 'BOOTCAMP_5V5' || matchedZone.zone_type === 'BOOTCAMP') compZone = 'BOOTCAMP_5V5';
-              db.prepare('UPDATE computers SET zone = ? WHERE pc_number = ? AND club_id = ?').run(compZone, compNum, clubId);
-            }
-          }
-        }
-
+    readBody(req, body=>{
+      try{
+        const result=saveFloor(db,clubId,body);
         broadcastAdminUpdate();
-        sendJson(res, 200, { success: true, message: 'Xarita tartibi va zonalar muvaffaqiyatli saqlandi.' });
-      } catch (err) {
-        sendJson(res, 400, { error: 'Xaritani saqlashda xatolik: ' + err.message });
-      }
+        sendJson(res,200,result);
+      }catch(error){sendJson(res,error.status||400,{error:error.message});}
     });
     return;
   }
@@ -1199,6 +1052,7 @@ function handleRequest(req, res) {
 
     readBody(req, (body) => {
       try {
+        const advance=guardFloor(db,clubId,req,res);
         const {
           name = 'Yangi Xona',
           zoneType = 'STANDARD',
@@ -1218,7 +1072,7 @@ function handleRequest(req, res) {
         if (normZone === 'BOOTCAMP') normZone = 'BOOTCAMP_5V5';
         const validZoneType = ['STANDARD', 'VIP', 'BOOTCAMP_5V5', 'PS5'].includes(normZone) ? normZone : 'STANDARD';
         const polyData = polygon_points || polygonPoints;
-        const polyStr = polyData ? (typeof polyData === 'string' ? polyData : JSON.stringify(polyData)) : null;
+        const shape=roomShape({x:Number(x),y:Number(y),width:Number(width),height:Number(height),polygon_points:polyData});
 
         const insertZone = db.prepare(`
           INSERT INTO zones (club_id, name, zone_type, x, y, width, height, color, polygon_points)
@@ -1238,7 +1092,7 @@ function handleRequest(req, res) {
 
         db.exec('BEGIN TRANSACTION;');
         try {
-          const resZone = insertZone.run(clubId, name, validZoneType, parseInt(x, 10) || 40, parseInt(y, 10) || 40, parseInt(width, 10) || 360, parseInt(height, 10) || 240, color, polyStr);
+          const resZone = insertZone.run(clubId, name, validZoneType, shape.x, shape.y, shape.width, shape.height, color, shape.polygon_points);
           createdZoneId = Number(resZone.lastInsertRowid);
           if(body.tariffSource==='ROOM')db.prepare("UPDATE zones SET tariff_source='ROOM' WHERE id=? AND club_id=?").run(createdZoneId,clubId);
 
@@ -1268,6 +1122,7 @@ function handleRequest(req, res) {
           throw txErr;
         }
 
+        advance();
         broadcastAdminUpdate();
         sendJson(res, 201, {
           success: true,
@@ -1277,16 +1132,12 @@ function handleRequest(req, res) {
             name,
             zone_type: validZoneType,
             color,
-            x: parseInt(x, 10) || 40,
-            y: parseInt(y, 10) || 40,
-            width: parseInt(width, 10) || 360,
-            height: parseInt(height, 10) || 240,
-            polygon_points: polyStr
+            ...shape
           },
           tariffs: createdTariffs
         });
       } catch (err) {
-        sendJson(res, 400, { error: 'Xona va tariflarni yaratishda xatolik: ' + err.message });
+        sendJson(res, err.status||400, { error: 'Xona va tariflarni yaratishda xatolik: ' + err.message });
       }
     });
     return;
@@ -1301,6 +1152,7 @@ function handleRequest(req, res) {
 
     readBody(req, (body) => {
       try {
+        const advance=guardFloor(db,clubId,req,res);
         const existingZone = db.prepare('SELECT * FROM zones WHERE id = ? AND club_id = ?').get(zoneId, clubId);
         if (!existingZone) {
           sendJson(res, 404, { error: 'Tahrirlanuvchi xona topilmadi.' });
@@ -1328,6 +1180,8 @@ function handleRequest(req, res) {
         const polyData = polygon_points !== undefined ? polygon_points : polygonPoints;
         const polyStr = polyData ? (typeof polyData === 'string' ? polyData : JSON.stringify(polyData)) : null;
 
+        if(validZoneType!==existingZone.zone_type&&db.prepare("SELECT 1 FROM computers c JOIN sessions s ON s.computer_id=c.id LEFT JOIN grid_layout g ON g.club_id=c.club_id AND g.computer_id=c.pc_number WHERE c.club_id=? AND COALESCE(c.zone_id,g.zone_id)=? AND s.status='ACTIVE'").get(clubId,zoneId))
+          throw Error('Xona turini faol seanslardan keyin o‘zgartiring.');
         const updatedTariffs = [];
 
         db.exec('BEGIN TRANSACTION;');
@@ -1336,8 +1190,9 @@ function handleRequest(req, res) {
             UPDATE zones 
             SET name = ?, zone_type = ?, color = ?, x = ?, y = ?, width = ?, height = ?, polygon_points = ?
             WHERE id = ? AND club_id = ?
-          `).run(name, validZoneType, color, parseInt(x, 10), parseInt(y, 10), parseInt(width, 10), parseInt(height, 10), polyStr, zoneId, clubId);
+          `).run(name, validZoneType, color, Number(x), Number(y), Number(width), Number(height), polyStr, zoneId, clubId);
 
+          if(validZoneType!==existingZone.zone_type)db.prepare('UPDATE computers SET zone=? WHERE club_id=? AND (zone_id=? OR (zone_id IS NULL AND pc_number IN (SELECT computer_id FROM grid_layout WHERE club_id=? AND zone_id=?)))').run(pcZone(validZoneType),clubId,zoneId,clubId,zoneId);
           if (Array.isArray(tariffs)) {
             // Ushbu xonaning eski tariflarini tozalash va yangilarini saqlash
             db.prepare('UPDATE tariffs SET is_active=0 WHERE zone_id = ? AND club_id = ?').run(zoneId, clubId);
@@ -1374,6 +1229,7 @@ function handleRequest(req, res) {
           throw txErr;
         }
 
+        advance();
         broadcastAdminUpdate();
         sendJson(res, 200, {
           success: true,
@@ -1381,7 +1237,7 @@ function handleRequest(req, res) {
           tariffs: updatedTariffs
         });
       } catch (err) {
-        sendJson(res, 400, { error: 'Xona va tariflarni yangilashda xatolik: ' + err.message });
+        sendJson(res, err.status||400, { error: 'Xona va tariflarni yangilashda xatolik: ' + err.message });
       }
     });
     return;
@@ -1400,12 +1256,18 @@ function handleRequest(req, res) {
     }
 
     try {
+      const advance=guardFloor(db,clubId,req,res);
+      if(db.prepare(`SELECT 1 FROM computers c JOIN sessions s ON s.computer_id=c.id
+          LEFT JOIN grid_layout g ON g.club_id=c.club_id AND g.computer_id=c.pc_number
+          WHERE c.club_id=? AND COALESCE(c.zone_id,g.zone_id)=? AND s.status='ACTIVE'`).get(clubId,zoneId))
+        throw Error('Xonada faol seans bor. Seans tugaguncha xonani o‘chirib bo‘lmaydi.');
       deleteZoneSafely(zoneId, clubId);
 
+      advance();
       broadcastAdminUpdate();
       sendJson(res, 200, { success: true, deletedZoneId: zoneId });
     } catch (err) {
-      sendJson(res, 400, { error: 'Zonani o\'chirishda xatolik: ' + err.message });
+      sendJson(res, err.status||400, { error: 'Zonani o\'chirishda xatolik: ' + err.message });
     }
     return;
   }
@@ -1506,6 +1368,29 @@ function handleRequest(req, res) {
   // ==========================================================================
   // CLUB SETTINGS & VIP POSTPAID ENGINE REST API
   // ==========================================================================
+
+  if(url.pathname==='/api/admin/game-menu'){
+    if(!authenticate(req,res,{roles:['club_owner']}))return;
+    const clubId=req.user.clubId;
+    if(req.method==='GET')return sendJson(res,200,{menu:readMenu(db,clubId)});
+    if(req.method!=='PUT')return sendJson(res,405,{error:'Usul qo‘llanmaydi.'});
+    readBody(req,body=>{
+      let result;
+      try{result=saveMenu(db,clubId,body);}
+      catch{return sendJson(res,500,{error:'Sozlamani saqlab bo‘lmadi.'});}
+      if(result.error)return sendJson(res,result.status,{error:result.error});
+      const {menu}=result;
+      try{
+        logAuditEvent(clubId,req.user.id,'GAME_MENU_CHANGED',{enabled:menu.enabled,revision:menu.revision,folderCount:menu.folders.length});
+        const byClub=db.prepare('SELECT id FROM computers WHERE id=? AND club_id=?');
+        for(const client of ClientManager.getAllClients()){
+          if(byClub.get(client.pcId,clubId))ProtocolDispatcher.syncClientRate(client.pcId,clubId,client.name,{force:true});
+        }
+      }catch(err){console.warn('[Game menu] Heartbeat will retry',err.message);}
+      sendJson(res,200,{menu});
+    });
+    return;
+  }
 
   // GET /api/settings (yoki /api/admin/settings) - Klub sozlamalari (Tenant scoped)
   if ((url.pathname === '/api/settings' || url.pathname === '/api/admin/settings') && req.method === 'GET') {
@@ -1679,7 +1564,7 @@ function handleRequest(req, res) {
         (SELECT balance FROM users WHERE id=s.user_id AND club_id=s.club_id) as member_balance,
         (SELECT tx.payment_type FROM transactions tx WHERE tx.session_id = s.id ORDER BY tx.created_at ASC LIMIT 1) as payment_type,
         t.name as tariff_name,
-        (SELECT COALESCE(SUM(bo.total_amount), 0) FROM bar_orders bo WHERE bo.session_id = s.id AND bo.payment_status = 'PENDING_AT_CHECKOUT') as bar_pending_amount,
+        (SELECT COALESCE(SUM(bo.total_amount), 0) FROM bar_orders bo WHERE bo.session_id = s.id AND bo.club_id=s.club_id AND bo.approval_status='CONFIRMED' AND bo.payment_status = 'PENDING_AT_CHECKOUT') as bar_pending_amount,
         g.grid_x, g.grid_y, g.x, g.y, g.rotation, g.is_visible,
         z.name as room_name, z.color as room_color, z.zone_type as room_type
       FROM computers c
@@ -1697,7 +1582,7 @@ function handleRequest(req, res) {
         (SELECT balance FROM users WHERE id=s.user_id AND club_id=s.club_id) as member_balance,
         (SELECT tx.payment_type FROM transactions tx WHERE tx.session_id = s.id ORDER BY tx.created_at ASC LIMIT 1) as payment_type,
         t.name as tariff_name,
-        (SELECT COALESCE(SUM(bo.total_amount), 0) FROM bar_orders bo WHERE bo.session_id = s.id AND bo.payment_status = 'PENDING_AT_CHECKOUT') as bar_pending_amount,
+        (SELECT COALESCE(SUM(bo.total_amount), 0) FROM bar_orders bo WHERE bo.session_id = s.id AND bo.club_id=s.club_id AND bo.approval_status='CONFIRMED' AND bo.payment_status = 'PENDING_AT_CHECKOUT') as bar_pending_amount,
         g.grid_x, g.grid_y, g.x, g.y, g.rotation, g.is_visible,
         z.name as room_name, z.color as room_color, z.zone_type as room_type
       FROM computers c
@@ -1758,8 +1643,8 @@ function handleRequest(req, res) {
         lastHeartbeat: pc.last_heartbeat,
         gridX: pc.grid_x ?? 0,
         gridY: pc.grid_y ?? 0,
-        x: (pc.x !== undefined && pc.x !== null && pc.x > 0) ? pc.x : (pc.grid_x !== undefined && pc.grid_x !== null ? pc.grid_x * 120 + 40 : 40),
-        y: (pc.y !== undefined && pc.y !== null && pc.y > 0) ? pc.y : (pc.grid_y !== undefined && pc.grid_y !== null ? pc.grid_y * 120 + 40 : 40),
+        x: pc.x ?? 0,
+        y: pc.y ?? 0,
         rotation: pc.rotation ?? 0,
         zoneId: pcZoneId,
         roomName: pc.room_name ?? null,
@@ -2819,6 +2704,7 @@ function handleRequest(req, res) {
           userId: ord.user_id,
           totalAmount: Number(ord.total_amount || 0),
           approvalStatus: ord.approval_status,
+          fulfillment:ord.fulfillment,
           paymentStatus: ord.payment_status,
           paymentMethod: ord.payment_method,
           createdAt: ord.created_at,
@@ -2997,6 +2883,7 @@ function handleRequest(req, res) {
           const order = result.body.order;
           logAuditEvent(clubId, null, 'BAR_SALE', {
             orderId: order.id, orderNumber: order.orderNumber, totalAmount: order.totalAmount,
+            actorId:currentUserId,actorUsername:req.user.username||String(currentUserId),
             paymentMethod: order.paymentMethod, paymentStatus: order.paymentStatus,
             computerId, sessionId, itemsCount: order.items.length,
             items: order.items.map(i => `${i.itemName} x${i.quantity}`)
@@ -3012,134 +2899,56 @@ function handleRequest(req, res) {
     return;
   }
 
-  const barPayMatch=url.pathname.match(/^\/api\/bar\/orders\/(\d+)\/pay$/);
-  if(barPayMatch && req.method==='POST'){
+  // New orders are fetched over authenticated HTTP. WebSockets only signal a queue change.
+  if(url.pathname==='/api/bar/queue' && req.method==='GET'){
     if(!authenticate(req,res,{roles:['superadmin','club_owner','administrator']}))return;
-    readBody(req,data=>{
+    res.setHeader('Cache-Control','no-store');
+    const orders=db.prepare(`SELECT o.id,o.computer_id AS pcNumber,o.fulfillment,o.total_amount AS total,
+      o.payment_method AS method,o.payment_status AS payment,o.created_at AS createdAt,o.customer_note AS note,
+      s.status AS sessionStatus,c.pc_number AS currentPc,
+      (SELECT json_group_array(json_object('name',item_name,'quantity',quantity,'total',total_price))
+         FROM bar_order_items WHERE order_id=o.id) AS lines
+      FROM bar_orders o LEFT JOIN sessions s ON s.id=o.session_id AND s.club_id=o.club_id
+      LEFT JOIN computers c ON c.id=s.computer_id AND c.club_id=o.club_id AND c.current_session_id=s.id
+      WHERE o.club_id=? AND o.fulfillment IS NOT NULL AND (o.fulfillment IN ('NEW','ACCEPTED','ON_WAY')
+        OR (o.fulfillment='DELIVERED' AND o.payment_status='PENDING_AT_CHECKOUT' AND o.payment_method='CASH'))
+      ORDER BY o.id`).all(req.user.clubId||1);
+    sendJson(res,200,{orders:orders.map(o=>({...o,lines:JSON.parse(o.lines)}))});return;
+  }
+
+  const barAction=url.pathname.match(/^\/api\/bar\/orders\/(?:(\d+)\/(pay)|(confirm|reject|dispatch|deliver))$/);
+  if(barAction && req.method==='POST'){
+    if(!authenticate(req,res,{roles:['superadmin','club_owner','administrator']}))return;
+    const club=req.user.clubId||1,actor=req.user.id,action=barAction[2]||barAction[3];
+    readBody(req,body=>{
+      let result,order;
+      try {
+        order=db.prepare('SELECT * FROM bar_orders WHERE club_id=? AND '+(barAction[1]||body.orderId?'id=?':'order_number=?'))
+          .get(club,barAction[1]||body.orderId||body.orderNumber||null);
+        if(!order) return sendJson(res,404,{error:'Buyurtma topilmadi.'});
+        if(action==='pay')result=payPendingBarOrder(order.id,club,body.paymentMethod,actor);
+        else if(action==='confirm')confirmClientBarOrder(order,club,actor);
+        else moveClientOrder(order.id,club,action,actor,body.reason);
+      }catch(error){sendJson(res,409,{error:error.message});return;}
+      // A notification failure cannot turn a committed payment into a failed one.
       try{
-        const result=payPendingBarOrder(Number(barPayMatch[1]),req.user.clubId||1,data.paymentMethod,req.user.id);
-        broadcastAdminUpdate();sendJson(res,200,result);
-      }catch(error){sendJson(res,400,{error:error.message});}
-    });return;
-  }
-
-  // 3b. POST /api/bar/orders/confirm (Mijozning bar buyurtmasini tasdiqlash)
-  if (url.pathname === '/api/bar/orders/confirm' && req.method === 'POST') {
-    if (!authenticate(req, res, { roles: ['superadmin', 'club_owner', 'administrator'] })) return;
-    const currentUserId = req.user.id;
-    const clubId = req.user.clubId || 1;
-
-    readBody(req, (body) => {
-      try {
-        const { orderId, orderNumber, pcNumber } = body;
-        const order = db.prepare('SELECT * FROM bar_orders WHERE (id = ? OR order_number = ?) AND (club_id = ? OR club_id IS NULL)').get(orderId ?? null, orderNumber ?? null, clubId);
-
-        if (!order) {
-          sendJson(res, 404, { error: 'Buyurtma topilmadi.' });
-          return;
+        const target=db.prepare('SELECT id FROM computers WHERE current_session_id=? AND club_id=?').get(order.session_id,club);
+        const message={
+          confirm:'Buyurtma qabul qilindi. '+(order.payment_method==='CLIENT_BALANCE'?'Balansdan yechildi.':order.payment_method==='CASH'?'Naqd to‘lov kutilmoqda.':'Seans hisobiga yozildi.'),
+          reject:'Rad etildi. '+String(body.reason||'').trim(),dispatch:'Buyurtma yetkazilmoqda.',
+          deliver:'Buyurtma yetkazildi.',pay:'To‘lov olindi.'
+        }[action];
+        if(target && order.fulfillment)ClientManager.send(target.id,action==='reject'?'BAR_ORDER_REJECTED':action==='confirm'?'BAR_ORDER_CONFIRMED':'BAR_ORDER_PROGRESS',
+          {orderId:order.id,sessionId:order.session_id,requestId:order.request_id,action,message,total:order.total_amount,reason:action==='reject'?body.reason:undefined});
+        if(target&&action==='confirm'&&order.payment_method==='CLIENT_BALANCE'){
+          const member=db.prepare('SELECT balance FROM users WHERE club_id=? AND id=?').get(club,order.user_id);
+          if(member)ClientManager.send(target.id,'CLIENT_BALANCE_UPDATE',{currentBalance:member.balance,sessionId:order.session_id});
         }
-
-        try {
-          const pcNum = order.computer_id;
-          const pcRow = db.prepare('SELECT id FROM computers WHERE pc_number = ? AND club_id = ?').get(pcNum, clubId);
-          confirmClientBarOrder(order, clubId, currentUserId);
-
-          // 3. PC-04 ga WebSocket orqali "Buyurtmangiz tasdiqlandi, eltib berilmoqda!" xabari yuboriladi
-          const targetPcId = pcRow?.id || `pc_${pcNum}`;
-          const targetPcDisplay = `PC-${String(pcNum).padStart(2, '0')}`;
-
-          ClientManager.send(targetPcId, 'BAR_ORDER_CONFIRMED', {
-            orderId: order.id,
-            orderNumber: order.order_number,
-            pcNumber: targetPcDisplay,
-            message: 'Buyurtmangiz tasdiqlandi, eltib berilmoqda!'
-          });
-
-          ClientManager.broadcast('BAR_ORDER_STATUS_CHANGED', {
-            orderId: order.id,
-            orderNumber: order.order_number,
-            status: 'CONFIRMED',
-            pcNumber: targetPcDisplay,
-            message: 'Buyurtmangiz tasdiqlandi, eltib berilmoqda!'
-          });
-
-          logAuditEvent(clubId, null, 'BAR_SALE', {
-            orderId: order.id,
-            orderNumber: order.order_number,
-            pcNumber: targetPcDisplay,
-            totalAmount: order.total_amount,
-            status: 'CONFIRMED'
-          });
-
-          broadcastAdminUpdate();
-
-          sendJson(res, 200, {
-            success: true,
-            message: 'Buyurtma muvaffaqiyatli tasdiqlandi va hisobga qo\'shildi.',
-            orderNumber: order.order_number
-          });
-        } catch (txErr) {
-          try { db.exec('ROLLBACK;'); } catch (_) {}
-          throw txErr;
-        }
-      } catch (err) {
-        sendJson(res, 400, { error: 'Buyurtmani tasdiqlashda xatolik: ' + err.message });
-      }
-    });
-    return;
-  }
-
-  // 3c. POST /api/bar/orders/reject (Mijozning bar buyurtmasini rad etish)
-  if (url.pathname === '/api/bar/orders/reject' && req.method === 'POST') {
-    if (!authenticate(req, res, { roles: ['superadmin', 'club_owner', 'administrator'] })) return;
-    const clubId = req.user.clubId || 1;
-
-    readBody(req, (body) => {
-      try {
-        const { orderId, orderNumber, pcNumber, reason = 'Mahsulot tugagan' } = body;
-        const order = db.prepare('SELECT * FROM bar_orders WHERE (id = ? OR order_number = ?) AND (club_id = ? OR club_id IS NULL)').get(orderId ?? null, orderNumber ?? null, clubId);
-
-        if (!order || order.approval_status !== 'PENDING') {
-          sendJson(res, 409, { error: 'Faqat tasdiqlanmagan buyurtmani rad etish mumkin.' }); return;
-        }
-        db.prepare("UPDATE bar_orders SET payment_status='CANCELLED', approval_status='REJECTED' WHERE id=?").run(order.id);
-
-        let pcNum = order?.computer_id;
-        if (!pcNum && pcNumber) {
-          const m = String(pcNumber).match(/\d+/);
-          if (m) pcNum = parseInt(m[0], 10);
-        }
-
-        const targetPcId = `pc_${pcNum || 1}`;
-        const targetPcDisplay = `PC-${String(pcNum || 1).padStart(2, '0')}`;
-
-        // Mijoz ekranida buyurtma bekor bo'lgani haqida xabar chiqadi
-        ClientManager.send(targetPcId, 'BAR_ORDER_REJECTED', {
-          orderId: order?.id || orderId,
-          orderNumber: order?.order_number || orderNumber,
-          pcNumber: targetPcDisplay,
-          reason
-        });
-
-        ClientManager.broadcast('BAR_ORDER_STATUS_CHANGED', {
-          orderId: order?.id || orderId,
-          orderNumber: order?.order_number || orderNumber,
-          status: 'REJECTED',
-          pcNumber: targetPcDisplay,
-          reason
-        });
-
+        ClientManager.broadcast('BAR_ORDER_STATUS_CHANGED',{orderId:order.id});
         broadcastAdminUpdate();
-
-        sendJson(res, 200, {
-          success: true,
-          message: 'Buyurtma rad etildi va mijozga xabar berildi.'
-        });
-      } catch (err) {
-        sendJson(res, 400, { error: 'Buyurtmani rad etishda xatolik: ' + err.message });
-      }
-    });
-    return;
+      }catch(error){console.warn('[Bar notification]',error.message);}
+      sendJson(res,200,{success:true,orderNumber:order.order_number,...result});
+    });return;
   }
 
   // ==========================================================================
@@ -3147,6 +2956,18 @@ function handleRequest(req, res) {
   // ==========================================================================
 
   // 4. GET /api/bookings & POST /api/bookings
+  if(url.pathname==='/api/desk-assistance'&&['GET','POST'].includes(req.method)){
+    if(!authenticate(req,res,{roles:['superadmin','club_owner','administrator'],permission:'session:manage'}))return;
+    const club=req.user.clubId??1;
+    res.setHeader('Cache-Control','no-store');
+    const list=()=>sendJson(res,200,{calls:helpQueue(db,club)});
+    if(req.method==='GET')return list();
+    readBody(req,body=>{
+      if(takeHelp(db,ClientManager,club,body?.id))list();
+      else sendJson(res,409,{error:'Chaqiruv tugagan.'});
+    });
+    return;
+  }
   if(url.pathname==='/api/bookings/online' && ['GET','POST'].includes(req.method)){
     if(!authenticate(req,res,{roles:['superadmin','club_owner','administrator'],permission:'session:manage'}))return;
     const actor={...req.user,clubId:req.user.clubId??1};
@@ -3305,6 +3126,7 @@ function handleRequest(req, res) {
           clubId: l.club_id,
           shiftId: l.shift_id,
           eventType: l.action_type || l.event_type,
+          actorUsername:l.actor_username,
           details,
           createdAt: l.created_at
         };
@@ -3322,199 +3144,24 @@ function handleRequest(req, res) {
   // ==========================================================================
 
   // 7. GET /api/shifts/current & POST /api/shifts/current
-  if (url.pathname === '/api/shifts/current' && req.method === 'GET') {
-    if (!authenticate(req, res, { allowExpiredClub: true })) return;
-    const clubId = req.user.clubId || 1;
-
-    try {
-      const openShift = db.prepare('SELECT * FROM shifts WHERE club_id = ? AND is_closed = 0 ORDER BY opened_at DESC LIMIT 1').get(clubId);
-
-      if (!openShift) {
-        const lastClosed = db.prepare('SELECT * FROM shifts WHERE club_id = ? AND is_closed = 1 ORDER BY closed_at DESC LIMIT 1').get(clubId);
-        sendJson(res, 200, {
-          success: true,
-          hasOpenShift: false,
-          shift: null,
-          lastClosedShift: lastClosed ? {
-            id: lastClosed.id,
-            openedAt: lastClosed.opened_at,
-            closedAt: lastClosed.closed_at,
-            startCash: Number(lastClosed.start_cash || 0),
-            endCash: Number(lastClosed.end_cash || 0),
-            systemCash: Number(lastClosed.system_cash || 0),
-            systemCard: Number(lastClosed.system_card || 0)
-          } : null
-        });
-        return;
-      }
-
-      // Jonli hisob-kitoblar (ochilgan vaqtdan buyon)
-      const cashRow = db.prepare(`
-        SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-        WHERE club_id = ? AND COALESCE(NULLIF(payment_type, ''), payment_method) = 'CASH' AND created_at >= ?
-      `).get(clubId, openShift.opened_at);
-
-      const cardRow = db.prepare(`
-        SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-        WHERE club_id = ? AND COALESCE(NULLIF(payment_type, ''), payment_method) IN ('CARD', 'CLICK', 'PAYME') AND created_at >= ?
-      `).get(clubId, openShift.opened_at);
-
-      const barRow = db.prepare(`
-        SELECT COALESCE(SUM(total_amount), 0) as total FROM bar_orders
-        WHERE club_id = ? AND payment_status = 'PAID' AND created_at >= ?
-      `).get(clubId, openShift.opened_at);
-
-      // Bardan klientlar o'tirgan stollaridan (PC sessiyalaridan) tushgan pul
-      const barInSessionRow = db.prepare(`
-        SELECT COALESCE(SUM(total_amount), 0) as total FROM bar_orders
-        WHERE club_id = ? AND payment_status = 'PAID' AND created_at >= ?
-          AND (payment_method = 'ON_PC_SESSION' OR session_id IS NOT NULL OR computer_id IS NOT NULL)
-      `).get(clubId, openShift.opened_at);
-
-      // Bardan to'g'ridan-to'g'ri (kassadan stolsiz) tushgan pul
-      const barDirectRow = db.prepare(`
-        SELECT COALESCE(SUM(total_amount), 0) as total FROM bar_orders
-        WHERE club_id = ? AND payment_status = 'PAID' AND created_at >= ?
-          AND (computer_id IS NULL AND (session_id IS NULL OR session_id = ''))
-      `).get(clubId, openShift.opened_at);
-
-      // O'yin seanslaridan tushum (Prepaid & Postpaid)
-      const gameRow = db.prepare(`
-        SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-        WHERE club_id = ? AND created_at >= ?
-          AND (transaction_type IN ('PREPAID', 'POSTPAID_SETTLEMENT') AND (notes IS NULL OR (notes NOT LIKE 'BAR_SALE%' AND notes NOT LIKE 'CLIENT_TOPUP%' AND notes NOT LIKE '%REFUND%')))
-      `).get(clubId, openShift.opened_at);
-
-      const sessionsRow = db.prepare(`
-        SELECT COUNT(*) as count FROM sessions
-        WHERE club_id = ? AND started_at >= ?
-      `).get(clubId, openShift.opened_at);
-
-      const systemCash = Number(cashRow?.total || 0);
-      const systemCard = Number(cardRow?.total || 0);
-      const totalBarSales = Number(barRow?.total || 0);
-      const barInSessionSales = Number(barInSessionRow?.total || 0);
-      const barDirectSales = Number(barDirectRow?.total || 0);
-      const gameRevenue = Number(gameRow?.total || 0);
-      const sessionsCount = Number(sessionsRow?.count || 0);
-      const startCash = Number(openShift.start_cash || 0);
-      const expectedCash = startCash + systemCash;
-
-      sendJson(res, 200, {
-        success: true,
-        hasOpenShift: true,
-        shift: {
-          id: openShift.id,
-          clubId: openShift.club_id,
-          openedByUserId: openShift.opened_by_user_id,
-          openedAt: openShift.opened_at,
-          startCash,
-          systemCash,
-          systemCard,
-          gameRevenue,
-          totalBarSales,
-          barInSessionSales,
-          barDirectSales,
-          sessionsCount,
-          expectedCash,
-          totalRevenue: systemCash + systemCard
-        }
-      });
-    } catch (err) {
-      sendJson(res, 500, { error: 'Smena ma\'lumotlarini olishda xatolik: ' + err.message });
-    }
-    return;
-  }
-
-  if (url.pathname === '/api/shifts/current' && req.method === 'POST') {
-    if (!authenticate(req, res, { roles: ['superadmin', 'club_owner', 'administrator'] })) return;
-    const currentUserId = req.user.id;
-    const clubId = req.user.clubId || 1;
-
-    readBody(req, (body) => {
-      try {
-        const { action = 'open', startCash = 0, start_cash, endCash = 0, end_cash } = body;
-        const normalizedAction = String(action).toLowerCase();
-
-        if (normalizedAction === 'open') {
-          // Ochiq smena bor-yo'qligini tekshirish
-          const existingOpen = db.prepare('SELECT id FROM shifts WHERE club_id = ? AND is_closed = 0').get(clubId);
-          if (existingOpen) {
-            sendJson(res, 400, { error: 'Ochiq smena allaqachon mavjud. Avval uni yoping.' });
-            return;
-          }
-
-          const finalStartCash = parseFloat(startCash ?? start_cash ?? 0) || 0;
-          const stmt = db.prepare(`
-            INSERT INTO shifts (club_id, opened_by_user_id, start_cash, is_closed)
-            VALUES (?, ?, ?, 0)
-          `);
-          const result = stmt.run(clubId, currentUserId, finalStartCash);
-          const newShiftId = Number(result.lastInsertRowid);
-
-          broadcastAdminUpdate();
-          sendJson(res, 201, {
-            success: true,
-            shift: {
-              id: newShiftId,
-              clubId,
-              openedByUserId: currentUserId,
-              openedAt: new Date().toISOString(),
-              startCash: finalStartCash,
-              isClosed: false
-            }
-          });
-          return;
-        } else if (normalizedAction === 'close') {
-          const openShift = db.prepare('SELECT * FROM shifts WHERE club_id = ? AND is_closed = 0 ORDER BY opened_at DESC LIMIT 1').get(clubId);
-          if (!openShift) {
-            sendJson(res, 400, { error: 'Yopish uchun ochiq smena topilmadi.' });
-            return;
-          }
-
-          // Kassa va kartalarni hisoblash
-          const cashRow = db.prepare(`
-            SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-            WHERE club_id = ? AND COALESCE(NULLIF(payment_type, ''), payment_method) = 'CASH' AND created_at >= ?
-          `).get(clubId, openShift.opened_at);
-
-          const cardRow = db.prepare(`
-            SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-            WHERE club_id = ? AND COALESCE(NULLIF(payment_type, ''), payment_method) IN ('CARD', 'CLICK', 'PAYME') AND created_at >= ?
-          `).get(clubId, openShift.opened_at);
-
-          const finalSystemCash = Number(cashRow?.total || 0);
-          const finalSystemCard = Number(cardRow?.total || 0);
-          const finalEndCash = parseFloat(endCash ?? end_cash ?? 0) || 0;
-
-          db.prepare(`
-            UPDATE shifts 
-            SET closed_at = CURRENT_TIMESTAMP, end_cash = ?, system_cash = ?, system_card = ?, is_closed = 1
-            WHERE id = ?
-          `).run(finalEndCash, finalSystemCash, finalSystemCard, openShift.id);
-
-          broadcastAdminUpdate();
-          sendJson(res, 200, {
-            success: true,
-            closedShift: {
-              id: openShift.id,
-              openedAt: openShift.opened_at,
-              closedAt: new Date().toISOString(),
-              startCash: Number(openShift.start_cash || 0),
-              endCash: finalEndCash,
-              systemCash: finalSystemCash,
-              systemCard: finalSystemCard,
-              cashDifference: finalEndCash - (Number(openShift.start_cash || 0) + finalSystemCash)
-            }
-          });
-          return;
-        } else {
-          sendJson(res, 400, { error: `Noma'lum amal: "${action}". "open" yoki "close" bo'lishi kerak.` });
-          return;
-        }
-      } catch (err) {
-        sendJson(res, 500, { error: 'Smenani boshqarishda xatolik: ' + err.message });
-      }
+  if(url.pathname==='/api/shifts/current'&&['GET','POST'].includes(req.method)){
+    if(!authenticate(req,res,{roles:['superadmin','club_owner','administrator'],allowExpiredClub:req.method==='GET'}))return;
+    res.setHeader('Cache-Control','no-store');
+    if(req.method==='GET'){
+      try{
+        const club=req.user.clubId||1,q=url.searchParams;
+        if(q.get('outside')==='1'){
+          if(!['club_owner','superadmin'].includes(req.user.role))return sendJson(res,403,{error:'Klub egasiga ruxsat berilgan.'});
+          sendJson(res,200,{success:true,outside:outsideReport(db,club,q.get('day'),Number(q.get('before')||0))});
+        }else sendJson(res,200,shiftStatus(db,club,q.get('indicator')==='1',req.user));
+      }catch(e){console.warn('[Shift]',e.message);sendJson(res,e.statusCode||500,{error:e.statusCode?e.message:'Smena hisobini tekshirib bo‘lmadi.'});}
+    }else readBody(req,body=>{
+      let result;
+      try{result=changeShift(db,req.user,body);}
+      catch(e){sendJson(res,e.statusCode||500,{error:e.statusCode?e.message:'Smena saqlanmadi. Qayta tekshiring.'});return;}
+      sendJson(res,result.closedShift?200:201,result);
+      broadcastAdminUpdate();
+      mobileAgent.requestSoon();
     });
     return;
   }
@@ -3646,16 +3293,22 @@ function handleRequest(req, res) {
       // 1.7 Detallashtirilgan Jadval 3: Smenalar ro'yxati
       const shiftsQuery = clubId === null
         ? db.prepare(`
-            SELECT sh.*, u.username as cashier_name
+            SELECT sh.*, u.username as cashier_name,c.cashier AS closed_by_name,c.note AS closing_note,c.expected AS counted_expected,c.difference AS counted_difference,
+              (SELECT sum(amount) FROM drawer_withdrawals WHERE club_id=sh.club_id AND shift_id=sh.id AND kind='EXPENSE') expenses,
+              (SELECT sum(amount) FROM drawer_withdrawals WHERE club_id=sh.club_id AND shift_id=sh.id AND kind='COLLECTION') collected
             FROM shifts sh
             LEFT JOIN users u ON sh.opened_by_user_id = u.id
+            LEFT JOIN shift_closures c ON c.shift_id=sh.id AND c.club_id=sh.club_id
             WHERE date(sh.opened_at, 'localtime') >= ? AND date(sh.opened_at, 'localtime') <= ?
             ORDER BY sh.opened_at DESC
           `).all(fromParam, toParam)
         : db.prepare(`
-            SELECT sh.*, u.username as cashier_name
+            SELECT sh.*, u.username as cashier_name,c.cashier AS closed_by_name,c.note AS closing_note,c.expected AS counted_expected,c.difference AS counted_difference,
+              (SELECT sum(amount) FROM drawer_withdrawals WHERE club_id=sh.club_id AND shift_id=sh.id AND kind='EXPENSE') expenses,
+              (SELECT sum(amount) FROM drawer_withdrawals WHERE club_id=sh.club_id AND shift_id=sh.id AND kind='COLLECTION') collected
             FROM shifts sh
             LEFT JOIN users u ON sh.opened_by_user_id = u.id
+            LEFT JOIN shift_closures c ON c.shift_id=sh.id AND c.club_id=sh.club_id
             WHERE sh.club_id = ?
               AND date(sh.opened_at, 'localtime') >= ? AND date(sh.opened_at, 'localtime') <= ?
             ORDER BY sh.opened_at DESC
@@ -3664,16 +3317,18 @@ function handleRequest(req, res) {
       const formattedShifts = shiftsQuery.map(sh => {
         const startCash = Number(sh.start_cash || 0);
         const endCash = Number(sh.end_cash || 0);
-        const sysCash = Number(sh.system_cash || 0);
-        const sysCard = Number(sh.system_card || 0);
-        const expectedCash = startCash + sysCash;
-        const diff = sh.is_closed ? (endCash - expectedCash) : 0;
+        const live=!sh.is_closed?drawer(db,sh):null;
+        const sysCash = live?.systemCash??Number(sh.system_cash || 0);
+        const sysCard = live?.systemCard??Number(sh.system_card || 0);
+        const expectedCash = sh.counted_expected??live?.expectedCash??(startCash + sysCash);
+        const diff = sh.counted_difference??(sh.is_closed ? (endCash - expectedCash) : 0);
         return {
           id: sh.id,
-          cashierName: sh.cashier_name || 'Admin',
+          cashierName: sh.cashier_name || 'Admin',closedBy:sh.closed_by_name,note:sh.closing_note,
           openedAt: sh.opened_at,
           closedAt: sh.closed_at,
           startCash,
+          expenses: Number(sh.expenses||0),collected: Number(sh.collected||0),
           systemCash: sysCash,
           systemCard: sysCard,
           endCash,
@@ -3965,7 +3620,7 @@ function onlineVipRate(start,zone){
 }
 const mobileOptions={db,getLicense:()=>LicenseManager.getSignedLicense(),getCloudUrl:()=>LicenseManager.cloudUrl,isOperational:()=>LicenseManager.isOperational()&&!CloudLicenseService.isBlocked(),localPort:PORT,
   bookingStaff:()=>bookingStaff(db),
-  nextBookingAlert:()=>nextBookingAlert(db),acknowledgeBookingAlert:id=>acknowledgeBookingAlert(db,id),
+  nextBookingAlert:()=>nextOwnerNotice(db)??nextBookingAlert(db),acknowledgeBookingAlert:id=>ackOwnerNotice(db,id)||acknowledgeBookingAlert(db,id),
   onlineBooking:()=>!updateProbation.pending&&onlineSettings(db,1).accepting,
   playerBooking:(player,body)=>{
     if(updateProbation.pending||ServerUpdater.applying)throw Object.assign(Error('Kassa yangilanmoqda.'),{statusCode:503});
@@ -3986,6 +3641,7 @@ server.listen(PORT, '0.0.0.0', () => {
   const verifying=updateProbation.pending;
   updateProbation.start(()=>{
   if(verifying){startOutageRecovery();initializeLicense();ServerUpdater.startPeriodicChecks();}
+  ProtocolDispatcher.onMaintenance=()=>{mobileAgent.requestSoon();broadcastAdminUpdate();};
   mobileAgent.start();
   mobileSnapshots.start();
   const lanIps = getLocalLanIps();

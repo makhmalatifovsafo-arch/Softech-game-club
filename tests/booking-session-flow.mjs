@@ -35,8 +35,7 @@ export async function checkBookingSessionFlow({api,databasePath}) {
       db.prepare('UPDATE computers SET zone_id=? WHERE id=?').run(room.body.zone.id,pcs.at(-1));
     }
     let seq=0;
-    async function create(pc=pcs[0],payment){
-      const start=Date.now()+3600000;
+    async function create(pc=pcs[0],payment,start=Date.now()+3600000){
       const response=await api('/api/bookings','POST',{requestId:'booking-http-create-'+(++seq),computerId:pc,
         customerName:'Test guest',startTime:new Date(start).toISOString(),endTime:new Date(start+3600000).toISOString(),payment});
       assert.equal(response.status,201,JSON.stringify(response.body));return response.body.booking;
@@ -64,10 +63,14 @@ export async function checkBookingSessionFlow({api,databasePath}) {
     assert.equal((await api('/api/bookings/'+b.id+'/check-in','POST',body)).body.sessionId,start.body.sessionId);
     assert.equal(db.prepare('SELECT count(*) n FROM transactions WHERE session_id=?').get(start.body.sessionId).n,1);
     // An ordinary extension cannot cross a newly reserved following interval.
-    const next=await create(pcs[0]);
-    db.prepare('UPDATE bookings SET start_time=?,end_time=?,no_show_at=? WHERE id=?').run(
-      new Date(Date.now()+61*60000).toISOString(),new Date(Date.now()+121*60000).toISOString(),new Date(Date.now()+71*60000).toISOString(),next.id);
     const before=db.prepare('SELECT * FROM sessions WHERE id=?').get(start.body.sessionId);
+    // Anchor both sides of the boundary to the persisted session, even if
+    // the test runner's wall clock changes between the two HTTP requests.
+    const end=Date.parse(before.ends_at);
+    const overlap=await api('/api/bookings','POST',{requestId:'booking-overlap-http',computerId:pcs[0],
+      customerName:'Test guest',startTime:new Date(end-60000).toISOString(),endTime:new Date(end+3600000).toISOString()});
+    assert.equal(overlap.status,409,JSON.stringify(overlap.body));
+    const next=await create(pcs[0],undefined,end+60000);
     assert.equal((await api('/api/sessions/'+start.body.sessionId+'/extend','POST',{additionalMinutes:30})).status,409);
     assert.equal(db.prepare('SELECT ends_at FROM sessions WHERE id=?').get(start.body.sessionId).ends_at,before.ends_at);
     // Existing checkout remains the sole billing path: 30 minutes game + 5000 bar = retained 10000.

@@ -161,7 +161,8 @@ export function reviewOnlineBooking(db,actor,input,now=Date.now(),vipRate){
       const groupId=seats.length>1?crypto.randomUUID():null;
       for(const seat of seats){
         const desk=checkOnlineDesk(db,clubId,seat.pc);
-        if(desk.pc_number!==seat.pc_number||desk.room!==seat.room)throw bookingError('Stol yoki xona o‘zgargan. Mijoz bilan bog‘laning.',409);
+        if(desk.pc_number!==seat.pc_number||desk.room!==seat.room||(seat.room_id!=null&&seat.room_id!==(desk.zone_id??0)))
+          throw bookingError('Stol yoki xona o‘zgargan. Mijoz bilan bog‘laning.',409);
         if(row.is_vip && !(vipRate?.(row.starts,desk.zone_id)>0))
           throw bookingError('VIP Postpaid bu vaqtda mavjud emas. Pul tushgan bo‘lsa mijoz bilan bog‘laning.',409);
         const b=writeReservation(db,actor,{computerId:seat.pc,customerName:row.name,customerPhone:row.phone,

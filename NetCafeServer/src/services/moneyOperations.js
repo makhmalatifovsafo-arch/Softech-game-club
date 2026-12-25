@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {requireOpenShift} from './cashControl.js';
 
 const fail = (message, statusCode = 409) => Object.assign(new Error(message), { statusCode });
 
@@ -44,6 +45,11 @@ export function runMoneyOperation(db, { clubId, actorId, operation, requestId, p
       }
     }
     startedNewWrite = true;
+    // A receipt can still be replayed after closing. Check new sales only.
+    if(['SESSION_BATCH_START','TOPUP','BAR_SALE','BOOKING_GROUP_START','CASHIER_SESSION_START','BOOKING_CHECK_IN','SESSION_EXTEND'].includes(operation)||
+       (operation==='BOOKING_MOVE'&&payload?.action==='start')||
+       (operation==='BOOKING_CREATE_FREE'&&payload?.payment?.amount>0)||
+       (operation==='BOOKING_ONLINE_REVIEW'&&payload?.action==='approve'))requireOpenShift(db,clubId);
     const result = write();
     if (keyed) {
       result.body = { ...result.body, requestId };
@@ -59,7 +65,7 @@ export function runMoneyOperation(db, { clubId, actorId, operation, requestId, p
     try { db.exec('ROLLBACK'); rolledBack = true; } catch {}
     // A read/parse failure may concern an already committed receipt. Only an
     // acknowledged rollback of a NEW write permits the UI to discard its ID.
-    if (startedNewWrite && rolledBack && (error.statusCode !== 409 || /^(BOOKING_|SESSION_|CASHIER_SESSION_)/.test(operation))) error.operationNotApplied = true;
+    if (startedNewWrite && rolledBack && (error.shiftRequired || error.statusCode !== 409 || /^(BOOKING_|SESSION_|CASHIER_SESSION_)/.test(operation))) error.operationNotApplied = true;
     throw error;
   }
 }

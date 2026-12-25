@@ -28,6 +28,10 @@
       <div class="stage-heading"><div><p class="eyebrow" id="stepKicker">01 / ZAL REJASI</p><h1 id="stepTitle" tabindex="-1">Klubingiz qanday joylashgan?</h1><p id="stepHint"></p></div><span class="draft-badge">QORALAMA</span></div>
       <p class="notice">Hozir qoralamani tayyorlaysiz. Sozlamalar oxirida “Saqlash va ishni boshlash” bosilganda qo‘llanadi.</p>
       <p class="source-notice" id="sourceNotice" hidden></p>
+      <div id="floorChanged" class="error-banner" role="status" hidden>
+        <span>Kassadagi xarita yoki tarif o‘zgardi. Qoralamangiz saqlanib turibdi. Uni amaldagi ma’lumot bilan almashtirishdan oldin nusxasini yuklab olishingiz mumkin.</span>
+        <div><button id="backupFloor">Qoralamani yuklab olish</button><button id="useLiveFloor">Kassadagi xaritani olish</button></div>
+      </div>
       <div id="saveError" class="error-banner" role="alert" hidden><span></span><div><button id="retrySave">Qayta saqlash</button><button id="downloadDraft">Qoralamani yuklab olish</button><button id="loadRemote" hidden>Serverdagi nusxani ochish</button></div></div>
       <section id="roomsStage" data-panel="rooms">
         <div class="workspace-grid">
@@ -44,6 +48,7 @@
             <div class="drawing-guide"><strong id="mapToolName">Tanlash</strong><span id="mapHint"></span></div>
             <div class="pen-actions" id="penActions" hidden>
               <span id="penCount" aria-live="polite"></span>
+              <label class="wall-lock"><input id="rightAngles" type="checkbox"> 90° devorlar</label>
               <button id="finishPolygon" class="primary">✓ Xonani tugatish</button>
               <button id="undoPoint">↶ Oxirgi nuqtani olish</button>
               <button id="cancelPolygon">Bekor qilish</button>
@@ -60,7 +65,8 @@
       </section>
       <section id="computersStage" data-panel="computers" hidden>
         <div class="pc-toolbar"><div><strong id="pcCount"></strong><p id="liveStatus" aria-live="polite">Clientlar tekshirilmoqda…</p></div><div class="tool-group"><button id="addComputer">+ Bitta PC</button><button id="refreshClients">↻ Aloqani tekshirish</button></div></div>
-        <div class="pc-add"><label class="field">Qaysi xonaga?<select id="addPcRoom"></select></label><label class="field quantity-field">Nechta qo‘shilsin?<input id="computerQuantity" type="number" min="1" max="500" value="1" inputmode="numeric"></label><button id="fillComputers" class="primary">Kompyuterlarni qo‘shish</button><small>Mavjud PC’lar saqlanadi. Son ro‘yxatga qarab avtomatik hisoblanadi.</small></div>
+        <div class="pc-add"><label class="field">Qaysi xonaga?<select id="addPcRoom"></select></label><label class="field quantity-field">Nechta qo‘shilsin?<input id="computerQuantity" type="number" min="1" max="500" value="1" inputmode="numeric"></label><button id="fillComputers" class="primary">Kompyuterlarni qo‘shish</button><button id="arrangeRoom" type="button">Qatorlab joylash</button><small id="roomSpace"></small></div>
+        <p id="pcPlacement" class="map-message" role="status" hidden></p>
         <div class="workspace-grid"><div><div class="map-card"><div class="toolbar"><strong>Kompyuterni xonaga joylashtiring</strong><div class="tool-group"><button data-map-view="selected">Xonaga yaqinlashish</button><button data-map-view="all">Butun zal</button></div></div><div class="map-host" id="pcMapHost"></div><p class="map-caption">PC’ni suring yoki xonasini yon tomondan tanlang. IP kiritish Windows tarmoq manzilini o‘zgartirmaydi.</p></div><div id="pcList" class="pc-list"></div></div><aside class="inspector"><div id="pcEditor"></div></aside></div>
       </section>
       <section id="tariffsStage" data-panel="tariffs" hidden>

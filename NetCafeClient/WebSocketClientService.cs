@@ -69,6 +69,7 @@ public partial class WebSocketClientService
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
     public event Action<string, string>? OnAdminMessage;
+    public event Action<string>? OnBarStatus;
 
     // ---- Events ----
     public event Action?                                       OnLockScreen;
@@ -86,16 +87,38 @@ public partial class WebSocketClientService
     public bool CanSelfClose { get; private set; }
     public event Action<string>?                               OnPowerCommand;       // SHUTDOWN | REBOOT | LOCK | UNLOCK
     public event Action<long?, string?>?                       OnForceClientUpdate;
+    public event Action<GameMenuPolicy>? OnGameMenu;
     public event Action<string, double, string, string>?       OnPcConfigReceived;   // zoneName, pricePerHour, formattedRate, qrToken
     public event Action<string, string>?                       OnEmergencyLockdown;  // reason, message (SaaS Remote Kill-Switch)
 
     // ---- Properties ----
+    public event Action<string>? OnHelpStatus;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string,(int Pc,string Server,long Next)> _maintenanceEvents=new();
+    public void ReportMaintenance()
+    {
+        var key=Guid.NewGuid().ToString("N");
+        _maintenanceEvents[key]=(PcNumber,_config.ServerUrl,0);
+        FlushMaintenance();
+    }
+    private void FlushMaintenance()
+    {
+        if(!IsConnected||_maintenanceEvents.IsEmpty)return;
+        var now=Environment.TickCount64;
+        foreach(var pair in _maintenanceEvents)
+        {
+            var pending=pair.Value;
+            if(pending.Pc!=PcNumber||pending.Server!=_config.ServerUrl){_maintenanceEvents.TryRemove(pair.Key,out _);continue;}
+            if(pending.Next>now||!_maintenanceEvents.TryUpdate(pair.Key,(pending.Pc,pending.Server,now+10000),pending))continue;
+            _=SendRawAsync(new{type="MAINTENANCE_STARTED",payload=new{eventId=pair.Key}});
+        }
+    }
     public bool   IsConnected     => _confirmed && _client?.State == WebSocketState.Open;
     public event Action<MemberSessionSummary>? OnMemberSessionEnded;
     private TaskCompletionSource<bool>? _logoutResponse;
     public event Action? OnDeviceLicenseRestored;
     private volatile bool _waitingForDeviceLicense;
     private volatile string? _activeSessionId;
+    internal bool HasActiveSession => !string.IsNullOrEmpty(_activeSessionId);
     private long _lastSessionAuthority;
     private TaskCompletionSource<JsonElement>? _accountResponse;
     private string? _accountRequestId;
@@ -219,7 +242,11 @@ public partial class WebSocketClientService
     // Public API
     // -----------------------------------------------------------------------
 
-    public void Start() => Task.Run(ConnectionLoop);
+    public void Start()
+    {
+        if(OnLinkChanged!=null) _ = Task.Run(MonitorLink);
+        _ = Task.Run(ConnectionLoop);
+    }
 
     public void Stop()
     {
@@ -291,6 +318,8 @@ public partial class WebSocketClientService
                 if (_confirmed) { retryDelay=2000; _failed=0; }
                 else _failed++;
                 _confirmed=false;
+                _hasDeskConfig=false;
+                _serverLock=false;
                 System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                 {
                     OnConnectionStatusChanged?.Invoke(false);
@@ -392,6 +421,7 @@ public partial class WebSocketClientService
                 };
 
                 await SendRawAsync(hb);
+                FlushMaintenance();
                 await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(_config.HeartbeatIntervalSeconds, 1, 5)), cancellationToken);
             }
             catch { break; }
@@ -430,7 +460,8 @@ public partial class WebSocketClientService
                 }
                 while (!result.EndOfMessage);
 
-                if (!_confirmed && Environment.TickCount64>=_handshakeDeadline) return;
+                if ((!_confirmed || (!_hasDeskConfig && !_serverLock && !HasActiveSession)) &&
+                    Environment.TickCount64>=_handshakeDeadline) return;
                 ProcessServerMessage(msgBuilder.ToString());
             }
             catch (OperationCanceledException) { return; }
@@ -474,7 +505,8 @@ public partial class WebSocketClientService
             if (!_confirmed && eventName=="HANDSHAKE_ACK" && data.TryGetProperty("pcNumber",out var name)
                 && DeskRecovery.Number(name.ToString())==PcNumber) ConfirmDesk(null);
             if (!_confirmed && eventName.ToUpperInvariant() is "START_SESSION" or "UNLOCK_SCREEN" or "POWER_COMMAND" or "UPDATE_TIME") return;
-            switch (eventName.ToUpperInvariant())
+            var command=eventName.ToUpperInvariant();
+            switch (command)
             {
                 case "KIOSK_POLICY":
                 {
@@ -505,12 +537,37 @@ public partial class WebSocketClientService
                     }
                     break;
                 }
+                case "HELP_STATUS":
+                    if(_confirmed && data.TryGetProperty("state",out var help))
+                        OnHelpStatus?.Invoke(help.GetString()??"");
+                    break;
+                case "MAINTENANCE_RECORDED":
+                    if(data.TryGetProperty("eventId",out var acceptedMaintenance)&&acceptedMaintenance.GetString() is string eventKey)
+                        _maintenanceEvents.TryRemove(eventKey,out _);
+                    break;
                 case "BAR_ORDER_RECEIVED":
-                    _barOrderResponse?.TrySetResult(true);
+                    if (data.TryGetProperty("requestId",out var ackId)&&ackId.GetString()==_barRetryId)
+                        _barOrderResponse?.TrySetResult(true);
                     break;
+                case "BAR_ORDER_CONFIRMED":
+                case "BAR_ORDER_PROGRESS":
                 case "BAR_ORDER_REJECTED":
-                    _barOrderResponse?.TrySetException(new InvalidOperationException(data.TryGetProperty("reason", out var barReason) ? barReason.GetString() : "Buyurtma rad etildi."));
+                {
+                    if(!data.TryGetProperty("orderId",out var orderId))
+                    {
+                        if(data.TryGetProperty("requestId",out var errorId)&&errorId.GetString()==_barRetryId)
+                            _barOrderResponse?.TrySetException(new InvalidOperationException(data.TryGetProperty("reason",out var error)?error.GetString():"Buyurtma rad etildi."));
+                        break;
+                    }
+                    string sid=ReadSessionId(data);
+                    if(string.IsNullOrEmpty(sid)||sid!=_activeSessionId||!data.TryGetProperty("message",out var statusText))break;
+                    var total=data.TryGetProperty("total",out var sum)&&sum.TryGetDouble(out var value)?$" · {value:N0} so‘m":"";
+                    string status=$"Bar #{orderId}{total}  —  {statusText.GetString()}";
+                    System.Windows.Application.Current?.Dispatcher.InvokeAsync(()=>{
+                        if(sid==_activeSessionId)OnBarStatus?.Invoke(status);
+                    });
                     break;
+                }
                 // ---- SaaS Remote Kill-Switch & Anti-Piracy Lockdown ----
                 case "SUPER_ADMIN_LOCKDOWN":
                 case "EMERGENCY_LOCKDOWN":
@@ -526,6 +583,7 @@ public partial class WebSocketClientService
 
                     System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                     {
+                        _serverLock = true;
                         _waitingForDeviceLicense = eventName == "EMERGENCY_LOCKDOWN" &&
                             reason is "HWID_MISMATCH" or "DEVICE_CHECK" or "LICENSE_RECOVERY";
                         OnEmergencyLockdown?.Invoke(reason, msg);
@@ -542,6 +600,7 @@ public partial class WebSocketClientService
                         deskNo == PcNumber && data.TryGetProperty("idle", out var idle) && idle.ValueKind == JsonValueKind.True)
                     {
                         _waitingForDeviceLicense = false;
+                        _serverLock = false;
                         System.Windows.Application.Current?.Dispatcher.Invoke(() => OnDeviceLicenseRestored?.Invoke());
                     }
                     break;
@@ -601,6 +660,7 @@ public partial class WebSocketClientService
                             return;
                         }
                         _activeSessionId = sessionId;
+                        _serverLock = false;
                         _waitingForDeviceLicense = false;
                         _lastSessionAuthority = authority;
                         CanSelfClose = data.TryGetProperty("canSelfClose", out var selfClose) && selfClose.ValueKind == JsonValueKind.True && remaining >= 0;
@@ -629,6 +689,7 @@ public partial class WebSocketClientService
                     System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                     {
                         _activeSessionId = sessionId;
+                        _serverLock = false;
                         _waitingForDeviceLicense = false;
                         _lastSessionAuthority = ReadSessionAuthority(data);
                         CanSelfClose = data.TryGetProperty("canSelfClose", out var selfClose) && selfClose.ValueKind == JsonValueKind.True;
@@ -653,6 +714,7 @@ public partial class WebSocketClientService
                 // ---- Balans Yangilanishi ----
                 case "CLIENT_BALANCE_UPDATE":
                 {
+                    if(data.TryGetProperty("sessionId",out _)&&ReadSessionId(data)!=_activeSessionId)break;
                     if ((data.TryGetProperty("currentBalance", out var b) || data.TryGetProperty("balance", out b)) && b.ValueKind == JsonValueKind.Number)
                     {
                         double bal = b.GetDouble();
@@ -757,35 +819,37 @@ public partial class WebSocketClientService
                     break;
                 }
 
-                // ---- BUG 3: Dynamic Pricing CONFIG_UPDATE ----
                 case "CONFIG_UPDATE":
                 case "PC_CONFIG":
                 case "ZONE_INFO_UPDATE":
-                {
-                    string zone = data.TryGetProperty("zoneName", out var zn) ? (zn.GetString() ?? "STANDARD") : "STANDARD";
-                    double price = data.TryGetProperty("pricePerHour", out var pph) && pph.ValueKind == JsonValueKind.Number ? pph.GetDouble() : 10000;
-                    string formatted = data.TryGetProperty("rateFormatted", out var rf) ? (rf.GetString() ?? $"{price:N0} UZS / soat".Replace(",", " ")) : $"{price:N0} UZS / soat".Replace(",", " ");
-                    string qr = data.TryGetProperty("qrToken", out var qt) ? (qt.GetString() ?? "") : "";
-
-                    System.Windows.Application.Current?.Dispatcher.Invoke(() =>
-                    {
-                        OnPcConfigReceived?.Invoke(zone, price, formatted, qr);
-                    });
-                    break;
-                }
-
-                // ---- Handshake ACK ----
                 case "HANDSHAKE_ACK":
                 {
-                    string zone = data.TryGetProperty("zoneName", out var zn) ? (zn.GetString() ?? "STANDARD") : "STANDARD";
-                    double price = data.TryGetProperty("pricePerHour", out var pph) && pph.ValueKind == JsonValueKind.Number ? pph.GetDouble() : 10000;
-                    string formatted = data.TryGetProperty("rateFormatted", out var rf) ? (rf.GetString() ?? $"{price:N0} UZS / soat".Replace(",", " ")) : $"{price:N0} UZS / soat".Replace(",", " ");
-                    string qr = data.TryGetProperty("qrToken", out var qt) ? (qt.GetString() ?? "") : "";
-
-                    System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+                    if(!_confirmed)return;
+                    if(data.TryGetProperty("pcNumber",out var deskName))
                     {
-                        OnPcConfigReceived?.Invoke(zone, price, formatted, qr);
-                    });
+                        // Cashiers may use a custom display name instead of PC-05.
+                        var label=deskName.ToString().Trim();
+                        if(System.Text.RegularExpressions.Regex.IsMatch(label,@"^(?:PC[- ]?)?[0-9]+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+                            && DeskRecovery.Number(label)!=PcNumber)return;
+                    }
+                    if(data.TryGetProperty("zoneName",out var zn) && zn.ValueKind==JsonValueKind.String &&
+                        !string.IsNullOrWhiteSpace(zn.GetString()) && data.TryGetProperty("pricePerHour",out var rate) &&
+                        rate.ValueKind==JsonValueKind.Number && rate.TryGetDouble(out var price) && double.IsFinite(price) && price>=0)
+                    {
+                        var zone=zn.GetString()!;
+                        var formatted=data.TryGetProperty("rateFormatted",out var rf) && rf.ValueKind==JsonValueKind.String && !string.IsNullOrWhiteSpace(rf.GetString())
+                            ? rf.GetString()! : $"{price:N0} UZS / soat".Replace(",", " ");
+                        var qr=data.TryGetProperty("qrToken",out var qt) && qt.ValueKind==JsonValueKind.String ? qt.GetString()! : "";
+                        System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+                        {
+                            if(_attempt!=_config || !IsConnected)return;
+                            _hasDeskConfig=true;
+                            if(command=="CONFIG_UPDATE"||command=="HANDSHAKE_ACK")
+                                OnGameMenu?.Invoke(GameMenuPolicy.Read(data));
+                            OnPcConfigReceived?.Invoke(zone,price,formatted,qr);
+                        });
+                    }
+                    if(command!="HANDSHAKE_ACK")break;
 
                     if (data.TryGetProperty("activeSession", out var act) && act.ValueKind == JsonValueKind.Object)
                     {
@@ -801,6 +865,7 @@ public partial class WebSocketClientService
                         System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                         {
                             _activeSessionId = sId;
+                            _serverLock = false;
                             _waitingForDeviceLicense = false;
                             OnStartSession?.Invoke(sId, rem, tr, cust, bal);
                         });
@@ -821,6 +886,7 @@ public partial class WebSocketClientService
 
     public async Task SendMemberLoginAsync(string username, string password, int durationMinutes)
     {
+        if(!IsLoginReady)return;
         var msg = new
         {
             type = "CLIENT_MEMBER_LOGIN",
@@ -859,6 +925,7 @@ public partial class WebSocketClientService
 
     public async Task SendQrRefreshRequestAsync()
     {
+        if(!IsLoginReady)return;
         var msg = new
         {
             type = "CLIENT_QR_REFRESH",
@@ -882,7 +949,9 @@ public partial class WebSocketClientService
     {
         string pType = string.IsNullOrWhiteSpace(paymentMethod) ? "ON_PC_SESSION" : paymentMethod;
         if (_barOrderResponse != null) throw new InvalidOperationException("Oldingi buyurtma javobi kutilmoqda.");
-        var fingerprint = JsonSerializer.Serialize(new { items, totalAmount, pType, note });
+        var sessionId=_activeSessionId;
+        if(!IsConnected||string.IsNullOrWhiteSpace(sessionId))throw new InvalidOperationException("Faol seans yoki kassa aloqasi yo‘q.");
+        var fingerprint = JsonSerializer.Serialize(new { sessionId,items, totalAmount, pType, note });
         if (_barRetryId == null || _barRetryBody != fingerprint) _barRetryId = Guid.NewGuid().ToString();
         _barRetryBody = fingerprint;
         var requestId = _barRetryId;
@@ -901,6 +970,7 @@ public partial class WebSocketClientService
             payload = new
             {
                 requestId,
+                sessionId,
                 pcNumber = _config.PcNumber,
                 workstationName = _config.PcNumber,
                 items,
@@ -915,10 +985,11 @@ public partial class WebSocketClientService
         _barOrderResponse = completion;
         try
         {
-            await SendRawAsync(msg);
+            if(!await SendRawAsync(msg))throw new InvalidOperationException("Kassa bilan aloqa yo‘q.");
             await completion.Task.WaitAsync(TimeSpan.FromSeconds(10));
             _barRetryId = null; _barRetryBody = null;
         }
+        catch(TimeoutException){throw new InvalidOperationException("Javob kelmadi. Qayta yuborishdan oldin kassirdan tekshiring.");}
         finally { _barOrderResponse = null; }
     }
 

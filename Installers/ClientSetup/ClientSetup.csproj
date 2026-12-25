@@ -18,6 +18,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../Shared/Updates/UninstallRegistration.cs" Link="Updates/UninstallRegistration.cs" />
     <Compile Include="../../Shared/Networking/ServerAddress.cs" Link="Networking/ServerAddress.cs" />
     <Compile Include="../../Shared/Security/EmergencyPassword.cs" Link="Security/EmergencyPassword.cs" />
     <EmbeddedResource Include="payload.zip">

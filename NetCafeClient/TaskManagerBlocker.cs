@@ -95,7 +95,7 @@ public static class TaskManagerBlocker
                     (RegistryValueKind)(int)(backup.GetValue(name + ".Kind") ?? (int)RegistryValueKind.DWord));
             else
             {
-                object? previous = key.GetValue(name);
+                object? previous = key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames);
                 var kind = previous == null ? RegistryValueKind.DWord : key.GetValueKind(name);
                 saved[name] = (previous, kind);
                 if (previous != null) backup.SetValue(name + ".Value", previous, kind);
@@ -112,22 +112,10 @@ public static class TaskManagerBlocker
 
     private static void RevertPolicies()
     {
-        // Restore the club's existing shell policies instead of forcing them all off.
-        foreach (var path in SavedPolicies)
-        {
-            try
-            {
-                using var key = Registry.CurrentUser.CreateSubKey(path.Key, writable: true);
-                if (key == null) continue;
-                foreach (var entry in path.Value)
-                {
-                    if (entry.Value.Value == null) key.DeleteValue(entry.Key, throwOnMissingValue: false);
-                    else key.SetValue(entry.Key, entry.Value.Value, entry.Value.Kind);
-                }
-                Registry.CurrentUser.DeleteSubKeyTree(BackupPath(path.Key), throwOnMissingSubKey: false);
-            }
-            catch (Exception ex) { Debug.WriteLine($"[Policies/Restore] {ex.Message}"); }
-        }
+        // Helper/test processes that never locked the desktop must not unlock it.
+        if(SavedPolicies.Count==0)return;
+        try { Softech.Security.KioskPolicyRecovery.Restore(Registry.CurrentUser); }
+        catch (Exception ex) { Debug.WriteLine($"[Policies/Restore] {ex.Message}"); }
         SavedPolicies.Clear();
     }
 
