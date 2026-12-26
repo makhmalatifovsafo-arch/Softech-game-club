@@ -196,13 +196,35 @@ try{
    await p.fill('#claim input','1234');await p.click('#claim button');
    await p.getByText('Tekshiruvda',{exact:true}).waitFor();
  }
+ // A cashier decision removes the pending request from the notification queue.
+ // Observe the mock Telegram delivery and its local ACK before approving.
+ async function waitForDelivery(check,label){
+   const end=Date.now()+8000;
+   while(!check()){
+     assert.ok(Date.now()<end,'Timed out waiting for '+label);
+     await new Promise(resolve=>setTimeout(resolve,40));
+   }
+ }
+ async function reviewLink(id){
+   const delivered=local.prepare('SELECT count(*) n FROM online_booking_alerts WHERE request_id=? AND delivered=1');
+   await waitForDelivery(()=>delivered.get(id).n===1,'staff notification #'+id);
+   const links=messages.filter(m=>m.chat_id==='123'&&m.text.includes('bankdan'))
+     .map(m=>new URL(m.reply_markup.inline_keyboard[0][0].web_app.url))
+     .filter(url=>url.searchParams.get('request')===String(id));
+   assert.equal(links.length,1);
+   const [url]=links;
+   assert.equal(url.searchParams.get('review'),'1');
+   assert.equal(url.pathname,'/play/');
+   return base+url.pathname+url.search;
+ }
  await order('pc-a');
- await staff.goto(base+'/play/?review=1&request=1');
+ await staff.goto(await reviewLink(1));
  await staff.fill('[name=ref]','BANK-111');await shot(staff,'review');
  await staff.click('[value=approve]');await staff.getByText('Navbat bo‘sh').waitFor();
  await p.click('#refresh');await p.getByText('Tasdiqlandi',{exact:true}).waitFor();
  await shot(p,'confirmed');
  await p.click('#home');await order('pc-b');
+ await reviewLink(2);
  await cash.click('[data-act=refresh]');
  await cash.getByRole('alert').waitFor();
  await cash.fill('[name=ref]','BANK-222');
@@ -227,7 +249,7 @@ try{
  assert.match(await p.innerText('#claim'),/20.000/);
  await p.fill('#claim input','2222');await p.click('#claim button');
  await p.getByText('Tekshiruvda',{exact:true}).waitFor();
- await staff.goto(base+'/play/?review=1&request=3');
+ await staff.goto(await reviewLink(3));
  await staff.fill('[name=ref]','BANK-333');
  assert.match(await staff.innerText('[data-review]'),/PC-03/);
  assert.match(await staff.innerText('[data-review]'),/PC-04/);
@@ -238,6 +260,8 @@ try{
  await p.click('#refresh');await p.getByText('Tasdiqlandi',{exact:true}).waitFor();
  assert.equal(local.prepare("SELECT COUNT(*) n FROM bookings WHERE group_id IS NOT NULL").get().n,2);
  assert.equal(local.prepare("SELECT SUM(amount) n FROM booking_funds WHERE channel='CARD'").get().n,40000);
+ const pending=local.prepare('SELECT count(*) n FROM online_booking_delivery');
+ await waitForDelivery(()=>pending.get().n===0&&messages.filter(m=>m.chat_id==='555').length>=3,'three customer decisions');
  const customer=messages.filter(m=>m.chat_id==='555'),reviews=messages.filter(m=>m.chat_id==='123'&&m.text.includes('bankdan'));
  assert.equal(reviews.length,3);
  assert.equal(customer.length,3);
