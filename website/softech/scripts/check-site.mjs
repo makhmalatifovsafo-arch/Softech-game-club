@@ -13,6 +13,8 @@ try {
  for(const width of [1440,768,390,320]){
   await page.setViewportSize({width,height:844});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`home overflow ${width}`);
+  assert.equal(await page.locator('.trial-flag strong').innerText(),(TRIAL_DAYS/7)+' HAFTA BEPUL!');
+  assert.ok(await page.locator('#get-trial').evaluate(el=>el.getBoundingClientRect().bottom<innerHeight));
  }
  await page.setViewportSize({width:1440,height:1000});
  assert.ok((await page.locator('.offer').innerText()).includes(TRIAL_DAYS+' kun'));
@@ -57,7 +59,9 @@ try {
  await page.locator('#prepare-order').click();assert.match(await page.locator('#order-draft').inputValue(),/Test <Club>/);assert.match(await page.locator('#order-draft').inputValue(),/18 ta/);assert.match(await page.locator('#order-status').innerText(),/Hali yuborilmadi/);
  // Simulate clipboard rejection and verify a usable manual-copy fallback.
  assert.match(await page.locator('#order-draft').inputValue(),/Instagram/);
- assert.match(await page.locator('#order-draft').inputValue(),/360 000 so‘m/);
+ assert.match(await page.locator('#order-draft').inputValue(),/14 kunlik bepul sinov/);
+ assert.doesNotMatch(await page.locator('#order-draft').inputValue(),/so‘m|Standard/);
+ assert.equal(await page.locator('.selection').isVisible(),false);
  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:()=>Promise.reject(Error('denied'))}}));
  await page.locator('#copy-order').click();assert.match(await page.locator('#order-status').innerText(),/qo‘lda nusxalab/);
  await page.locator('[name="pcs"]').fill('20');assert.equal(await page.locator('#order-result').isVisible(),false);
@@ -82,5 +86,10 @@ try {
  await page.emulateMedia({reducedMotion:'reduce'});await page.waitForTimeout(100);assert.equal(await page.locator('.cinema-scene[inert]').count(),0);
  const reduced=await browser.newPage({reducedMotion:'reduce',viewport:{width:390,height:844}});await reduced.goto(origin);assert.equal(await reduced.locator('.reveal-ready').count(),0);assert.equal(await reduced.locator('#cinema').evaluate(e=>e.classList.contains('cinema-motion')),false);await reduced.close();
  const nojs=await browser.newPage({javaScriptEnabled:false});await nojs.goto(origin);assert.equal(await nojs.locator('#prepare-order').isDisabled(),true);assert.equal(await nojs.locator('.cinema-scene').count(),4);await nojs.goto(origin+'/help/seans-ochish/');assert.equal(await nojs.locator('.help-step').count(),4);await nojs.close();
- assert.deepEqual(errors,[]);console.log('PASS responsive layouts, continuous scene animation, reverse scroll, chapter navigation and demo removal, form draft and clipboard fallback, edit invalidation, 7 help routes and all local links, search, reduced motion and no-JS content. No business requests sent.');
+ await page.goto(origin+'/');
+ await page.click('#get-trial');
+ assert.equal(new URL(page.url()).hash,'#order');
+ assert.equal(await page.locator('.trial-summary strong').innerText(),'0 so‘m');
+ assert.equal(await page.locator('[name=pcs]').inputValue(),'');
+ assert.deepEqual(errors,[]);console.log('PASS two-week free trial, responsive layouts, continuous scene animation, reverse scroll, chapter navigation and demo removal, form draft and clipboard fallback, edit invalidation, 7 help routes and all local links, search, reduced motion and no-JS content. No business requests sent.');
 }finally{await browser.close();}

@@ -12,6 +12,7 @@ const byId=id=>document.getElementById(id);
 const seats=byId('seats'), pcs=orderForm.elements.pcs;
 const money=value=>String(value).replace(/\B(?=(\d{3})+(?!\d))/g,' ')+' so‘m';
 const pricing=byId('pricing');
+let includeQuote=false;
 const source=new Map([['instagram','Instagram'],['telegram','Telegram']]).get(new URLSearchParams(location.search).get('utm_source'));
 function resetDraft(){
   result.hidden=true;
@@ -36,13 +37,14 @@ function refresh(){
   byId('total').textContent=q?money(q.amount):'1 dan 10 000 gacha butun PC sonini kiriting.';
   byId('average').textContent=q?(q.months===1?'1 oylik jami to‘lov':q.months+' oy uchun jami · Oyiga '+money(q.amount/q.months)):'';
   byId('saving').textContent=q?.discount?q.discount+'% chegirma bilan '+money(q.gross-q.amount)+' tejaysiz.':'';
-  byId('chosen').textContent=q?q.name+' · '+q.months+' oy · '+money(q.amount):'';
-  orderForm.querySelector('.selection').hidden=!q;
+  byId('chosen').textContent=q&&includeQuote?'Sinovdan keyin: '+q.name+' · '+q.months+' oy · '+money(q.amount):'';
+  orderForm.querySelector('.selection').hidden=!q||!includeQuote;
   for(const button of pricing.querySelectorAll('[data-step]')){
     button.disabled=!!q && (button.dataset.step==='1'?q.count===10000:q.count===1);
   }
 }
 function syncCount(){
+  includeQuote=true;
   pcs.value=seats.value;
   resetDraft();
   refresh();
@@ -55,7 +57,8 @@ for(const button of pricing.querySelectorAll('[data-step]')){
   });
 }
 byId('use-quote').addEventListener('click',event=>{
-  if(!seats.reportValidity())event.preventDefault();
+  if(!seats.reportValidity())return event.preventDefault();
+  syncCount();
 });
 orderForm.addEventListener('input',event=>{
   resetDraft();
@@ -79,10 +82,10 @@ orderForm.addEventListener('submit',event=>{
     return;
   }
   draft.value=[
-    'Assalomu alaykum! Softech dasturini 14 kun sinab ko‘rmoqchiman. Namoyish vaqtini kelishsak.',
+    'Assalomu alaykum! Klubim uchun Softech Business’ning 14 kunlik bepul sinovini olmoqchiman.',
     'Klub: '+field('club'),'Shahar: '+field('city'),'Kompyuterlar: '+q.count+' ta',
-    'Qiziqtirgan tarif: '+q.name+', '+q.months+' oy'+(q.discount?' ('+q.discount+'% chegirma)':''),
-    'Obuna hisob-kitobi: '+money(q.amount),
+    includeQuote?'Sinovdan keyin qiziqtirgan tarif: '+q.name+', '+q.months+' oy'+(q.discount?' ('+q.discount+'% chegirma)':''):'',
+    includeQuote?'Obuna hisob-kitobi: '+money(q.amount):'',
     phone?'Telefon: '+phone:'',field('note')?'Izoh: '+field('note'):'',
     source?'Softech haqida '+source+' orqali bildim.':''
   ].filter(Boolean).join('\n');
@@ -101,5 +104,5 @@ byId('copy-order').addEventListener('click',async()=>{
     status.textContent='Avtomatik nusxalash imkoni bo‘lmadi. Belgilangan matnni qo‘lda nusxalab, Telegramda yuboring.';
   }
 });
-syncCount();
+refresh();
 byId('prepare-order').disabled=false;

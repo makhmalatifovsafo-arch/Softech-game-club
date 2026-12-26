@@ -3,6 +3,27 @@
 .offer{font-size:14px;color:#eee;font-weight:600}
 .offer b,.pricing h2 span,.booking h2 span{color:var(--lime)}
 .offer span{margin:0 6px}
+.trial-flag{display:inline-flex;align-items:center;gap:18px;margin:0 0 22px}
+.trial-flag strong{position:relative;background:var(--lime);color:#090a0c;padding:7px 39px 9px 18px;font:800 clamp(27px,2.5vw,38px)/1 var(--display);clip-path:polygon(0 0,100% 0,calc(100% - 13px) 100%,0 100%)}
+.trial-flag strong::after{content:"";position:absolute;right:18px;top:0;bottom:0;width:5px;background:#090a0c;box-shadow:9px 0 #090a0c;transform:skew(-14deg)}
+.trial-flag span{font:800 11px/1.55 var(--font);letter-spacing:1.3px;color:#e0e1e6}
+.trial-flag:focus-visible{outline:2px solid white;outline-offset:5px}
+.hero .offer{font-size:14px;color:#c4c6ce}
+.hero .hero-actions{margin-bottom:18px}
+.order-copy h2 span,.trial-summary strong{color:var(--lime)}
+.trial-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px;border-bottom:1px solid #404249;padding-bottom:16px;font-size:15px}
+.trial-summary strong{white-space:nowrap;font:700 30px var(--display)}
+@media(min-width:801px){.hero{padding-top:53px}.hero h1{font-size:clamp(70px,7.3vw,106px)}}
+@media(max-width:510px){
+  .hero .hero-actions{gap:15px}
+  .hero .offer{font-size:12px}
+  .trial-flag{gap:9px;margin-bottom:21px}
+  .trial-flag strong{font-size:clamp(22px,6.6vw,29px);padding:7px 31px 8px 10px}
+  .trial-flag span{font-size:clamp(8px,2vw,10px);letter-spacing:.5px}
+  .trial-summary{font-size:13px}
+  .trial-summary strong{font-size:25px}
+}
+@media(max-width:370px){.hero .hero-actions{gap:10px}.hero .hero-watch{font-size:10px}.hero .hero-watch .play{display:none}}
 .price-header,.price-layout,.booking{display:grid;grid-template-columns:minmax(0,1.46fr) minmax(0,1fr);gap:5%;align-items:center}
 .price-header{margin-bottom:42px}
 .price-header>p,.booking p:not(.eyebrow){color:#b6b7be;font-size:15px;line-height:1.65;max-width:440px}
