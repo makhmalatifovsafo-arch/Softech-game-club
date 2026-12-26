@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 namespace Softech.Remove;
 
-internal sealed record Result(string? Backup, int Preserved, List<string> Warnings);
+internal sealed record Result(string? Backup, int Preserved, List<string> Warnings, bool PlayerRestored=false);
 
 internal sealed partial class Removal(Installation app)
 {
@@ -21,7 +21,7 @@ internal sealed partial class Removal(Installation app)
 
     public void Authorize(string password)
     {
-        if(!app.Server && guard.Authenticate(app.PathOf("config.json"),password) is string error)
+        if(!app.Server && guard.Authenticate(PlayerShell.ConfigPath(app.Root),password) is string error)
             throw new UnauthorizedAccessException(error);
     }
 
@@ -83,6 +83,7 @@ internal sealed partial class Removal(Installation app)
             throw new IOException("Dastur yangilangan. Oynani qayta oching.");
         int kept=0;
         var files=current.OwnedFiles(_=>kept++);
+        var shell=app.Server?null:PlayerShellRecovery.Open(app.Root);
         using var clientLock=app.Server?null:CloseClient(password,progress);
         var warnings=new List<string>();
         string? backup=null;
@@ -116,17 +117,16 @@ internal sealed partial class Removal(Installation app)
             progress.Report("Softech o‘chirilyapti…");
             using(var stage=new RemovalStage(app))
             {
-                // Move the entry point first so another login cannot start mid-removal.
-                stage.Move(files.OrderByDescending(path=>path==app.Main));
+                if(app.Server)stage.Move(files.OrderByDescending(path=>path==app.Main));
+                else
+                {
+                    progress.Report("Windows ish stoli va o‘yinchi sozlamalari tiklanyapti…");
+                    StageClient(stage,files,shell,()=>RestoreClientAndRemoveTasks(shell!=null));
+                }
                 if(service)
                 {
                     if(!ServerService.Installed(app.Root))throw new IOException("Xizmat manzili o‘zgardi.");
                     ServerService.Command("delete",ServerService.Name);
-                }
-                else if(!app.Server)
-                {
-                    progress.Report("Windows sozlamalari tiklanyapti…");
-                    RestoreClientAndRemoveTasks();
                 }
                 stage.Commit();
                 restart=false;
@@ -141,7 +141,12 @@ internal sealed partial class Removal(Installation app)
             }
             throw;
         }
-        return Cleanup(backup,kept,warnings);
+        if(shell!=null)
+        {
+            try{shell.Complete();}
+            catch{warnings.Add("Softech Shell o‘rnatish qaydi");}
+        }
+        return Cleanup(backup,kept,warnings) with { PlayerRestored=shell!=null };
     }
 
     private Result Cleanup(string? backup,int kept,List<string> warnings)
@@ -165,7 +170,19 @@ internal sealed partial class Removal(Installation app)
         return new Result(backup,kept,warnings);
     }
 
-    private void RestoreClientAndRemoveTasks()
+    internal void StageClient(RemovalStage stage,IEnumerable<string> files,PlayerShellRecovery? shell,Action restoreStartup)
+    {
+        if(app.Server)throw new InvalidOperationException();
+        // Dispose rolls file moves back on exceptions but cannot run on power
+        // loss. Make the next logon independent of the EXE before the first move.
+        shell?.Restore();
+        restoreStartup();
+        app.RequireClosed();
+        shell?.Verify();
+        stage.Move(files.OrderByDescending(path=>path==app.Main));
+    }
+
+    private void RestoreClientAndRemoveTasks(bool player)
     {
         dynamic scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")!)!;
         scheduler.Connect();
@@ -188,7 +205,7 @@ internal sealed partial class Removal(Installation app)
                 ?? throw new IOException("Klient o‘rnatilgan Windows hisobiga kiring va qayta urining. Sozlamalar hali tiklanmadi.");
             KioskPolicyRecovery.Restore(profile);
         }
-        KioskPolicyRecovery.Restore(Registry.CurrentUser);
+        if(!player)KioskPolicyRecovery.Restore(Registry.CurrentUser);
         foreach(var name in names)folder.DeleteTask(name,0);
     }
 

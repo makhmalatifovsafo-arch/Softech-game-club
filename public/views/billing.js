@@ -37,35 +37,33 @@ export async function fetchBillingData() {
     return;
   }
 
-  billingState.isLoading = true;
-  try {
-    const [summaryRes, clubsRes] = await Promise.all([
-      fetch('/api/billing/summary', { headers: { 'Authorization': `Bearer ${token}` } }),
-      fetch('/api/billing/clubs', { headers: { 'Authorization': `Bearer ${token}` } })
-    ]);
-
-    if (summaryRes.status === 401 || clubsRes.status === 401) {
-      if (window.showAuthModal) window.showAuthModal();
-      return;
-    }
-
-    if(!summaryRes.ok||!clubsRes.ok)throw new Error('Billing API xatosi.');
-    const summaryData = await summaryRes.json();
-    const clubsData = await clubsRes.json();
-
-    if (summaryData.success && summaryData.summary) {
-      billingState.summary = summaryData.summary;
-    }
-    if (clubsData.success && Array.isArray(clubsData.clubs)) {
-      billingState.clubs = clubsData.clubs;
-    }
-  } catch (err) {
-    console.error('❌ [Billing] Ma\'lumotlarni yuklashda xatolik:', err);
-    showBillingToast("Billing ma'lumotlarini yuklab bo'lmadi");
-  } finally {
-    billingState.isLoading = false;
+  const app=window.cockpit,target=app?.view;
+  const seq=billingState.request=(billingState.request||0)+1;
+  const current=()=>seq===billingState.request&&(!app||app.active(target));
+  const read=async key=>{
+    const res=await fetch('/api/billing/'+key,{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(15000)});
+    if(res.status===401&&current())window.showAuthModal?.();
+    if(!res.ok)throw Error();
+    const data=await res.json();if(!data.success)throw Error();
+    return data;
+  };
+  try{
+    const data=await read('summary');
+    if(!current())return false;
+    const list=Array.isArray(data.clubs)?data:await read('clubs');
+    if(!current())return false;
+    if(!data.summary?.statusCounts||!Array.isArray(list.clubs))throw Error();
+    billingState.summary=data.summary;
+    billingState.clubs=list.clubs;
+    app?.stamp(true);
+    return true;
+  }catch{
+    if(current())app?.failure('Obuna va to‘lovlar olinmadi.');
+    return false;
   }
 }
+
+const html=value=>String(value??'—').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 
 // ============================================================================
 // 2. UI RENDER SUB-COMPONENTS
@@ -87,7 +85,7 @@ function renderBillingKpiCards() {
 
         <div class="flex items-center justify-between">
           <span class="text-[10px] uppercase font-mono font-bold text-sky-400 tracking-wider">
-            SaaS Oylik Obuna Prognozi (MRR)
+            Faol obunalar · oylik prognoz
           </span>
           <span class="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-sky-500/20 text-sky-300">
             ${sum.totalClubs} ta filial
@@ -121,7 +119,7 @@ function renderBillingKpiCards() {
           </div>
           <div class="mt-2">
             <div class="text-base font-black font-mono text-emerald-400">${sum.statusCounts.green} ta</div>
-            <div class="text-[9px] text-zinc-400 font-medium">To'lov qilingan</div>
+            <div class="text-[9px] text-zinc-400 font-medium">Muddati bor</div>
           </div>
         </button>
 
@@ -164,21 +162,39 @@ function renderBillingKpiCards() {
 /**
  * 2. Alohida Klub Obunasi Kartochkasi
  */
+const money=n=>Number(n).toLocaleString('ru-RU')+' so‘m';
+const planName=p=>({STANDARD:'Standard',BUSINESS:'Business',TRIAL:'14 kun sinov'}[p]||'Avvalgi shartlar');
+function dateText(iso){
+  return Number.isFinite(Date.parse(iso))?new Date(iso).toLocaleDateString('ru-RU',{timeZone:'Asia/Tashkent'}):'—';
+}
+function paymentHistory(club){
+  if(!club.history?.length)return '<p class="text-xs text-zinc-400">To‘lovlar hali qayd etilmagan</p>';
+  return `<details class="text-xs text-zinc-300">
+    <summary class="cursor-pointer py-2 text-sky-400">To‘lovlar · ${club.history.length} ta · Jami ${money(club.totalPaid)}</summary>
+    <div class="space-y-2 overflow-y-auto" style="max-height:220px">${club.history.map(p=>`
+      <div class="border-t border-zinc-800 pt-2">
+        <b class="text-white">${money(p.amount)}</b> · ${dateText(p.date)} · ${html(p.method)}
+        <p>${planName(p.plan)} · ${Number(p.months)} oy ${p.seats?' · '+Number(p.seats)+' PC':''} ${p.discount?' · −'+Number(p.discount)+'%':''}</p>
+        <p class="text-zinc-400">${dateText(Date.parse(p.from)>Date.parse(p.date)?p.from:p.date)} → ${dateText(p.to)}</p>
+      </div>`).join('')}</div></details>`;
+}
+
 function renderClubBillingCard(club) {
+  const phone=String(club.ownerPhone||'').replace(/\D/g,'');
   const lic = club.licenseStatus;
-  const perpetual = Number(club.id)===22 && Date.parse(club.licenseExpiresAt)===Date.parse('9999-12-31T00:00:00Z');
+  const perpetual = Date.parse(club.licenseExpiresAt)>=Date.parse('9999-12-31T00:00:00Z');
   const tariff = club.tariff;
   const isPerPc = tariff.type === 'PER_PC';
 
   // Litsenziya holati badgesi
   let statusBadge = '';
-  if (perpetual) {
+  if (perpetual&&lic.code!=='RED') {
     statusBadge = '<span class="text-emerald-400">Muddatsiz</span>';
   } else if (lic.code === 'GREEN') {
     statusBadge = `
       <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-        <span>To'lov qilingan (${lic.daysLeft} kun)</span>
+        <span>Faol · ${Number(lic.daysLeft)} kun</span>
       </span>
     `;
   } else if (lic.code === 'YELLOW') {
@@ -203,13 +219,13 @@ function renderClubBillingCard(club) {
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0">
           <div class="flex items-center gap-2">
-            <h3 class="font-bold text-sm text-white tracking-tight truncate">${club.name}</h3>
+            <h3 class="font-bold text-sm text-white tracking-tight truncate">${html(club.name)}</h3>
             <span class="px-1.5 py-0.5 rounded text-[9px] font-medium bg-zinc-800 text-sky-300">
-              📍 ${club.city}
+              📍 ${html(club.city)}
             </span>
           </div>
           <p class="text-[11px] text-zinc-400 mt-0.5 truncate">
-            Rahbar: <strong class="text-zinc-300 font-medium">${club.ownerName}</strong> • ${club.ownerPhone}
+            Rahbar: <strong class="text-zinc-300 font-medium">${html(club.ownerName)}</strong> • ${html(club.ownerPhone)}
           </p>
         </div>
         <div class="flex-shrink-0">
@@ -222,51 +238,39 @@ function renderClubBillingCard(club) {
         <div class="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-300 flex items-center justify-between">
           <span class="flex items-center gap-1.5">
             <span>⚠️</span>
-            <span>Kassa ekraniga eslatma yuborilmoqda</span>
+            <span>Obuna muddati tugayapti</span>
           </span>
-          <a href="https://t.me/+${club.ownerPhone.replace(/[^\d]/g, '')}" target="_blank" class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[10px] font-bold">
+          ${phone?`<a href="https://t.me/+${phone}" target="_blank" class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[10px] font-bold">
             Eslatish ➔
-          </a>
+          </a>`:''}
         </div>
       ` : ''}
 
-      <!-- Tariff & Rate Details -->
-      <div class="p-3 rounded-xl bg-zinc-900/70 border border-zinc-800/60 flex items-center justify-between">
-        <div>
-          <div class="text-[10px] uppercase font-bold text-zinc-500 tracking-wider">Tarif Rejasi</div>
-          <div class="text-xs font-bold text-white mt-0.5 flex items-center gap-1.5">
-            <span class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-sky-500/10 text-sky-400 border border-sky-500/20">
-              ${isPerPc ? 'HAR BIR PC' : 'QAT\'IY OBL'}
-            </span>
-            <span>${isPerPc ? `${(tariff.pricePerPc || 20000).toLocaleString()} UZS / PC` : 'Fiks Obuna'}</span>
-          </div>
-          <div class="text-[10px] text-zinc-400 mt-0.5 font-mono">
-            ${isPerPc ? `${club.totalWorkstations} PC × ${(tariff.pricePerPc || 20000).toLocaleString()} UZS` : 'Oylik qat\'iy narx'}
-          </div>
+      <section class="p-3 rounded-xl bg-zinc-900/70 border border-zinc-800 text-xs space-y-2">
+        <div class="flex justify-between gap-2">
+          <strong class="text-sky-400">${perpetual?'Muddatsiz':planName(club.plan)}</strong>
+          <strong class="text-emerald-400">${perpetual||club.plan==='TRIAL'?'Bepul':money(tariff.monthlyFee)+' / oy'}</strong>
         </div>
-
-        <div class="text-right">
-          <div class="text-[10px] uppercase font-bold text-zinc-500 tracking-wider">Oylik To'lov</div>
-          <div class="text-sm font-black font-mono text-emerald-400 mt-0.5">
-            ${(tariff.monthlyFee || 0).toLocaleString()} <span class="text-[9px] font-normal text-zinc-400">UZS/oy</span>
-          </div>
-          <button 
-            type="button" 
-            onclick="openTariffEditModal(${club.id})" 
-            class="text-[10px] text-sky-400 hover:text-sky-300 underline mt-0.5"
-          >
-            Tarifni o'zgartirish
-          </button>
-        </div>
-      </div>
+        <p class="text-zinc-300">Litsenziya · ${Number(club.totalWorkstations)} PC ${!perpetual&&club.plan!=='TRIAL'?(isPerPc?' × '+money(tariff.pricePerPc):' · Qat’iy narx'):''}</p>
+        ${club.actualPcs!=null?`<p class="text-zinc-400">Ro‘yxatda ${Number(club.actualPcs)} PC · Onlayn ${club.onlinePcs??'—'}</p>`:''}
+        ${!club.plan&&!perpetual?`<button type="button" onclick="openTariffEditModal(${club.id})" class="text-sky-400 underline">Tarifni o‘zgartirish</button>`:''}
+        ${club.plan==='TRIAL'&&club.offers?.length?`<details><summary class="cursor-pointer text-sky-400">PC sonini tuzatish</summary>
+          <form onsubmit="saveTrialSeats(event,${Number(club.id)})" class="mt-2 space-y-2">
+            <p>Faqat birinchi to‘lovgacha. Limitni kamaytirsangiz, ortiqcha PC ulana olmasligi mumkin.</p>
+            <label>Klient PC <input required type="number" name="seats" min="1" max="10000" value="${Number(club.totalWorkstations)}" class="p-2 w-24 rounded-xl bg-zinc-800 text-white"></label>
+            <button type="submit" class="rounded-xl bg-sky-400 text-black p-2">Saqlash</button>
+          </form>
+        </details>`:''}
+        ${paymentHistory(club)}
+      </section>
 
       <!-- Expiration Date & Actions -->
       <div class="pt-2 border-t border-zinc-800/80 flex items-center justify-between">
         <div class="text-[10px] text-zinc-400 font-mono">
-          Amal qilish muddati: <strong class="text-zinc-200">${perpetual ? 'Muddatsiz' : club.licenseExpiresAt ? club.licenseExpiresAt.slice(0, 10) : '2026-12-31'}</strong>
+          Amal qilish muddati: <strong class="text-zinc-200">${perpetual ? 'Muddatsiz' : dateText(club.licenseExpiresAt)}</strong>
         </div>
 
-        <!-- [To'lov Kiritish] Tugmasi -->
+        ${perpetual||['BLOCKED','SUSPENDED','PENDING'].includes(club.status)||(club.plan&&!club.offers?.length)?'':`<!-- [To'lov Kiritish] Tugmasi -->
         <button 
           type="button" 
           onclick="openPaymentModal(${club.id})" 
@@ -274,7 +278,7 @@ function renderClubBillingCard(club) {
         >
           <span>💳</span>
           <span>To'lov kiritish</span>
-        </button>
+        </button>`}
       </div>
     </div>
   `;
@@ -283,11 +287,47 @@ function renderClubBillingCard(club) {
 /**
  * 3. To'lov Qabul Qilish Modali (Payment Acceptance Sheet)
  */
+function planPicker(club) {
+  const first=club.offers[0].terms[0];
+  return `<div class="space-y-3 text-xs text-zinc-300">
+    <label class="block">Tarif · ${first.seats} ta klient PC
+      <select id="inputPlan" onchange="updatePlanQuote()" class="block w-full p-3 bg-zinc-800 text-white rounded-xl mt-1">
+        ${club.offers.map(o=>`<option value="${html(o.plan)}">${html(o.name)} · ${money(o.price)} / PC</option>`).join('')}
+      </select>
+    </label>
+    <p id="planFeatures"></p>
+    <label class="block">Obuna muddati
+      <select id="inputPaymentMonths" onchange="updatePlanQuote()" class="block w-full p-3 bg-zinc-800 text-white rounded-xl mt-1">
+        ${club.offers[0].terms.map(o=>`<option value="${o.months}">${o.months} oy · ${o.days} kun ${o.discount?' · −'+o.discount+'%':''}</option>`).join('')}
+      </select>
+    </label>
+    <input type="hidden" id="inputPaymentAmount" value="${first.amount}">
+    <div class="rounded-xl bg-zinc-900 p-3 space-y-1">
+      <div id="planFormula"></div><strong id="planTotal" class="block text-lg text-emerald-400"></strong>
+      <div id="planEnd"></div>
+    </div>
+    <p>${club.plan==='TRIAL'?'Tanlangan tarif darhol ishlaydi. Qolgan sinov kunlari saqlanadi.':'Faol obuna davomida faqat shu tarifni uzaytirish mumkin.'}</p>
+    <p class="text-zinc-400">Premium · 45 000 so‘m / PC · Hali sotuvda yo‘q</p>
+  </div>`;
+}
+window.updatePlanQuote=function(){
+  const club=billingState.selectedClubForPayment;
+  const plan=document.getElementById('inputPlan')?.value;
+  const t=club?.offers?.find(o=>o.plan===plan)?.terms.find(o=>o.months===Number(document.getElementById('inputPaymentMonths').value));
+  if(!t)return;
+  document.getElementById('paymentVerified').checked=false;
+  document.getElementById('paymentMessage').textContent='';
+  document.getElementById('inputPaymentAmount').value=t.amount;
+  document.getElementById('planFeatures').textContent=plan==='BUSINESS'?'Standard, mobil boshqaruv, Telegram va QR orqali bron, egasiga xabarlar.':'Kassa, VIP, tariflar, o‘yinlar, bar va asosiy hisobotlar. Mobil boshqaruv va Telegram bronlari o‘chadi.';
+  document.getElementById('planFormula').textContent=`${t.seats} PC × ${money(t.price)} × ${t.months} oy`+(t.discount?' − '+money(t.gross-t.amount):'');
+  document.getElementById('planTotal').textContent=money(t.amount);
+  document.getElementById('planEnd').textContent='Yangi muddat · '+dateText(new Date(Math.max(Date.now(),Date.parse(club.licenseExpiresAt))+t.days*86400000).toISOString());
+};
 function renderPaymentModal() {
   const club = billingState.selectedClubForPayment;
   if (!club) return '';
 
-  const monthlyFee = club.tariff?.monthlyFee || 400000;
+  const monthlyFee = Number(club.tariff?.monthlyFee??0);
 
   return `
     <div id="paymentModalContainer" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in">
@@ -301,7 +341,7 @@ function renderPaymentModal() {
             <h3 class="text-sm font-extrabold text-white tracking-tight flex items-center gap-2">
               <span>💳 To'lov Qabul Qilish</span>
             </h3>
-            <p class="text-xs text-sky-400 font-mono mt-0.5 truncate">${club.name}</p>
+            <p class="text-xs text-sky-400 font-mono mt-0.5 truncate">${html(club.name)}</p>
           </div>
           <button type="button" onclick="closePaymentModal()" class="w-7 h-7 rounded-full bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center transition">
             ✕
@@ -309,7 +349,7 @@ function renderPaymentModal() {
         </div>
 
         <form onsubmit="handleRecordPaymentSubmit(event)" class="space-y-3.5">
-          <!-- 1. Summa Inputi -->
+          ${club.plan?planPicker(club):`          <!-- 1. Summa Inputi -->
           <div>
             <label class="block text-[11px] font-semibold text-zinc-300 mb-1">
               To'lov Summasi (UZS):
@@ -332,6 +372,7 @@ function renderPaymentModal() {
             </p>
           </div>
 
+`}
           <!-- 2. To'lov Turi (Payment Method) -->
           <div>
             <label class="block text-[11px] font-semibold text-zinc-300 mb-1">
@@ -354,7 +395,7 @@ function renderPaymentModal() {
             <input type="hidden" id="inputPaymentMethod" value="CLICK" />
           </div>
 
-          <!-- 3. Uzaytirish Muddati (Months Added) -->
+          ${club.plan?'':`          <!-- 3. Uzaytirish Muddati (Months Added) -->
           <div>
             <label class="block text-[11px] font-semibold text-zinc-300 mb-1">
               Litsenziyani Uzaytirish:
@@ -373,6 +414,7 @@ function renderPaymentModal() {
             <input type="hidden" id="inputPaymentMonths" value="1" />
           </div>
 
+`}
           <!-- 4. Izoh / Eslatma -->
           <div>
             <label class="block text-[11px] font-semibold text-zinc-300 mb-1">
@@ -386,6 +428,8 @@ function renderPaymentModal() {
             />
           </div>
 
+          ${club.plan?`<label class="flex gap-2 text-xs text-zinc-300"><input id="paymentVerified" type="checkbox" required> To‘lov tushganini tekshirdim. Bu amal pul yechmaydi.</label>`:''}
+          <div id="paymentMessage" role="status" class="text-xs text-amber-300"></div>
           <!-- Submit Action -->
           <div class="pt-2">
             <button 
@@ -393,7 +437,7 @@ function renderPaymentModal() {
               class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-500 to-sky-600 hover:from-emerald-600 hover:to-sky-700 active:scale-98 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition"
             >
               <span>✓</span>
-              <span>To'lovni Tasdiqlash va Litsenziyani Ochish</span>
+              <span>To‘lovni qayd etish</span>
             </button>
           </div>
         </form>
@@ -410,8 +454,8 @@ function renderTariffModal() {
   if (!club) return '';
 
   const isPerPc = (club.tariff?.type || 'PER_PC') === 'PER_PC';
-  const pricePerPc = club.tariff?.pricePerPc || 20000;
-  const fixedPrice = club.tariff?.fixedPrice || 500000;
+  const pricePerPc = club.tariff?.pricePerPc ?? 20000;
+  const fixedPrice = club.tariff?.fixedPrice ?? 500000;
 
   return `
     <div id="tariffModalContainer" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in">
@@ -419,7 +463,7 @@ function renderTariffModal() {
         <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
           <div>
             <h3 class="text-sm font-bold text-white tracking-tight">Tarif Rejasini O'zgartirish</h3>
-            <p class="text-xs text-sky-400 font-mono mt-0.5">${club.name}</p>
+            <p class="text-xs text-sky-400 font-mono mt-0.5">${html(club.name)}</p>
           </div>
           <button type="button" onclick="closeTariffEditModal()" class="text-zinc-400 hover:text-white text-sm">✕</button>
         </div>
@@ -470,12 +514,14 @@ function renderTariffModal() {
 // ============================================================================
 
 export function renderBillingView() {
+  if(window.cockpit&&window.cockpit.view?.name!=='finance')return;
   const container = document.getElementById('dashboardContent');
   if (!container) return;
 
   const filter = billingState.activeFilter;
   let clubsToDisplay = [...billingState.clubs];
 
+  const query=billingState.search||'';
   if (filter !== 'ALL') {
     clubsToDisplay = clubsToDisplay.filter(c => c.licenseStatus?.code === filter);
   }
@@ -539,30 +585,26 @@ export function renderBillingView() {
           onclick="setBillingFilter('RED')" 
           class="px-3 py-1.5 rounded-xl text-xs font-semibold transition flex-shrink-0 ${filter === 'RED' ? 'bg-rose-500 text-white font-bold' : 'glass-card text-zinc-300'}"
         >
-          🔴 Qarzdorlar (${billingState.summary.statusCounts.red})
+          🔴 Tekshirish kerak (${billingState.summary.statusCounts.red})
         </button>
       </div>
 
-      <!-- Clubs Subscriptions List -->
-      <div class="space-y-3 pt-1">
-        ${clubsToDisplay.length > 0 ? (
-          clubsToDisplay.map(c => renderClubBillingCard(c)).join('')
-        ) : (
-          `
-            <div class="glass-card rounded-2xl p-8 text-center space-y-2">
-              <span class="text-3xl">✓</span>
-              <h4 class="text-sm font-bold text-white">Bu toifada klublar mavjud emas</h4>
-              <p class="text-xs text-zinc-400">Barcha filiallar litsenziyalari so'nggi holatda saqlanmoqda.</p>
-            </div>
-          `
-        )}
-      </div>
+      <input id="billingSearch" type="search" placeholder="Klub, №, rahbar yoki telefon" aria-label="Obuna qidirish" maxlength="80" class="w-full rounded-xl bg-zinc-900 border border-zinc-700 px-3" value="${html(query)}">
+      <div id="billingRows" class="space-y-3 pt-1"></div>
     </div>
-
     <!-- Modals -->
     ${renderPaymentModal()}
     ${renderTariffModal()}
   `;
+  const input=document.getElementById('billingSearch'),rows=document.getElementById('billingRows');
+  input.oninput=()=>{
+    billingState.search=input.value;
+    const q=input.value.trim().toLowerCase();
+    const result=clubsToDisplay.filter(c=>!q||Number(q.replace(/^[№#]/,''))===Number(c.id)||
+      [c.name,c.ownerName,c.ownerPhone,c.city].some(x=>String(x||'').toLowerCase().includes(q)));
+    rows.innerHTML=result.map(renderClubBillingCard).join('')||'<p class="sa-load">Mos obuna topilmadi.</p>';
+  };
+  input.oninput();
 }
 
 // ============================================================================
@@ -575,18 +617,43 @@ window.setBillingFilter = function(filter) {
   renderBillingView();
 };
 
+window.saveTrialSeats=async function(event,id){
+  event.preventDefault();
+  const form=event.currentTarget,button=form.querySelector('button');
+  const club=billingState.clubs.find(c=>Number(c.id)===id);
+  const seats=Number(form.elements.seats.value);
+  if(button.disabled||club?.plan!=='TRIAL'||seats===club.totalWorkstations)return;
+  if(!confirm(`${club.name} · Litsenziya limitini ${club.totalWorkstations} tadan ${seats} ta PC ga o‘zgartirasizmi?`))return;
+  button.disabled=true;
+  try{
+    const response=await fetch('/api/billing/tariff/'+id,{method:'POST',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('softech_access_token')},
+      body:JSON.stringify({action:'TRIAL_SEATS',previousSeats:club.totalWorkstations,seats})});
+    const data=await response.json();
+    if(!response.ok||!data.success)throw Error(data.error||'PC soni saqlanmadi.');
+    if(await fetchBillingData())renderBillingView();
+    showBillingToast('Litsenziya limiti yangilandi.');
+  }catch(error){showBillingToast(error.message);}
+  finally{button.disabled=false;}
+};
+
 window.openPaymentModal = function(clubId) {
   triggerHaptic(15);
-  const club = billingState.clubs.find(c => c.id === Number(clubId));
-  if (club) {
+  if(billingState.paymentSubmitting)return;
+  const club = billingState.clubs.find(c => Number(c.id) === Number(clubId));
+  if (club && (!club.plan||club.offers?.length)) {
+    document.getElementById('toastNotification')?.classList.remove('opacity-100');
+    document.getElementById('toastNotification')?.classList.add('opacity-0','pointer-events-none');
     billingState.selectedClubForPayment = club;
     billingState.paymentRequestId = crypto.randomUUID();
     renderBillingView();
+    if(club.plan)window.updatePlanQuote();
   }
 };
 
 window.closePaymentModal = function() {
   triggerHaptic(10);
+  if(billingState.paymentSubmitting)return;
   billingState.selectedClubForPayment = null;
   renderBillingView();
 };
@@ -633,7 +700,13 @@ window.handleRecordPaymentSubmit = async function(e) {
   const monthsAdded = parseInt(document.getElementById('inputPaymentMonths').value, 10);
   const notes = document.getElementById('inputPaymentNotes').value.trim();
 
-  if(billingState.paymentSubmitting)return;billingState.paymentSubmitting=true;
+  if(billingState.paymentSubmitting)return;
+  if(!billingState.paymentRequestId)return;
+  if(!Number.isFinite(amount)||amount<=0||!(club.plan?[1,3,6,12]:[1,2,12]).includes(monthsAdded))return showBillingToast('To‘lov summasi yoki muddati xato.');
+  if(club.plan&&!document.getElementById('paymentVerified')?.checked)return;
+  const submit=e.currentTarget.querySelector('[type=submit]');
+  if(submit)submit.disabled=true;
+  billingState.paymentSubmitting=true;
   showBillingToast("To'lov tranzaksiyasi qayd etilmoqda...");
 
   try {
@@ -647,6 +720,7 @@ window.handleRecordPaymentSubmit = async function(e) {
       body: JSON.stringify({
         clubId: club.id,
         requestId: billingState.paymentRequestId,
+        ...(club.plan?{plan:document.getElementById('inputPlan').value,seats:club.totalWorkstations,expectedExpiry:club.licenseExpiresAt}:{}),
         amount,
         paymentMethod,
         monthsAdded,
@@ -656,21 +730,24 @@ window.handleRecordPaymentSubmit = async function(e) {
 
     const data = await res.json();
     if (data.success) {
-      alert(`✅ To'lov muvaffaqiyatli qabul qilindi!\n\nFilial: ${data.clubName}\nSumma: ${data.amount.toLocaleString()} UZS\nTo'lov turi: ${data.paymentMethod}\nYangi amal qilish muddati: ${data.newExpiryDate.slice(0, 10)}\n\nFilial internetga ulanganda yangi litsenziya holatini oladi.`);
+      alert(`✅ To'lov muvaffaqiyatli qabul qilindi!\n\nFilial: ${data.clubName}\nSumma: ${data.amount.toLocaleString()} UZS\nTo'lov turi: ${data.paymentMethod}\nYangi amal qilish muddati: ${String(data.newExpiryDate||'—').slice(0,10)}\n\nFilial internetga ulanganda yangi litsenziya holatini oladi.`);
+      billingState.paymentSubmitting=false;
       closePaymentModal();
-      await fetchBillingData();
-      renderBillingView();
+      if(await fetchBillingData())renderBillingView();
     } else {
       showBillingToast(`Xatolik: ${data.error}`);
     }
   } catch (err) {
-    showBillingToast("Tarmoq xatosi: To'lovni saqlab bo'lmadi");
+    showBillingToast('Natija tasdiqlanmadi. Qayta urinishda shu so‘rov raqami ishlatiladi.');
+  }finally{
+    billingState.paymentSubmitting=false;
+    if(submit)submit.disabled=false;
   }
 };
 
 window.openTariffEditModal = function(clubId) {
   triggerHaptic(12);
-  const club = billingState.clubs.find(c => c.id === Number(clubId));
+  const club = billingState.clubs.find(c => Number(c.id) === Number(clubId));
   if (club) {
     billingState.selectedClubForTariff = club;
     renderBillingView();
@@ -733,9 +810,8 @@ window.handleUpdateTariffSubmit = async function(e) {
     if (data.success) {
       showBillingToast("✓ Tarif muvaffaqiyatli saqlandi");
       closeTariffEditModal();
-      await fetchBillingData();
-      renderBillingView();
-    }
+      if(await fetchBillingData())renderBillingView();
+    }else showBillingToast(data.error||'Tarif saqlanmadi.');
   } catch (err) {
     showBillingToast("Tarifni yangilab bo'lmadi");
   }
@@ -744,9 +820,8 @@ window.handleUpdateTariffSubmit = async function(e) {
 window.refreshBillingData = async function() {
   triggerHaptic(15);
   showBillingToast("Billing ma'lumotlari yangilanmoqda...");
-  await fetchBillingData();
-  renderBillingView();
-  showBillingToast("✓ Barcha obunalar yangilandi");
+  if(await fetchBillingData())renderBillingView();
+
 };
 
 function triggerHaptic(pattern = 15) {
@@ -756,6 +831,8 @@ function triggerHaptic(pattern = 15) {
 }
 
 function showBillingToast(message) {
+  const messageBox=document.getElementById('paymentMessage');
+  if(messageBox){messageBox.textContent=message;return;}
   const toast = document.getElementById('toastNotification');
   if (!toast) return;
   toast.textContent = message;
@@ -773,6 +850,7 @@ function showBillingToast(message) {
 // ============================================================================
 
 export async function initBillingView() {
-  await fetchBillingData();
-  renderBillingView();
+  billingState.selectedClubForPayment=null;
+  billingState.selectedClubForTariff=null;
+  if(await fetchBillingData())renderBillingView();
 }

@@ -1,3 +1,4 @@
+import {TRIAL_DAYS} from './subscriptionPlans.js';
 import {CloudDashboardService} from './cloudDashboardService.js';
 import { deliverCommands } from './commandDelivery.js';
 import { ManagerAccountService } from './managerAccountService.js';
@@ -106,7 +107,35 @@ export class SupabaseCloudService {
   // 2. KLUBLAR VA TELEMETRIYA (CLUBS & METRICS)
   // ==========================================================================
 
-  static async getAllClubs(sharedMetrics) {
+  static async workstationCounts(client,clubs){
+    const counts=new Map();
+    if(!clubs.length)return counts;
+    if(clubs.length===1){
+      const id=clubs[0].id;
+      let q=client.from('club_workstations_cache').select('*',{count:'exact',head:true}).eq('club_id',id);
+      if(typeof q.neq==='function')q=q.neq('pc_number','0');
+      const {count,error}=await q;
+      if(error)throw error;
+      counts.set(Number(id),count??0);
+      return counts;
+    }
+    // Fetch only identifiers. The sentinel PC 0 is the cashier.
+    for(let offset=0;;){
+      const {data,error,count}=await client.from('club_workstations_cache')
+        .select('club_id',{count:'exact'}).neq('pc_number','0')
+        .order('club_id').order('pc_number').range(offset,offset+999);
+      if(error)throw error;
+      for(const row of data){
+        const id=Number(row.club_id);
+        counts.set(id,(counts.get(id)||0)+1);
+      }
+      offset+=data.length;
+      if(!data.length||(count!=null?offset>=count:data.length<1000))break;
+    }
+    return counts;
+  }
+
+  static async getAllClubs(sharedMetrics,includeCommands=true) {
     const client = this.getClient();
     if(!client)throw Object.assign(Error('Bulut bazasi sozlanmagan.'),{statusCode:503});
 
@@ -119,17 +148,17 @@ export class SupabaseCloudService {
       if (error) throw error;
 
       const date=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Tashkent'});
-      const metrics=await (sharedMetrics || new CloudDashboardService(client).dailyMetrics(date));
+      const [metrics,counts]=await Promise.all([sharedMetrics || new CloudDashboardService(client).dailyMetrics(date),
+        this.workstationCounts(client,data||[])]);
+      const byId=new Map(metrics.map(m=>[Number(m.club_id),m]));
       return await Promise.all((data || []).map(async club => {
-        let countQuery = client.from('club_workstations_cache').select('*', { count: 'exact', head: true }).eq('club_id', club.id);
-        if (typeof countQuery.neq === 'function') countQuery = countQuery.neq('pc_number', '0');
-        const { count, error: countError } = await countQuery;
-        if (countError) throw countError;
+        const metric=byId.get(Number(club.id)),count=counts.get(Number(club.id))??0;
         const isOnline = this.isHeartbeatOnline(club.last_heartbeat_at || club.last_heartbeat);
         return {
           ...club,
-          lastCommand:Object.hasOwn(club,'recovery_health') ? await this.lastCommand(client,club.id) : null,
-          today_revenue:metrics.find(m=>Number(m.club_id)===Number(club.id))?.total_daily_revenue??0,
+          lastCommand:includeCommands&&Object.hasOwn(club,'recovery_health') ? await this.lastCommand(client,club.id) : null,
+          today_revenue:metric?.total_daily_revenue??null,
+          today_sessions:metric?.total_sessions_count??null,
           actual_workstations: count ?? 0,
           occupied_pcs_now: isOnline ? Number(club.occupied_pcs || 0) : 0,
           is_online_now: isOnline,
@@ -185,7 +214,7 @@ export class SupabaseCloudService {
 
     const slug = (clubData.slug || clubData.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'club') + '-' + crypto.randomBytes(6).toString('hex');
     const secretToken = `softech_sec_${slug}_${crypto.randomBytes(24).toString('hex')}`;
-    const days = Number(clubData.licenseDays ?? (clubData.licenseType === 'ANNUAL' ? 365 : clubData.licenseType === 'TRIAL' ? 7 : 30));
+    const days = TRIAL_DAYS;
     const pcs = Number(clubData.totalWorkstations ?? 16);
     if (!Number.isInteger(days) || days < 1 || days > 3650 || !Number.isInteger(pcs) || pcs < 1 || pcs > 10000)
       throw Object.assign(new Error('Litsenziya muddati yoki kompyuterlar soni noto\'g\'ri.'), { statusCode: 400 });
@@ -201,9 +230,9 @@ export class SupabaseCloudService {
       total_workstations: pcs,
       api_secret_token: secretToken,
       license_expires_at: expiresAt,
-      tariff_type: clubData.tariffType === 'FIXED' ? 'FIXED_MONTHLY' : (clubData.tariffType || 'PER_PC'),
-      tariff_price_per_pc: parseFloat(clubData.tariffPricePerPc) || 20000.0,
-      tariff_fixed_price: parseFloat(clubData.tariffFixedPrice) || 500000.0
+      subscription_plan: 'TRIAL',
+      tariff_type: 'PER_PC',
+      tariff_price_per_pc: 0
     };
 
     try {
@@ -374,6 +403,11 @@ export class SupabaseCloudService {
   static async dispatch(clubId,action,options,actor,requestId) {
     const client=this.getClient();
     if(!client)throw Object.assign(Error('Bulut bazasi ulanmagan.'),{statusCode:503});
+    if(action==='EXTEND'){
+      const {data:club,error}=await client.from('clubs').select('*').eq('id',Number(clubId)).maybeSingle();
+      if(error||!club||club.subscription_plan||Date.parse(club.license_expires_at)>=Date.parse('9999-12-31T00:00:00Z'))
+        throw Object.assign(Error('Obunani Billing bo‘limidan tekshiring.'),{statusCode:409});
+    }
     const {data,error}=await client.rpc('softech_dispatch',{p_club:Number(clubId),p_action:action,p_options:options,
       p_actor:String(actor),p_request:requestId});
     if(error)throw Object.assign(Error(error.code==='P0001'?error.message:'Buyruq saqlanmadi. Bulut migratsiyasini tekshiring.'),{statusCode:error.code==='P0001'?409:503});
@@ -418,38 +452,6 @@ export class SupabaseCloudService {
         })
         .eq('id', commandId);
     } catch (err) {}
-  }
-
-  // ==========================================================================
-  // 5. SAAS BILLING & TO'LOVLAR (SUBSCRIPTIONS)
-  // ==========================================================================
-
-  static async recordSubscriptionPayment(paymentData) {
-    const client = this.getClient();
-    if (!client) return null;
-
-    try {
-      const { data, error } = await client
-        .from('subscription_payments')
-        .insert({
-          club_id: paymentData.clubId,
-          amount: parseFloat(paymentData.amount) || 0,
-          payment_method: paymentData.paymentMethod || 'CLICK',
-          months_added: parseInt(paymentData.monthsAdded, 10) || 1,
-          previous_expiry_date: paymentData.previousExpiryDate,
-          new_expiry_date: paymentData.newExpiryDate,
-          notes: paymentData.notes || '',
-          recorded_by: paymentData.recordedBy || 'superadmin'
-        })
-        .select()
-        .single();
-
-      if (error) throw error;
-      return data;
-    } catch (err) {
-      console.error('⚠️ [Supabase] recordSubscriptionPayment xatosi:', err.message);
-      throw err;
-    }
   }
 
   // ==========================================================================

@@ -29,7 +29,7 @@ export class RemoteControlService {
    * Bloklanganda kassir va mijoz ekranida qizil oyna chiqadi.
    */
   static setLicenseStatus(clubId, action, options = {}) {
-    const club = db.prepare('SELECT id, name, status, license_expires_at FROM clubs WHERE id = ?').get(clubId);
+    const club = db.prepare('SELECT * FROM clubs WHERE id = ?').get(clubId);
     if (!club) {
       throw new Error(`Filial topilmadi (ID: ${clubId})`);
     }
@@ -70,6 +70,7 @@ export class RemoteControlService {
     }
 
     if (['ACTIVATE','UNLOCK','EXTEND'].includes(normalizedAction)) {
+      if(normalizedAction==='EXTEND'&&(club.subscription_plan||Date.parse(club.license_expires_at)>=Date.parse('9999-12-31T00:00:00Z')))throw Error('Obunani Billing bo‘limidan tekshiring.');
       const extend=normalizedAction==='EXTEND', days=Number(options.days);
       if(extend && (!Number.isSafeInteger(days)||days<1||days>3650))throw Error('Kunlar soni noto‘g‘ri.');
       if(!extend && !(Date.parse(club.license_expires_at)>Date.now()))throw Error('Avval obunani uzaytiring.');

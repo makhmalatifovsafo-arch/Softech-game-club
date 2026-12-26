@@ -125,7 +125,7 @@ public partial class Wizard : Window
                 if(app.Server)Next.Content="Faqat dasturni o‘chirish";
                 Heading.Text=app.Server?"Kassani o‘chirishni tasdiqlang":"Klientni o‘chirishni tasdiqlang";
                 Intro.Text=app.Server?"Kassa oynasini yoping. Windows xizmati, dastur fayllari va yorliqlar olib tashlanadi. Faol seans bo‘lsa, o‘chirish to‘xtaydi.":
-                    "Avval seansni kassada yakunlang. Parol tasdiqlangach, bo‘sh klient yopiladi. Softech saqlagan Windows sozlamalari tiklanadi va avtomatik ishga tushish olib tashlanadi.";
+                    "Seansni yakunlang. Shell’da «Texnik xizmat» → «Klientni yopish»ni bosing. O‘yinchi hisobidan chiqmang. Avval Windows sozlamalari tiklanadi, keyin klient o‘chiriladi.";
                 Caption.Text=app.Server?"Hisob-kitob va amallar tarixi saqlanadi":"O‘yinlar va sozlamalar saqlanadi";
                 Description.Text=app.Server?"Mavjud baza uchun qo‘shimcha zaxira yaratiladi. Baza, sozlamalar va litsenziya shu papkada qoladi.":
                     "PC raqami, kassa manzili va mahalliy sozlamalar shu papkada qoladi. Kassadagi hisob-kitob o‘zgarmaydi.";
@@ -157,7 +157,7 @@ public partial class Wizard : Window
             }
             else
             {
-                using var cfg=JsonDocument.Parse(File.ReadAllText(app.PathOf("config.json")));
+                using var cfg=JsonDocument.Parse(File.ReadAllText(Softech.Security.PlayerShell.ConfigPath(app.Root)));
                 if(!Uri.TryCreate(cfg.RootElement.GetProperty("serverUrl").GetString(),UriKind.Absolute,out var uri) ||
                    uri.Scheme is not ("ws" or "wss"))throw new InvalidDataException();
                 host=uri.Host;port=uri.Port;
@@ -202,6 +202,12 @@ public partial class Wizard : Window
             Description.Text="Qayta o‘rnatish uchun shu kompyuterda avvalgi dastur papkasini tanlang."+
                 (result.Preserved>0?" O‘zgartirilgan fayllar saqlandi • "+result.Preserved:"");
             Location.Text=result.Backup??app.Root;
+            if(result.PlayerRestored)
+            {
+                Intro.Text="Softech Shell olib tashlandi. Ishlaringizni saqlang. O‘yinchi hisobidan chiqib qayta kirganda Windows ish stoli ochiladi.";
+                Caption.Text="O‘yinchi sozlamalari saqlandi";
+                Description.Text="Sozlamalar PlayerData ichida qoldi. Shell’ni qayta o‘rnatish uchun bo‘sh papka tanlang.";
+            }
             if(purge)
             {
                 Heading.Text="Klub ma’lumotlari o‘chirildi";

@@ -563,13 +563,13 @@
                             <Button Grid.Column="0" Height="68" Background="#172554" BorderBrush="#3B82F6" BorderThickness="1.5" Cursor="Hand" Click="BtnAdminUnlockMaintenance_Click">
                                 <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="10"/></Style></Button.Resources>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="🛠️ Texnik Rejim" FontSize="13" FontWeight="Bold" Foreground="#60A5FA" HorizontalAlignment="Center"/>
-                                    <TextBlock Text="Qulfni vaqtincha ochish" FontSize="10" Foreground="#93C5FD" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+                                    <TextBlock Text="Texnik xizmat" FontSize="13" FontWeight="Bold" Foreground="#60A5FA" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="Windows ish stolini ochish" FontSize="10" Foreground="#93C5FD" HorizontalAlignment="Center" Margin="0,3,0,0"/>
                                 </StackPanel>
                             </Button>
 
                             <!-- Close / Exit Client Button -->
-                            <Button Grid.Column="2" Height="68" Background="#450A0A" BorderBrush="#EF4444" BorderThickness="1.5" Cursor="Hand" Click="BtnAdminExitClient_Click">
+                            <Button x:Name="AdminExitButton" Grid.Column="2" Height="68" Background="#450A0A" BorderBrush="#EF4444" BorderThickness="1.5" Cursor="Hand" Click="BtnAdminExitClient_Click">
                                 <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="10"/></Style></Button.Resources>
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="❌ Dasturdan Chiqish" FontSize="13" FontWeight="Bold" Foreground="#F87171" HorizontalAlignment="Center"/>

@@ -1,3 +1,4 @@
+import {requireBusiness} from './subscriptionPlans.js';
 import crypto from 'node:crypto';
 import {visit,reportStaff,bookingStart} from './bookingAudience.js';
 import {sendBookingNotice} from './bookingNotice.js';
@@ -30,6 +31,7 @@ export class MobileRelay {
   const [club,agent]=await Promise.all([this.club(id),this.db?
     this.db.prepare('SELECT * FROM mobile_agents WHERE club_id=?').get(id):
     this.query(this.client.from('mobile_agents').select('last_seen,public_key').eq('club_id',id).maybeSingle())]);
+  requireBusiness(club);
   if(!agent||!(Date.parse(agent.last_seen)>=Date.now()-35000))throw fail('Klub serveri bilan aloqa yo‘q. Server va internetni tekshiring.',503);
   return {clubId:id,name:club.name,publicKey:parse(agent.public_key),lastSeen:agent.last_seen};
  }

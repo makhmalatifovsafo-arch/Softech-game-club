@@ -1,5 +1,25 @@
-export function reportInsights(report,{esc,money}) {
+export function reportInsights(report,{esc,money}){
  const rows=report.dailyTotals||[],products=(report.products||[]).slice(0,20);
- return `<section class="card"><h3>Kunlar bo‘yicha tushum</h3><p class="hint">Faqat kassaga tushgan naqd va karta to‘lovlari. Balansdan xarajat qayta tushum hisoblanmaydi.</p><div class="table-scroll"><table><thead><tr><th>Sana</th><th>Naqd</th><th>Karta</th><th>Jami</th></tr></thead><tbody>${rows.map(d=>`<tr><td>${esc(d.date)}</td><td>${esc(money(d.cash))}</td><td>${esc(money(d.card))}</td><td>${esc(money(d.total))}</td></tr>`).join('')}</tbody></table></div></section>
- <section class="card"><h3>Bar natijalari</h3><div class="totals"><div class="stat"><span>To‘langan bar savdolari</span><strong>${report.summary?esc(money(report.summary.barRevenue)):'—'}</strong></div><div class="stat"><span>Bar yalpi foydasi</span><strong>${report.summary?esc(money(report.summary.barProfit)):'—'}</strong></div></div><p class="hint">Yalpi foyda — sotish summasi minus mahsulot tannarxi; boshqa klub xarajatlari ayirilmagan. Bar savdosiga mijoz balansidan to‘lov ham kiradi. To‘lanmagan qarzlar quyidagi tafsilotlar filtrida alohida ko‘rsatiladi.</p>${!report.summary?'<p class="sync-warning">Foyda ma’lumoti hali sinxronlanmagan. Server yangilangach bu kunlar qayta yuklanadi.</p>':''}<h3>Eng ko‘p sotilgan 20 ta mahsulot nomi</h3><div class="table-scroll"><table><thead><tr><th>Mahsulot</th><th>Soni</th><th>Savdo summasi</th></tr></thead><tbody>${products.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.quantity)}</td><td>${esc(money(p.sales))}</td></tr>`).join('')||'<tr><td colspan="3">To‘langan bar savdosi yo‘q.</td></tr>'}</tbody></table></div></section>`;
+ const {summary,breakdown:b}=report,d=b.bookingDeposits;
+ const amount=n=>Number.isFinite(n)?esc(money(n)):'—';
+ const line=(title,n)=>`<div class="receipt-line"><span>${title}</span><strong>${amount(n)}</strong></div>`;
+ const metric=(title,n)=>`<div class="stat"><span>${title}</span><strong>${amount(n)}</strong></div>`;
+ const deposits=d?`<section class="card"><h3>Bron depozitlari</h3>
+ ${line('Naqd qabul qilindi',d.cashCaptured)}${line('Naqd qaytarildi',d.cashRefunded)}
+ ${line('Kartaga olindi',d.cardCaptured??0)}${line('Kartaga qaytarildi',d.cardRefunded??0)}
+ <p class="hint">Davr ichidagi depozitlar kassa tushumiga alohida qo‘shilmaydi.</p>
+ <details><summary>Depozit qoldig‘i</summary>
+ ${line('Naqd',d.cashHeld)}${line('Karta',d.cardHeld??0)}${line('Mijoz balansida',d.balanceHeld)}
+ ${line('Qaytarish kerak · naqd',d.cashRefundPending)}${line('Qaytarish kerak · karta',d.cardRefundPending??0)}
+ <p class="hint">Qoldiq tanlangan davrdagi eng yangi nusxadan olindi${report.depositSnapshotAt?' ('+esc(new Date(report.depositSnapshotAt).toLocaleString('uz-UZ'))+')':''}. Kunlik qoldiqlar qo‘shilmaydi.</p></details></section>`:'';
+ return `${rows.length>1?`<section class="card"><h3>Kunlik tushum</h3>
+ <div class="daily-grid">${rows.slice().reverse().map(d=>`<details><summary><span>${esc(d.date.split('-').reverse().join('.'))}</span> <b>${amount(d.total)}</b></summary>${line('Naqd',d.cash)}${line('Karta va elektron',d.card)}</details>`).join('')}</div></section>`:''}
+ <section class="card"><h3>Balansdan sarflandi</h3>${line('Seanslar',b.gameBalance)}${line('Bar',b.barBalance)}</section>
+ ${deposits}
+ <section class="card"><h3>Bar natijalari</h3>
+ <div class="totals">${metric('To‘langan savdo',summary?.barRevenue)}${metric('Yalpi foyda',summary?.barProfit)}</div>
+ <p class="hint">Savdoga balansdan to‘lov ham kiradi. Yalpi foyda savdo summasidan mahsulot tannarxini ayirib hisoblanadi.</p>
+ ${!summary?'<p class="sync-warning">Bar foydasi hali sinxronlanmagan.</p>':''}
+ <details><summary>Eng ko‘p sotilgan mahsulotlar</summary>
+ ${products.map(p=>line(esc(p.name)+' · '+esc(p.quantity)+' ta',p.sales)).join('')||'<p class="hint">To‘langan mahsulotlar yo‘q.</p>'}</details></section>`;
 }

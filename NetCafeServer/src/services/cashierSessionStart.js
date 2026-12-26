@@ -1,3 +1,5 @@
+import {ClientManager} from './clientManager.js';
+import {readMenu,shellStartIssue} from './gameMenu.js';
 import crypto from 'node:crypto';
 import { getClubSettings } from '../db.js';
 import { requireRateForMoment, resolveZoneIdForComputer, calculateIntervalPrice } from './pricingEngine.js';
@@ -45,6 +47,11 @@ export function prepareCashierSession(db,actor,raw,{bookingId=null,now=Date.now(
   const rawId=String(data.computerId??''),number=/^\d+$/.test(rawId)?Number(rawId):-1;
   const pc=db.prepare('SELECT * FROM computers WHERE club_id=? AND (id=? OR name=? OR pc_number=?) ORDER BY CASE WHEN id=? THEN 0 ELSE 1 END LIMIT 1').get(clubId,rawId,rawId,number,rawId);
   if(!pc || pc.pc_number<=0)throw bookingError('Kompyuter topilmadi.',404);
+  const player=ClientManager.clients.get(pc.id);
+  if(player?.playerShell){
+    const issue=shellStartIssue(player.playerShell,readMenu(db,clubId).enabled);
+    if(issue)throw bookingError(issue,409);
+  }
   if(db.prepare("SELECT id FROM sessions WHERE computer_id=? AND club_id=? AND status='ACTIVE'").get(pc.id,clubId))
     throw bookingError('Kompyuterda faol seans mavjud.',409);
   if((customerId!=null||String(mode).toLowerCase()==='client'||paymentType==='BALANCE') &&

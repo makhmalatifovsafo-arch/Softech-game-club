@@ -21,7 +21,7 @@ try{
     assert.equal(incoming.revision,menu.revision);
     menu={...incoming,revision:menu.revision+1};
   }
-  return r.fulfill({json:{menu}});
+  return r.fulfill({json:{menu,players:[{pc:1,state:'ready'},{pc:2,state:'setup'},{pc:5,state:'service'},{pc:6,state:'desktop'},{pc:7,state:'offline'}]}});
  });
  await page.goto('https://desk.test/');
  await page.addScriptTag({content:`
@@ -45,7 +45,10 @@ try{
  await page.waitForFunction(()=>document.querySelector('#gameMenuStatus').textContent.includes('Saqlandi'));
  assert.deepEqual(menu,{enabled:true,folders:['D:\\ClubGames'],revision:1});
  await page.locator('#tabContent-clientPCs').screenshot({path:'.test-output/game-menu/manager.png'});
- await page.uncheck('#gameMenuOn');
+ assert.equal(await page.locator('input[name=playerMode]').count(),2);
+ assert.match(await page.innerText('#pcShellList'),/PC-01 · Tayyor/);
+ assert.match(await page.innerText('#pcShellList'),/PC-05 · Texnik xizmat/);
+ await page.check('#gameMenuOff');
  await page.click('#gameMenuSave');
  await page.waitForFunction(()=>document.querySelector('#gameMenuStatus').textContent.includes('Saqlandi'));
  assert.equal(menu.enabled,false);

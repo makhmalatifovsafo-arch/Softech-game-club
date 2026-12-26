@@ -1,3 +1,23 @@
+// Readiness is operational telemetry only. It never grants administrator access.
+const shellStates=new Set(['ready','service','desktop','account','setup']);
+export const playerState=value=>shellStates.has(value)?value:'legacy';
+export function playerInventory(db,clubId,clients){
+  const onsite=new Map(clients.map(c=>[c.pcId,c]));
+  return db.prepare('SELECT id,pc_number FROM computers WHERE club_id=? AND pc_number>0 ORDER BY pc_number').all(clubId)
+    .map(pc=>({pc:Number(pc.pc_number),state:onsite.has(pc.id)?playerState(onsite.get(pc.id).playerShell):'offline'}));
+}
+export function playerMenu(menu,state){
+  // A pre-shell client must never interpret the new option as the old overlay.
+  return menu.enabled&&!['ready','service','desktop'].includes(state)
+    ? {enabled:false,revision:menu.revision,folders:[]} : menu;
+}
+export function shellStartIssue(state,enabled){
+  if(state==='service')return 'Kompyuter texnik xizmatda. Avval Softech’ga qayting.';
+  if(enabled&&state==='desktop')return 'Shell uchun o‘yinchi Windows hisobidan chiqib, qayta kiring.';
+  if(enabled&&state==='account')return 'Shell uchun oddiy o‘yinchi hisobi kerak.';
+  return null;
+}
+
 // Club-local preference. No commands, launch arguments or executable paths on the wire.
 export function normalizeMenu(input) {
   if(typeof input?.enabled!=='boolean'||!Array.isArray(input.folders)||input.folders.length>8)return null;

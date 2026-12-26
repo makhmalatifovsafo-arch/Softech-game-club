@@ -89,7 +89,7 @@
                     <TextBlock Text="Mijoz Kompyuterlari uchun Kiosk Qulflash Dasturi O'rnatuvchisi" FontSize="13" Foreground="#9CA3AF" Margin="0,4,0,0"/>
                 </StackPanel>
                 <Border Grid.Column="1" Background="#064E3B" CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
-                    <TextBlock Text="CLIENT v1.0" FontWeight="Bold" FontSize="11" Foreground="#6EE7B7"/>
+                    <TextBlock Text="SOFTECH CLIENT" FontWeight="Bold" FontSize="11" Foreground="#6EE7B7"/>
                 </Border>
             </Grid>
         </Border>
@@ -131,7 +131,8 @@
                     <!-- Options -->
                     <CheckBox x:Name="ChkDesktopShortcut" Content="Ish stolida 'Softech Client' yorlig'ini yaratish" IsChecked="True" Foreground="#E5E7EB" Margin="0,0,0,8"/>
                     <CheckBox x:Name="ChkAutoStart" Content="Windows hisobiga kirilganda avtomatik qulflasin (tasdiqsiz)" IsChecked="True" Foreground="#E5E7EB" Margin="0,0,0,6"/>
-                    <TextBlock Text="Setupni o‘yin uchun ishlatiladigan administrator hisobida o‘rnating. Windows paroli bo‘lsa, avval hisobga kirish kerak." TextWrapping="Wrap" Foreground="#9CA3AF" Margin="0,0,0,14"/>
+                    <CheckBox x:Name="ChkPlayerShell" Content="Ushbu o‘yinchi hisobini Softech Shell uchun tayyorlash" Foreground="#8FD9FF" Margin="0,5,0,5"/>
+                    <TextBlock Text="Shell uchun oddiy Windows hisobida Setupni oching. UAC oynasida alohida administrator tasdiqlaydi. Keyingi kirishda avval Softech ochiladi. O‘yinlar yoki Windows rejimini kassa menejeri tanlaydi. RunPad bilan birga ishlatmang." TextWrapping="Wrap" Foreground="#B6C1CE" Margin="0,0,0,14"/>
 
                     <TextBlock Text="Favqulodda chiqish paroli" FontSize="13" FontWeight="SemiBold" Foreground="#FBBF24" Margin="0,0,0,6"/>
                     <TextBlock Text="Parolni faqat dastur egasi belgilaydi. Qayta o'rnatishda mavjud parol kerak; yangi parol bo'sh bo'lsa avvalgisi saqlanadi." TextWrapping="Wrap" FontSize="11" Foreground="#9CA3AF" Margin="0,0,0,10"/>

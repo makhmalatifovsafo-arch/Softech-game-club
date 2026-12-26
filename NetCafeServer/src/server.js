@@ -57,7 +57,7 @@ import { ClientManager } from './services/clientManager.js';
 import { HeartbeatMonitor } from './services/heartbeatMonitor.js';
 import { SessionScheduler } from './services/sessionScheduler.js';
 import { startDeskDiscovery } from './services/deskRecovery.js';
-import {readMenu,saveMenu} from './services/gameMenu.js';
+import {readMenu,saveMenu,playerInventory} from './services/gameMenu.js';
 import { ProtocolDispatcher } from './handlers/protocolDispatcher.js';
 import {
   hashPassword,
@@ -1372,7 +1372,8 @@ function handleRequest(req, res) {
   if(url.pathname==='/api/admin/game-menu'){
     if(!authenticate(req,res,{roles:['club_owner']}))return;
     const clubId=req.user.clubId;
-    if(req.method==='GET')return sendJson(res,200,{menu:readMenu(db,clubId)});
+    const players=()=>playerInventory(db,clubId,ClientManager.getAllClients());
+    if(req.method==='GET')return sendJson(res,200,{menu:readMenu(db,clubId),players:players()});
     if(req.method!=='PUT')return sendJson(res,405,{error:'Usul qo‘llanmaydi.'});
     readBody(req,body=>{
       let result;
@@ -1387,7 +1388,7 @@ function handleRequest(req, res) {
           if(byClub.get(client.pcId,clubId))ProtocolDispatcher.syncClientRate(client.pcId,clubId,client.name,{force:true});
         }
       }catch(err){console.warn('[Game menu] Heartbeat will retry',err.message);}
-      sendJson(res,200,{menu});
+      sendJson(res,200,{menu,players:players()});
     });
     return;
   }
@@ -3151,9 +3152,18 @@ function handleRequest(req, res) {
       try{
         const club=req.user.clubId||1,q=url.searchParams;
         if(q.get('outside')==='1'){
+          if(!LicenseManager.hasBusinessAccess())return sendJson(res,403,{error:'Smenasiz amallar nazorati Business tarifida mavjud.'});
           if(!['club_owner','superadmin'].includes(req.user.role))return sendJson(res,403,{error:'Klub egasiga ruxsat berilgan.'});
           sendJson(res,200,{success:true,outside:outsideReport(db,club,q.get('day'),Number(q.get('before')||0))});
-        }else sendJson(res,200,shiftStatus(db,club,q.get('indicator')==='1',req.user));
+        }else {
+          const status=shiftStatus(db,club,q.get('indicator')==='1',req.user);
+          // Preserve drawer arithmetic and audit records on every plan.
+          if(!LicenseManager.hasBusinessAccess()){
+            if(status.controls)Object.assign(status.controls,{basic:true,alerts:[],waiting:0,outside:undefined,ownerLinked:false});
+            else status.latest=null;
+          }
+          sendJson(res,200,status);
+        }
       }catch(e){console.warn('[Shift]',e.message);sendJson(res,e.statusCode||500,{error:e.statusCode?e.message:'Smena hisobini tekshirib bo‘lmadi.'});}
     }else readBody(req,body=>{
       let result;
@@ -3406,6 +3416,7 @@ function handleRequest(req, res) {
   // Reporting runs off the request thread, with bounded caching and work queue.
   if (url.pathname === '/api/reports/analytics' && req.method === 'GET') {
     if (!authenticate(req, res, { roles: ['superadmin', 'club_owner'] })) return;
+    if(!LicenseManager.hasBusinessAccess())return sendJson(res,403,{code:'BUSINESS_REQUIRED',error:'Kengaytirilgan statistika Business tarifida mavjud.'});
     const clubId=getTenantClubId(req);
     void analyticsCache.get({clubId,days:url.searchParams.get('days')||30,fresh:url.searchParams.get('fresh')==='1'}).then(report=>{
       if(!res.destroyed){res.setHeader('Cache-Control','no-store');sendJson(res,200,report);}
@@ -3510,6 +3521,7 @@ function startBookingExpiry() {
 function initializeLicense() {
 try {
 LicenseManager.init({
+  clientCount: () => db.prepare('SELECT count(*) AS n FROM computers WHERE pc_number > 0 AND (club_id=? OR club_id IS NULL)').get(LicenseManager.licenseData?.clubId || 1).n,
   installation: db.prepare('SELECT hwid,cloud_id AS clubId FROM installation_binding WHERE local_id=1').get(),
   validateBinding: (payload,online) => checkBinding(db,payload,online),
   onVerified: (payload,online) => {
@@ -3621,7 +3633,7 @@ function onlineVipRate(start,zone){
 const mobileOptions={db,getLicense:()=>LicenseManager.getSignedLicense(),getCloudUrl:()=>LicenseManager.cloudUrl,isOperational:()=>LicenseManager.isOperational()&&!CloudLicenseService.isBlocked(),localPort:PORT,
   bookingStaff:()=>bookingStaff(db),
   nextBookingAlert:()=>nextOwnerNotice(db)??nextBookingAlert(db),acknowledgeBookingAlert:id=>ackOwnerNotice(db,id)||acknowledgeBookingAlert(db,id),
-  onlineBooking:()=>!updateProbation.pending&&onlineSettings(db,1).accepting,
+  onlineBooking:()=>LicenseManager.hasBusinessAccess()&&!updateProbation.pending&&onlineSettings(db,1).accepting,
   playerBooking:(player,body)=>{
     if(updateProbation.pending||ServerUpdater.applying)throw Object.assign(Error('Kassa yangilanmoqda.'),{statusCode:503});
     return handleBookingBot(db,player,body,{notify:broadcastAdminUpdate,vipRate:onlineVipRate,

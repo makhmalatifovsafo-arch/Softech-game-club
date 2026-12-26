@@ -1,3 +1,4 @@
+import {TRIAL_DAYS} from '../services/subscriptionPlans.js';
 import {mergeFinancialReports,localFinancialReports} from '../services/financialTelemetry.js';
 import { formatClubInspector } from '../services/clubInspector.js';
 import crypto from 'node:crypto';
@@ -28,10 +29,6 @@ export class TelemetryService {
     owner_phone,
     city = 'Toshkent',
     district = '',
-    licenseType = 'MONTHLY', // 'TRIAL' | 'MONTHLY' | 'ANNUAL'
-    licenseDays = 30,
-    licenseExpiresAt,
-    license_expires_at,
     totalWorkstations = 16,
     total_workstations,
     serverLanIp = null,
@@ -39,14 +36,11 @@ export class TelemetryService {
     serverVersion = '1.0.1',
     server_version,
     apiSecretToken = null,
-    api_secret_token = null,
-    tariffType = 'PER_PC',
-    tariffPricePerPc = 20000,
-    tariffFixedPrice = 500000
+    api_secret_token = null
   }) {
     const finalOwnerName = ownerName || owner_name || "Noma'lum";
     const finalOwnerPhone = ownerPhone || owner_phone || '';
-    const finalTotalWorkstations = parseInt(totalWorkstations || total_workstations || 16, 10);
+    const finalTotalWorkstations = Number(total_workstations ?? totalWorkstations);
     const finalLanIp = serverLanIp || server_lan_ip || '192.168.1.100';
     const finalVersion = serverVersion || server_version || '1.0.1';
     const finalCity = district ? `${city} (${district})` : city;
@@ -54,23 +48,9 @@ export class TelemetryService {
     // Unikal SOFTECH-LICENSE-XXXX-XXXX kaliti
     const finalToken = apiSecretToken || api_secret_token || generateLicenseKey();
 
-    // Litsenziya turi va muddati
-    let days = parseInt(licenseDays, 10);
-    let initialStatus = 'ACTIVE';
-    if (licenseType === 'TRIAL') {
-      days = days || 7;
-      initialStatus = 'TRIAL';
-    } else if (licenseType === 'ANNUAL') {
-      days = days || 365;
-    } else {
-      days = days || 30;
-    }
-
-    let finalExpiresAt = licenseExpiresAt || license_expires_at;
-    if (!finalExpiresAt) {
-      const expDate = new Date(Date.now() + days * 24 * 3600 * 1000);
-      finalExpiresAt = expDate.toISOString();
-    }
+    if(!Number.isSafeInteger(finalTotalWorkstations)||finalTotalWorkstations<1||finalTotalWorkstations>10000)throw Error('PC soni yaroqsiz.');
+    const initialStatus='ACTIVE';
+    const finalExpiresAt=new Date(Date.now()+TRIAL_DAYS*86400000).toISOString();
 
     // Slug hosil qilish (agar berilmagan bo'lsa)
     const baseSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
@@ -81,8 +61,8 @@ export class TelemetryService {
         name, slug, owner_name, owner_phone, city, status, 
         license_expires_at, total_workstations, server_lan_ip, server_version,
         api_secret_token, tariff_type, tariff_price_per_pc, tariff_fixed_price,
-        last_heartbeat_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        last_heartbeat_at,subscription_plan
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP,'TRIAL')
     `);
 
     const result = stmt.run(
@@ -97,9 +77,7 @@ export class TelemetryService {
       finalLanIp,
       finalVersion,
       finalToken,
-      tariffType || 'PER_PC',
-      parseFloat(tariffPricePerPc) || 20000.0,
-      parseFloat(tariffFixedPrice) || 500000.0
+      'PER_PC',0,500000
     );
 
     const createdId = Number(result.lastInsertRowid);
@@ -190,7 +168,7 @@ export class TelemetryService {
         COUNT(*) as total_clubs,
         SUM(CASE WHEN status = 'ACTIVE' THEN 1 ELSE 0 END) as active_clubs,
         SUM(CASE WHEN status = 'SUSPENDED_PAYMENT' THEN 1 ELSE 0 END) as suspended_clubs,
-        SUM(CASE WHEN status = 'TRIAL' THEN 1 ELSE 0 END) as trial_clubs,
+        SUM(CASE WHEN status = 'TRIAL' OR (subscription_plan='TRIAL' AND status='ACTIVE' AND datetime(license_expires_at)>CURRENT_TIMESTAMP) THEN 1 ELSE 0 END) as trial_clubs,
         SUM(total_workstations) as total_network_pcs
       FROM clubs
     `).get();

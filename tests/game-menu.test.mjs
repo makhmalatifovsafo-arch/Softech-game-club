@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {readMenu,saveMenu,normalizeMenu} from '../NetCafeServer/src/services/gameMenu.js';
+import {readMenu,saveMenu,normalizeMenu,playerInventory,playerMenu,shellStartIssue} from '../NetCafeServer/src/services/gameMenu.js';
 
 test('manager menu defaults off and does not alter tariffs, another tenant or a later edit',()=>{
  const db=new DatabaseSync(':memory:');
@@ -28,4 +28,21 @@ test('manager accepts game folders only',()=>{
  }
  assert.equal(normalizeMenu({enabled:1,folders:[]}),null);
  assert.equal(normalizeMenu({enabled:true,folders:Array(9).fill('C:\\Games')}),null);
+});
+
+test('Shell status is club scoped, offline and unsupported PCs never get the old game overlay',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec('CREATE TABLE computers(id,pc_number,club_id); INSERT INTO computers VALUES (1,0,22),(2,1,22),(3,2,22),(4,5,23),(5,6,22)');
+  const players=playerInventory(db,22,[{pcId:2,playerShell:'ready'},{pcId:3,playerShell:'other'},{pcId:4,playerShell:'ready'}]);
+  assert.deepEqual(players,[{pc:1,state:'ready'},{pc:2,state:'legacy'},{pc:6,state:'offline'}]);
+  const menu={enabled:true,revision:3,folders:['D:\\Games']};
+  for(const state of [undefined,'setup','legacy','account'])assert.deepEqual(playerMenu(menu,state),{enabled:false,revision:3,folders:[]});
+  assert.equal(playerMenu(menu,'ready'),menu);
+  assert.equal(shellStartIssue('ready',true),null);
+  assert.equal(shellStartIssue('desktop',false),null);
+  assert.ok(shellStartIssue('desktop',true));
+  assert.ok(shellStartIssue('service',false));
+  assert.ok(shellStartIssue('service',true));
+ }finally{db.close();}
 });

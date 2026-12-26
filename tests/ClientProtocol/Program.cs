@@ -7,6 +7,19 @@ class ClientProtocolAudit
  [STAThread] static void Main(string[] args)
  {
   if(args.Length!=2)throw new Exception("Test websocket and update URLs required");
+  static GameMenuPolicy ReadMode(string json) { using var doc=JsonDocument.Parse(json);return GameMenuPolicy.Read(doc.RootElement); }
+  var windows=ReadMode("""{"gameMenu":{"enabled":false,"revision":0,"folders":[]}}""");
+  var shell=ReadMode("""{"gameMenu":{"enabled":true,"revision":2,"folders":[]}}""");
+  if(!windows.Confirmed||windows.Enabled||!shell.Confirmed||!shell.Enabled||ReadMode("{}").Confirmed||
+     ReadMode("""{"gameMenu":{"enabled":true,"revision":1,"folders":["C:\\Windows"]}}""").Confirmed)
+      throw new Exception("Missing or invalid Shell policy must not authorize Windows");
+  for(int modeBits=0;modeBits<64;modeBits++){
+      bool Bit(int i)=>(modeBits&(1<<i))!=0;
+      bool result=PlayerSessionPolicy.CanStart(Bit(0),Bit(1),Bit(2),Bit(3),Bit(4),Bit(5));
+      // Confirmed, standard, no maintenance. Windows with or without Explorer, Shell only without it.
+      if(result!=(modeBits is 3 or 35 or 27))throw new Exception("Unexpected player session decision "+modeBits);
+  }
+  Console.WriteLine("PASS Shell policy, Windows, maintenance and desktop readiness (64 combinations)");
   // Client Setup writes both names. A later authorized change must survive a restart.
   string configFile=Path.Combine(AppContext.BaseDirectory,"config.json");
   // Each audit starts with a new installation, even in a reused test output directory.

@@ -9,6 +9,7 @@
  */
 
 // Wizard Global State
+const escapeValue=v=>String(v??'').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const wizardState = {
   currentStep: 1, // 1 | 2 | 3
   isSubmitting: false,
@@ -19,11 +20,8 @@ const wizardState = {
     ownerName: '',
     ownerPhone: '+998',
     totalWorkstations: 16,
-    licenseType: 'MONTHLY', // 'TRIAL' | 'MONTHLY' | 'ANNUAL'
-    licenseDays: 30,
-    tariffType: 'PER_PC', // 'PER_PC' | 'FIXED'
-    tariffPricePerPc: 20000,
-    tariffFixedPrice: 500000
+    licenseType: 'TRIAL',
+    licenseDays: 14
   },
   createdClub: null
 };
@@ -131,8 +129,8 @@ function renderStep1() {
           <input 
             type="text" 
             id="wizardClubName" 
-            value="${f.name}"
-            oninput="wizardState.form.name = this.value"
+            value="${escapeValue(f.name)}"
+
             placeholder="masalan: Titan Gaming Chilonzor" 
             class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900/90 border border-zinc-700/80 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition font-sans"
           />
@@ -145,7 +143,7 @@ function renderStep1() {
           <label class="block text-xs font-semibold text-zinc-300">Shahar/Viloyat</label>
           <select 
             id="wizardCity"
-            onchange="wizardState.form.city = this.value"
+
             class="w-full px-3 py-2.5 rounded-xl bg-zinc-900/90 border border-zinc-700/80 text-xs text-white focus:outline-none focus:border-sky-500 transition font-sans"
           >
             ${cities.map(c => `
@@ -159,8 +157,8 @@ function renderStep1() {
           <input 
             type="text" 
             id="wizardDistrict" 
-            value="${f.district}"
-            oninput="wizardState.form.district = this.value"
+            value="${escapeValue(f.district)}"
+
             placeholder="masalan: Chilonzor 9" 
             class="w-full px-3 py-2.5 rounded-xl bg-zinc-900/90 border border-zinc-700/80 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500 transition font-sans"
           />
@@ -175,8 +173,8 @@ function renderStep1() {
         <input 
           type="text" 
           id="wizardOwnerName" 
-          value="${f.ownerName}"
-          oninput="wizardState.form.ownerName = this.value"
+          value="${escapeValue(f.ownerName)}"
+
           placeholder="masalan: Jasur Rahimov" 
           class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900/90 border border-zinc-700/80 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500 transition font-sans"
         />
@@ -191,8 +189,8 @@ function renderStep1() {
           <input 
             type="tel" 
             id="wizardOwnerPhone" 
-            value="${f.ownerPhone}"
-            oninput="wizardState.form.ownerPhone = this.value"
+            value="${escapeValue(f.ownerPhone)}"
+
             placeholder="+998 90 123 45 67" 
             class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900/90 border border-zinc-700/80 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-500 font-mono transition"
           />
@@ -224,8 +222,7 @@ function renderStep1() {
 function renderStep2() {
   const f = wizardState.form;
   const pcs = f.totalWorkstations || 16;
-  const pricePerPc = f.tariffPricePerPc || 20000;
-  const monthlyTotal = pcs * pricePerPc;
+  const monthlyTotal = pcs * 20000;
 
   return `
     <div class="p-5 space-y-4 animate-fade-in">
@@ -235,7 +232,7 @@ function renderStep2() {
           <label class="text-xs font-semibold text-zinc-300">
             Kompyuterlar Soni (Workstations)
           </label>
-          <span class="text-[11px] font-mono text-sky-400 font-bold">${pcs} ta PC</span>
+          <span class="text-[11px] font-mono text-sky-400 font-bold" id="seatPreview">${pcs} ta PC</span>
         </div>
 
         <div class="flex items-center gap-2">
@@ -258,9 +255,9 @@ function renderStep2() {
             id="wizardPcsInput" 
             value="${pcs}"
             min="1" 
-            max="250"
+            max="10000" required
             oninput="window.setWorkstations(this.value)"
-            class="flex-1 text-center py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-base font-extrabold font-mono text-white focus:outline-none focus:border-sky-500"
+            style="min-width:0" class="flex-1 text-center py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-base font-extrabold font-mono text-white focus:outline-none focus:border-sky-500"
           />
           <button 
             type="button" 
@@ -279,86 +276,15 @@ function renderStep2() {
         </div>
       </div>
 
-      <!-- 2. Litsenziya Turi (Trial / Monthly / Annual) -->
-      <div class="space-y-2">
-        <label class="block text-xs font-semibold text-zinc-300">
-          Litsenziya va Obuna Turi
-        </label>
-        
-        <div class="space-y-2">
-          <!-- A) Trial (7 kun) -->
-          <div 
-            onclick="window.setLicenseType('TRIAL')"
-            class="p-3 rounded-2xl border transition cursor-pointer flex items-center justify-between ${f.licenseType === 'TRIAL' ? 'bg-emerald-500/10 border-emerald-500/60 shadow-lg shadow-emerald-500/10' : 'bg-zinc-900/70 border-zinc-800 hover:border-zinc-700'}"
-          >
-            <div class="flex items-center gap-3">
-              <span class="text-xl">🟢</span>
-              <div>
-                <div class="flex items-center gap-2">
-                  <h4 class="text-xs font-bold text-white">Sinov Muddati (Trial)</h4>
-                  <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-300">BEPUL</span>
-                </div>
-                <p class="text-[10px] text-zinc-400 mt-0.5">7 kun to'liq funksional sinov rejimi</p>
-              </div>
-            </div>
-            <div class="w-4 h-4 rounded-full border flex items-center justify-center ${f.licenseType === 'TRIAL' ? 'border-emerald-400 bg-emerald-400' : 'border-zinc-600'}">
-              ${f.licenseType === 'TRIAL' ? '<span class="text-black text-[9px] font-bold">✓</span>' : ''}
-            </div>
-          </div>
-
-          <!-- B) Monthly (30 kun) -->
-          <div 
-            onclick="window.setLicenseType('MONTHLY')"
-            class="p-3 rounded-2xl border transition cursor-pointer flex items-center justify-between ${f.licenseType === 'MONTHLY' ? 'bg-sky-500/10 border-sky-500/60 shadow-lg shadow-sky-500/10' : 'bg-zinc-900/70 border-zinc-800 hover:border-zinc-700'}"
-          >
-            <div class="flex items-center gap-3">
-              <span class="text-xl">⚡</span>
-              <div>
-                <div class="flex items-center gap-2">
-                  <h4 class="text-xs font-bold text-white">Oylik Obuna (Standart)</h4>
-                  <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-sky-500/20 text-sky-300">30 KUN</span>
-                </div>
-                <p class="text-[10px] text-zinc-400 mt-0.5">1 PC uchun oyiga 20 000 UZS</p>
-              </div>
-            </div>
-            <div class="w-4 h-4 rounded-full border flex items-center justify-center ${f.licenseType === 'MONTHLY' ? 'border-sky-400 bg-sky-400' : 'border-zinc-600'}">
-              ${f.licenseType === 'MONTHLY' ? '<span class="text-black text-[9px] font-bold">✓</span>' : ''}
-            </div>
-          </div>
-
-          <!-- C) Annual (365 kun) -->
-          <div 
-            onclick="window.setLicenseType('ANNUAL')"
-            class="p-3 rounded-2xl border transition cursor-pointer flex items-center justify-between ${f.licenseType === 'ANNUAL' ? 'bg-purple-500/10 border-purple-500/60 shadow-lg shadow-purple-500/10' : 'bg-zinc-900/70 border-zinc-800 hover:border-zinc-700'}"
-          >
-            <div class="flex items-center gap-3">
-              <span class="text-xl">👑</span>
-              <div>
-                <div class="flex items-center gap-2">
-                  <h4 class="text-xs font-bold text-white">Yillik Obuna (Pro)</h4>
-                  <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-purple-500/20 text-purple-300">-15% CHEGIRMA</span>
-                </div>
-                <p class="text-[10px] text-zinc-400 mt-0.5">365 kun uzluksiz texnik ko'mak</p>
-              </div>
-            </div>
-            <div class="w-4 h-4 rounded-full border flex items-center justify-center ${f.licenseType === 'ANNUAL' ? 'border-purple-400 bg-purple-400' : 'border-zinc-600'}">
-              ${f.licenseType === 'ANNUAL' ? '<span class="text-black text-[9px] font-bold">✓</span>' : ''}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 3. Kutilayotgan Oylik SaaS To'lovi Xulosasi -->
-      <div class="p-3 rounded-2xl bg-zinc-900/80 border border-zinc-800 text-xs space-y-1">
-        <div class="flex items-center justify-between text-zinc-400">
-          <span>Tarif hisobi (${pcs} ta PC &times; 20 000 UZS):</span>
-          <span class="font-mono font-bold text-white">${formatMoney(monthlyTotal)}/oy</span>
-        </div>
-        <div class="flex items-center justify-between text-zinc-500 text-[10px]">
-          <span>Litsenziya muddati:</span>
-          <span class="text-sky-400 font-mono">${f.licenseType === 'TRIAL' ? '7 kun (Sinov)' : (f.licenseType === 'ANNUAL' ? '365 kun' : '30 kun')}</span>
-        </div>
-      </div>
+      <section class="rounded-2xl border border-zinc-700 p-4 space-y-3 text-xs text-zinc-300">
+        <h4 class="font-bold text-emerald-400">14 kun bepul · Business</h4>
+        <p>Sinov klub yaratilishi bilan boshlanadi. Avtomatik to‘lov yo‘q. Kassa kompyuteri hisobga kirmaydi.</p>
+        <div class="flex justify-between"><b>Standard</b><span id="standardPreview">${formatMoney(monthlyTotal)} / oy</span></div>
+        <p>Kassa, seanslar, VIP, tariflar, bar, o‘yinlar va asosiy hisobotlar.</p>
+        <div class="flex justify-between"><b>Business</b><span id="businessPreview">${formatMoney(pcs*30000)} / oy</span></div>
+        <p>Qo‘shimcha mobil boshqaruv, Telegram bronlari va egasiga xabarlar.</p>
+        <p class="text-sky-400">To‘lov tushganda «Billing» bo‘limida tarif va muddatni tanlang.</p>
+      </section>
 
       <!-- Step 2 Buttons -->
       <div class="flex items-center gap-2 pt-2">
@@ -401,7 +327,7 @@ function renderStep3() {
       </div>
 
       <div>
-        <h4 class="text-sm font-extrabold text-white tracking-tight">${club.name} Muvaffaqiyatli Qo'shildi!</h4>
+        <h4 class="text-sm font-extrabold text-white tracking-tight">${escapeValue(club.name)} Muvaffaqiyatli Qo'shildi!</h4>
         <p class="text-xs text-zinc-400 mt-1">Litsenziya kaliti yaratildi va tarmoq kutish rejimiga o'tdi.</p>
       </div>
 
@@ -491,11 +417,8 @@ window.openAddClubModal = function() {
     ownerName: '',
     ownerPhone: '+998',
     totalWorkstations: 16,
-    licenseType: 'MONTHLY',
-    licenseDays: 30,
-    tariffType: 'PER_PC',
-    tariffPricePerPc: 20000,
-    tariffFixedPrice: 500000
+    licenseType: 'TRIAL',
+    licenseDays: 14
   };
 
   const container = ensureModalContainer();
@@ -523,11 +446,11 @@ window.goToWizardStep = function(step) {
     const phoneInput = document.getElementById('wizardOwnerPhone');
     const errEl = document.getElementById('wizardStep1Error');
 
-    if (nameInput && nameInput.value) wizardState.form.name = nameInput.value.trim();
-    if (cityInput && cityInput.value) wizardState.form.city = cityInput.value.trim();
-    if (districtInput && districtInput.value) wizardState.form.district = districtInput.value.trim();
-    if (ownerInput && ownerInput.value) wizardState.form.ownerName = ownerInput.value.trim();
-    if (phoneInput && phoneInput.value) wizardState.form.ownerPhone = phoneInput.value.trim();
+    if (nameInput) wizardState.form.name = nameInput.value.trim();
+    if (cityInput) wizardState.form.city = cityInput.value.trim();
+    if (districtInput) wizardState.form.district = districtInput.value.trim();
+    if (ownerInput) wizardState.form.ownerName = ownerInput.value.trim();
+    if (phoneInput) wizardState.form.ownerPhone = phoneInput.value.trim();
 
     const f = wizardState.form;
     if (!f.name || !f.name.trim()) {
@@ -543,12 +466,10 @@ window.goToWizardStep = function(step) {
       return;
     }
 
-    // Egasi va telefon bo'sh bo'lsa, qotib qolmasligi uchun avtomatik to'ldirish
-    if (!f.ownerName || !f.ownerName.trim()) {
-      f.ownerName = 'Klub Rahbari';
-    }
-    if (!f.ownerPhone || f.ownerPhone.trim().length < 5) {
-      f.ownerPhone = '+998901234567';
+    if(!f.ownerName||f.ownerPhone.replace(/\D/g,'').length<7){
+      if(errEl){errEl.textContent='Klub egasi va telefon raqamini kiriting.';errEl.classList.remove('hidden');}
+      (!f.ownerName?ownerInput:phoneInput)?.focus();
+      return;
     }
   }
 
@@ -560,33 +481,25 @@ window.adjustWorkstations = function(delta) {
   triggerHaptic(10);
   let val = (wizardState.form.totalWorkstations || 16) + delta;
   if (val < 1) val = 1;
-  if (val > 250) val = 250;
+  if (val > 10000) val = 10000;
   wizardState.form.totalWorkstations = val;
   renderAddClubModal();
 };
 
 window.setWorkstations = function(val) {
-  let num = parseInt(val, 10);
-  if (isNaN(num) || num < 1) num = 1;
-  if (num > 250) num = 250;
-  wizardState.form.totalWorkstations = num;
-  renderAddClubModal();
-};
-
-window.setLicenseType = function(type) {
-  triggerHaptic(15);
-  wizardState.form.licenseType = type;
-  if (type === 'TRIAL') wizardState.form.licenseDays = 7;
-  else if (type === 'MONTHLY') wizardState.form.licenseDays = 30;
-  else if (type === 'ANNUAL') wizardState.form.licenseDays = 365;
-  renderAddClubModal();
+  const n=Number(val),ok=Number.isInteger(n)&&n>=1&&n<=10000;
+  wizardState.form.totalWorkstations=ok?n:null;
+  document.getElementById('seatPreview').textContent=ok?n+' ta PC':'1 – 10 000';
+  document.getElementById('standardPreview').textContent=ok?formatMoney(n*20000)+' / oy':'—';
+  document.getElementById('businessPreview').textContent=ok?formatMoney(n*30000)+' / oy':'—';
+  document.getElementById('btnSubmitClubWizard').disabled=!ok;
 };
 
 window.submitClubRegistration = async function() {
   if (wizardState.isSubmitting) return;
 
   const f = wizardState.form;
-  if (!f.name || !f.ownerName || !f.ownerPhone) {
+  if (!f.name || !f.ownerName || !f.ownerPhone || !f.totalWorkstations) {
     showModalToast("⚠️ Barcha majburiy maydonlarni to'ldiring.");
     return;
   }
@@ -611,15 +524,12 @@ window.submitClubRegistration = async function() {
         ownerPhone: f.ownerPhone.trim(),
         totalWorkstations: f.totalWorkstations,
         licenseType: f.licenseType,
-        licenseDays: f.licenseDays,
-        tariffType: f.tariffType,
-        tariffPricePerPc: f.tariffPricePerPc,
-        tariffFixedPrice: f.tariffFixedPrice
+        licenseDays: f.licenseDays
       })
     });
 
     const data = await res.json();
-    if (res.ok && data.success && data.club?.api_secret_token) {
+    if (res.ok && data.success && (data.club?.api_secret_token || data.club?.licenseKey)) {
       wizardState.createdClub = data.club;
       wizardState.currentStep = 3;
       showModalToast("✓ Klub saqlandi va litsenziya kaliti yaratildi!");

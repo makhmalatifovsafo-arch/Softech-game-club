@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using Microsoft.Win32;
+using Softech.Security;
 
 namespace ClientSetup
 {
@@ -16,7 +17,14 @@ namespace ClientSetup
         public MainWindow()
         {
             InitializeComponent();
+            ChkPlayerShell.Checked+=(_,_)=>ShowStartupOptions(false);
+            ChkPlayerShell.Unchecked+=(_,_)=>ShowStartupOptions(true);
             LoadDesk();
+        }
+
+        private void ShowStartupOptions(bool ordinary)
+        {
+            ChkDesktopShortcut.Visibility=ChkAutoStart.Visibility=ordinary?Visibility.Visible:Visibility.Collapsed;
         }
 
         private void LoadDesk()
@@ -25,7 +33,10 @@ namespace ClientSetup
             TxtWorkstationName.Clear();
             try
             {
-                var current=ClientSetupConfiguration.ReadExisting(Path.Combine(TxtInstallPath.Text.Trim(),"config.json"));
+                bool existing=PlayerShell.Registered(TxtInstallPath.Text.Trim())!=null;
+                ChkPlayerShell.IsEnabled=!existing;
+                ChkPlayerShell.IsChecked=existing;
+                var current=ClientSetupConfiguration.ReadExisting(PlayerShell.ConfigPath(TxtInstallPath.Text.Trim()));
                 if (current==null) return;
                 var desk=ClientSetupConfiguration.Previous(current);
                 TxtWorkstationName.Text=desk.name;
@@ -61,11 +72,24 @@ namespace ClientSetup
                 return;
             }
 
+            string? playerSid=null;
             string mergedConfiguration;
             string? original;
             string configPath = Path.Combine(targetDir, "config.json");
             try
             {
+                var registered=PlayerShell.Registered(targetDir);
+                if(registered!=null)configPath=PlayerShell.ConfigPath(targetDir);
+                if(ChkPlayerShell.IsChecked==true || registered!=null)
+                {
+                    var player=PlayerAccount.Identify(targetDir);
+                    if(registered!=null&&registered!=player.sid)throw new IOException("Avvalgi o‘yinchi hisobida qayta oching.");
+                    if(MessageBox.Show($"Faqat {player.name} hisobida kirish oynasi Softech bo‘ladi. Boshqa Windows hisoblari o‘zgarmaydi. O‘yinchi hisobiga qayta kirish kerak. Davom etasizmi?",
+                        "Softech Shell",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                    if(registered==null && Directory.Exists(Path.GetDirectoryName(PlayerShell.DataFile(targetDir))))
+                        throw new IOException("Ushbu papkada eski o‘yinchi ma’lumotlari bor. Zaxira nusxasini saqlab, yangi papka tanlang.");
+                    playerSid=player.sid;
+                }
                 original = ClientSetupConfiguration.ReadExisting(configPath);
                 if (original!=null)
                 {
@@ -91,7 +115,7 @@ namespace ClientSetup
             PbProgress.IsIndeterminate = true;
             TxtStatus.Text = "Client fayllari ajratilmoqda va sozlanmoqda...";
 
-            bool createDesktopShortcut = ChkDesktopShortcut.IsChecked == true;
+            bool createDesktopShortcut = playerSid==null && ChkDesktopShortcut.IsChecked == true;
             bool enableAutoStart = ChkAutoStart.IsChecked == true;
 
             try
@@ -103,7 +127,10 @@ namespace ClientSetup
                         Directory.CreateDirectory(targetDir);
                     }
 
-                    // Agar eski NetCafeClient ishlab turgan bo'lsa, xavfsiz to'xtatamiz
+                    // A live player session must be closed by the operator, never by Setup.
+                    if(playerSid!=null && Process.GetProcessesByName("NetCafeClient").Length!=0)
+                        throw new IOException("Avval seansni tugating. Texnik xizmatda «Klientni yopish»ni bosing va qayta urining.");
+                    if(playerSid==null)
                     foreach (var proc in Process.GetProcessesByName("NetCafeClient"))
                     {
                         try
@@ -149,7 +176,7 @@ namespace ClientSetup
                         }
                     }
 
-                    ClientSetupConfiguration.SaveVerified(configPath, original, mergedConfiguration);
+                    if(playerSid==null)ClientSetupConfiguration.SaveVerified(configPath, original, mergedConfiguration);
 
                     // Shortcuts
                     string exePath = Path.Combine(targetDir, "NetCafeClient.exe");
@@ -164,8 +191,24 @@ namespace ClientSetup
                             description: "Softech Game Club Client Kiosk");
                     }
 
-                    ClientAutoStart.Configure(targetDir, enableAutoStart);
+                    if(playerSid==null)ClientAutoStart.Configure(targetDir, enableAutoStart);
                     Softech.Updates.UninstallRegistration.Install(targetDir, server: false);
+                    if(playerSid!=null)
+                    {
+                        if(PlayerAccount.Identify(targetDir).sid!=playerSid)throw new IOException("Windows hisobi o‘zgardi.");
+                        bool first=PlayerShell.Registered(targetDir)==null;
+                        PlayerAccount.SaveData(targetDir,playerSid,configPath,original,mergedConfiguration);
+                        try{PlayerShell.Enroll(targetDir,playerSid);}
+                        catch
+                        {
+                            // Keep the verified data for recovery. Never overwrite an existing profile.
+                            if(first && PlayerShell.Registered(targetDir)==null){
+                                var data=Path.GetDirectoryName(PlayerShell.DataFile(targetDir))!;
+                                Directory.Move(data,Path.Combine(targetDir,"PlayerData-backup-"+Guid.NewGuid().ToString("N")));
+                            }
+                            throw;
+                        }
+                    }
                 });
 
                 PbProgress.IsIndeterminate = false;
@@ -173,7 +216,8 @@ namespace ClientSetup
                 TxtStatus.Text = $"✅ {wsName} muvaffaqiyatli o'rnatildi va {serverUrl} manziliga sozlandi!";
                 TxtStatus.Foreground = System.Windows.Media.Brushes.LightGreen;
 
-                BtnStartClient.Visibility = Visibility.Visible;
+                BtnStartClient.Visibility = playerSid==null?Visibility.Visible:Visibility.Collapsed;
+                if(playerSid!=null)TxtStatus.Text="Softech tayyor. O‘yinchi Windows hisobidan chiqib, qayta kiring. Kassa menejeri rejimni tanlaydi.";
                 BtnInstall.Content = "Qayta Sozlash";
                 TxtCurrentEmergencyPassword.Clear();
                 TxtEmergencyPassword.Clear();

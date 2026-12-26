@@ -12,13 +12,14 @@ namespace NetCafeClient;
 public sealed record GameMenuPolicy(bool Enabled,long Revision,string[] Folders)
 {
     internal static readonly GameMenuPolicy Off=new(false,0,Array.Empty<string>());
+    public bool Confirmed { get; private init; }
     public static GameMenuPolicy Read(JsonElement config)
     {
         if(config.ValueKind!=JsonValueKind.Object||!config.TryGetProperty("gameMenu",out var policy)||
            policy.ValueKind!=JsonValueKind.Object||!policy.TryGetProperty("enabled",out var enabled)||
-           enabled.ValueKind!=JsonValueKind.True||
+           enabled.ValueKind is not (JsonValueKind.True or JsonValueKind.False)||
            !policy.TryGetProperty("revision",out var rev)||rev.ValueKind!=JsonValueKind.Number||
-           !rev.TryGetInt64(out var revision)||revision<=0||
+           !rev.TryGetInt64(out var revision)||revision<0||(enabled.GetBoolean()&&revision==0)||
            !policy.TryGetProperty("folders",out var roots)||roots.ValueKind!=JsonValueKind.Array||
            roots.GetArrayLength()>8)return Off;
         var folders=new List<string>();
@@ -31,24 +32,24 @@ public sealed record GameMenuPolicy(bool Enabled,long Revision,string[] Folders)
                 System.Text.RegularExpressions.Regex.IsMatch(path[3..],@"^(windows|users|programdata|program files( \(x86\))?|softechclient|softechserver)(\\|$)|\.(exe|bat|cmd|ps1|msi|com|lnk)$",System.Text.RegularExpressions.RegexOptions.IgnoreCase))return Off;
             folders.Add(path);
         }
-        return new(true,revision,folders.ToArray());
+        return new(enabled.GetBoolean(),revision,folders.ToArray()){Confirmed=true};
     }
 }
 
 public static class GameStart
 {
-    // Pass only local, validated paths or a numeric Steam URI to the existing
-    // Windows desktop. Never start a game directly from the elevated kiosk.
+    // Games run as the standard player. Starting Explorer here would also start the desktop.
     public static bool Request(ClubTitle game,Func<bool> active) =>
         ClubLibrary.TryPlay(game,active,target=>{
-            var start=new ProcessStartInfo
-            {
-                FileName=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),
-                UseShellExecute=false
-            };
-            start.ArgumentList.Add(target);
+            if(!PlayerDesktop.StandardAccount||!PlayerDesktop.Enrolled||PlayerDesktop.DesktopVisible)
+                throw new InvalidOperationException();
+            bool steam=target.StartsWith("steam://rungameid/",StringComparison.Ordinal);
+            if(!steam && (!Path.IsPathFullyQualified(target)||!File.Exists(target)||
+                !target.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException();
+            var start=new ProcessStartInfo(target){UseShellExecute=steam};
+            if(!steam)start.WorkingDirectory=Path.GetDirectoryName(target)!;
             using var process=Process.Start(start);
-            if(process==null)throw new InvalidOperationException();
+            if(process==null&&!steam)throw new InvalidOperationException();
         });
 }
 
@@ -96,12 +97,23 @@ public partial class App
     private GameMenuPolicy _desiredMenu=GameMenuPolicy.Off,_currentMenu=GameMenuPolicy.Off;
     private void ReceiveGameMenu(GameMenuPolicy next)
     {
-        _desiredMenu=next;
+        // LAN configuration cannot enroll a Windows account or replace RunPad.
+        if(!next.Confirmed&&PlayerDesktop.Enrolled){
+            _lockWindow?.ShowError("Kassa rejimni tasdiqlamadi. Kassa versiyasi va sozlamalarini tekshiring.");
+            return;
+        }
+        _desiredMenu=IsDevMode||PlayerDesktop.Enrolled?next:GameMenuPolicy.Off;
         ApplyGameMenu();
     }
     private void ApplyGameMenu()
     {
-        if(_isSessionActive||_isMaintenance||_lockWindow==null||_timeWidget==null||
+        if(_isSessionActive||_isMaintenance||_lockWindow==null||_timeWidget==null)return;
+        if(_desiredMenu.Enabled&&!IsDevMode&&PlayerDesktop.State!="ready"){
+            _lockWindow.ShowGameMenu(false);
+            _lockWindow.ShowError("Shell uchun o‘yinchi Windows hisobiga qayta kiring.");
+            return;
+        }
+        if(
            (_currentMenu.Enabled==_desiredMenu.Enabled&&_currentMenu.Revision==_desiredMenu.Revision&&
             _currentMenu.Folders.SequenceEqual(_desiredMenu.Folders)))return;
         try
@@ -117,6 +129,7 @@ public partial class App
         catch(Exception ex)
         {
             _currentMenu=GameMenuPolicy.Off;
+            _lockWindow.ShowError("O‘yinlar oynasini ochib bo‘lmadi. Administratorga murojaat qiling.");
             _lockWindow.ShowGameMenu(false);
             _timeWidget.LibraryHost=null;
             System.Diagnostics.Trace.TraceWarning("Game menu: "+ex.Message);
@@ -190,6 +203,7 @@ public partial class App
         if(!_stage.IsVisible)
         {
             _library!.ResumeSelection(_lobby?.SelectedKey);
+            _stage.WindowState=WindowState.Maximized;
             _stage.Show();_stage.Activate();
         }
         if(!IsDevMode)LockWindow.HideWindowsTaskbar();

@@ -1,6 +1,15 @@
 // These releases intentionally open without the full-screen presentation.
 export const presentationlessReleases=['1.3.5','1.3.6','1.3.14','1.3.15','1.3.16','1.3.17','1.3.18','1.3.19','1.3.20','1.3.21','1.3.22','1.3.23','1.3.24','1.3.25','1.3.26'];
 export const releaseNotes={
+ '1.3.28':{
+  title:'Klientlar uchun Windows va Softech Shell',
+  intro:'Softech Game Club',
+  slides:[
+   {roles:['club_owner','manager'],icon:'▦',title:'Klientda ish muhitini tanlang',text:'Windows yoki RunPad ishlatayotgan bo‘lsangiz, Windows rejimini qoldiring. Softech Shell uchun oddiy o‘yinchi hisobida klient Setup orqali tayyorgarlikni tasdiqlang. Avval bitta bo‘sh PC’da sinang.',action:'Sozlamalar → Klient kompyuterlar'},
+   {roles:['club_owner','manager','administrator'],icon:'✓',title:'Texnik xizmatga kirish',text:'Avval seansni yoping. Klientda Ctrl + Alt + Shift + F12 ni bosing. Admin parolini kiritib, «Texnik xizmat»ni tanlang. Ish tugagach hujjatlarni saqlang va «Softech’ga qaytish»ni bosing.',action:'O‘yinchi Windows hisobiga qayta kiring'},
+   {roles:['club_owner','manager','administrator'],icon:'◇',title:'Seansni tayyor kompyuterga oching',text:'Texnik xizmatdagi PC yangi seans qabul qilmaydi. Boshqa stoldan seans ko‘chirish uchun ham xizmat tugashini kuting yoki boshqa bo‘sh PC tanlang.',action:'Klientda o‘yinlar oynasi qaytganini tekshiring'}
+  ]
+ },
  '1.3.27':{
   title:'O‘yinlar menyusi va kassa nazorati',
   intro:'Softech Game Club',

@@ -87,7 +87,10 @@ public partial class WebSocketClientService
     public bool CanSelfClose { get; private set; }
     public event Action<string>?                               OnPowerCommand;       // SHUTDOWN | REBOOT | LOCK | UNLOCK
     public event Action<long?, string?>?                       OnForceClientUpdate;
+    private volatile bool _hasShellConfig;
+    internal bool ShellConfirmed => _hasShellConfig && IsLoginReady;
     public event Action<GameMenuPolicy>? OnGameMenu;
+    internal Func<string>? ShellState {get;set;}
     public event Action<string, double, string, string>?       OnPcConfigReceived;   // zoneName, pricePerHour, formattedRate, qrToken
     public event Action<string, string>?                       OnEmergencyLockdown;  // reason, message (SaaS Remote Kill-Switch)
 
@@ -109,7 +112,7 @@ public partial class WebSocketClientService
             var pending=pair.Value;
             if(pending.Pc!=PcNumber||pending.Server!=_config.ServerUrl){_maintenanceEvents.TryRemove(pair.Key,out _);continue;}
             if(pending.Next>now||!_maintenanceEvents.TryUpdate(pair.Key,(pending.Pc,pending.Server,now+10000),pending))continue;
-            _=SendRawAsync(new{type="MAINTENANCE_STARTED",payload=new{eventId=pair.Key}});
+            _=SendRawAsync(new{type="MAINTENANCE_STARTED",payload=new{eventId=pair.Key,playerShell=ShellState?.Invoke()}});
         }
     }
     public bool   IsConnected     => _confirmed && _client?.State == WebSocketState.Open;
@@ -191,7 +194,7 @@ public partial class WebSocketClientService
     private static string GetConfigFilePath()
     {
         // STRICT REQUIREMENT: AppContext.BaseDirectory instead of Directory.GetCurrentDirectory()
-        return Path.Combine(AppContext.BaseDirectory, "config.json");
+        return Softech.Security.PlayerShell.ConfigPath(AppContext.BaseDirectory);
     }
 
     private long _handshakeDeadline;
@@ -319,6 +322,7 @@ public partial class WebSocketClientService
                 else _failed++;
                 _confirmed=false;
                 _hasDeskConfig=false;
+                _hasShellConfig=false;
                 _serverLock=false;
                 System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                 {
@@ -364,6 +368,7 @@ public partial class WebSocketClientService
                 kioskKey = _kiosk.ChannelKey,
                 bookingScreenVersion = 1,
                 sessionSyncVersion = 1,
+                playerShell = ShellState?.Invoke(),
                 activeSessionId = _activeSessionId,
                 deviceLicensePending = _waitingForDeviceLicense,
                 ipAddress = localIp,
@@ -405,6 +410,7 @@ public partial class WebSocketClientService
                     {
                         pcNumber = _config.PcNumber,
                         sessionSyncVersion = 1,
+                        playerShell = ShellState?.Invoke(),
                         activeSessionId = _activeSessionId,
                         deviceLicensePending = _waitingForDeviceLicense,
                         deskIssue = _issue=="BACKUP_FAILED" ? _issue : null,
@@ -843,9 +849,12 @@ public partial class WebSocketClientService
                         System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                         {
                             if(_attempt!=_config || !IsConnected)return;
-                            _hasDeskConfig=true;
-                            if(command=="CONFIG_UPDATE"||command=="HANDSHAKE_ACK")
-                                OnGameMenu?.Invoke(GameMenuPolicy.Read(data));
+                            if(command=="CONFIG_UPDATE"||command=="HANDSHAKE_ACK"){
+                                var menu=GameMenuPolicy.Read(data);
+                                _hasShellConfig=menu.Confirmed;
+                                OnGameMenu?.Invoke(menu);
+                            }
+                            _hasDeskConfig=!PlayerDesktop.Enrolled||_hasShellConfig;
                             OnPcConfigReceived?.Invoke(zone,price,formatted,qr);
                         });
                     }

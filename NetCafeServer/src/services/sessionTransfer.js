@@ -1,3 +1,5 @@
+import { ClientManager } from './clientManager.js';
+import { readMenu, shellStartIssue } from './gameMenu.js';
 import { db, getClubSettings } from '../db.js';
 import { assertBookingAvailability } from './bookingAvailability.js';
 import { recordSessionTransfer } from './sessionTransferHistory.js';
@@ -21,6 +23,11 @@ function prepareTransfer({fromComputerId,toComputerId,clubId,now=Date.now()}) {
     if (!from || !to) throw fail('Kompyuter topilmadi yoki boshqa klubga tegishli.');
     if (from.id===to.id) throw fail('Bir xil kompyuterga ko‘chirib bo‘lmaydi.');
     if (from.club_id!==to.club_id) throw fail('Turli klublar o‘rtasida ko‘chirib bo‘lmaydi.');
+    const player=ClientManager.clients.get(to.id);
+    if(player?.playerShell){
+      const issue=shellStartIssue(player.playerShell,readMenu(db,to.club_id).enabled);
+      if(issue)throw fail(issue,409);
+    }
     if (to.current_session_id || db.prepare("SELECT id FROM sessions WHERE computer_id=? AND status='ACTIVE'").get(to.id))
       throw fail('Maqsad kompyuterda faol seans mavjud.');
     let session=db.prepare("SELECT * FROM sessions WHERE id=? AND computer_id=? AND club_id=? AND status='ACTIVE'")

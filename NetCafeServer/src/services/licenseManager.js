@@ -82,11 +82,12 @@ export class LicenseManager {
   /**
    * 1. Litsenziya tizimini initsializatsiya qilish (Server ishga tushganda chaqiriladi)
    */
-  static init({ clientBroadcaster = null, sessionDropper = null, onLicenseActivated = null, validateBinding = null, onVerified = null, installation = null } = {}) {
+  static init({ clientCount = null, clientBroadcaster = null, sessionDropper = null, onLicenseActivated = null, validateBinding = null, onVerified = null, installation = null } = {}) {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
 
+    this.clientCount = clientCount;
     this.clientBroadcaster = clientBroadcaster;
     this.sessionDropper = sessionDropper;
     this.onLicenseActivated = onLicenseActivated;
@@ -195,7 +196,7 @@ export class LicenseManager {
           clubName,
           requestRenewal: ['LOCKED_BY_ADMIN','EXPIRED'].includes(this.state),
           hardwareFingerprint: hwid,
-          totalPcs: 16,
+          totalPcs: this.licenseData?.maxPcs || this.clientCount?.() || undefined,
           serverVersion: installedVersion()
         })
       });
@@ -235,7 +236,7 @@ export class LicenseManager {
         body: JSON.stringify({
           licenseKey: licenseKey.trim(),
           hardwareFingerprint: hwid,
-          totalPcs: 16,
+          totalPcs: this.licenseData?.maxPcs || this.clientCount?.() || undefined,
           serverVersion: installedVersion()
         })
       });
@@ -681,6 +682,11 @@ export class LicenseManager {
       (hasPerpetualLicense(this.licenseData) || Date.now()-this.lastVerifiedCloudTimestamp<=MAX_OFFLINE_LEASE_MS);
   }
 
+  static hasBusinessAccess() {
+    const plan=this.licenseData?.subscriptionPlan;
+    return plan==null || plan==='TRIAL' || plan==='BUSINESS';
+  }
+
   static getSignedLicense() {
     try { return JSON.parse(fs.readFileSync(LICENSE_FILE,'utf8')); } catch { return null; }
   }
@@ -694,6 +700,7 @@ export class LicenseManager {
       cloudUrl: this.cloudUrl,
       state: this.state,
       isOperational: this.isOperational(),
+      subscriptionPlan: this.licenseData?.subscriptionPlan || null,
       unlimitedOffline: this.isOperational() && hasPerpetualLicense(this.licenseData),
       hwid: this.requiresDeviceCheck() ? (this.installation?.hwid || null) : HwidService.getHardwareFingerprint(),
       clubName: this.licenseData?.clubName || 'Noma\'lum',

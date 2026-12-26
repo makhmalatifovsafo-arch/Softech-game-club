@@ -62,9 +62,17 @@ try{
  await page.locator('#refresh').click();await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
  assert.equal(await page.locator('#reportCategory').inputValue(),'BAR:CASH');
  let delayed=false;
- await page.route('**/api/mobile/dashboard/data?**',async route=>{if(!delayed){delayed=true;await new Promise(r=>setTimeout(r,500));}await route.continue();});
+ let releaseDelay;
+ const delayedRequest=new Promise(resolve=>{releaseDelay=resolve;});
+ await page.route('**/api/mobile/dashboard/data?**',async route=>{
+   if(delayed)return route.continue();
+   delayed=true;
+   try{await new Promise(r=>setTimeout(r,500));await route.continue();}
+   finally{releaseDelay();}
+ });
  await page.locator('#refresh').click();await page.waitForFunction(()=>document.querySelector('#refresh').disabled);
  await page.locator('[data-tab=computers]').click();await page.locator('.pc-number').waitFor({timeout:5000});
+ assert.ok(delayed);await delayedRequest;
  await page.unroute('**/api/mobile/dashboard/data?**');
  console.log('PASS report category survives refresh and tab switch queues an immediate load');
  const reopened=await context.newPage();await reopened.goto(page.url());await reopened.locator('#reportFilter').waitFor();

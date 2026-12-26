@@ -25,4 +25,5 @@
     <Compile Include="../../Shared/Security/KioskPolicyRecovery.cs" Link="Security/KioskPolicyRecovery.cs"/>
     <Compile Include="../../Shared/Networking/ClientRemovalChannel.cs" Link="Networking/ClientRemovalChannel.cs"/>
   </ItemGroup>
+  <ItemGroup><Compile Include="../../Shared/Security/PlayerShell.cs" Link="Security/PlayerShell.cs" /></ItemGroup>
 </Project>

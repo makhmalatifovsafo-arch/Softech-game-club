@@ -157,27 +157,26 @@
         <img src="/icons/icon-192.svg" width="36" height="36" class="rounded-xl" alt="Softech">
         <div>
           <div class="flex items-center gap-1.5">
-            <h1 class="text-sm font-bold tracking-tight text-white">Softech Cockpit</h1>
+            <h1 class="text-sm font-bold tracking-tight text-white">Softech Admin</h1>
             <span data-app-version="/api/version" class="text-[11px] font-mono text-zinc-400">Versiya —</span>
-            <span class="px-1.5 py-0.2 rounded text-[9px] font-mono font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/20">MASTER</span>
           </div>
           <p id="cloudSyncStatus" class="text-[10px] text-zinc-400 flex items-center gap-1">
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span>Cloud SaaS Onlayn</span>
+            <span>Tarmoq ulangan</span>
           </p>
         </div>
       </div>
 
       <!-- Action Icons -->
       <div class="flex items-center gap-2">
-        <button type="button" onclick="refreshData()" class="w-9 h-9 rounded-xl glass-card flex items-center justify-center text-zinc-400 active:scale-95 transition" title="Yangilash">
+        <button type="button" onclick="window.refreshData?.()" aria-label="Yangilash" class="w-9 h-9 rounded-xl glass-card flex items-center justify-center text-zinc-400 active:scale-95 transition" title="Yangilash">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
           </svg>
         </button>
-        <div class="w-9 h-9 rounded-xl glass-card flex items-center justify-center text-zinc-300 font-mono text-xs font-bold border-sky-500/30">
-          UZ
-        </div>
+        <button type="button" class="sa-logout" onclick="window.handleLogout?.()" title="Hisobdan chiqish" aria-label="Hisobdan chiqish">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H4v16h6m5-13 5 5-5 5M8 12h12"/></svg>
+        </button>
       </div>
     </div>
 
@@ -346,7 +345,7 @@
         if (syncStatus) {
           syncStatus.innerHTML = `
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span>Cloud SaaS Onlayn</span>
+            <span>Tarmoq ulangan</span>
           `;
         }
       } else {
@@ -449,19 +448,6 @@
       triggerHaptic();
       showToast(`${tabName.toUpperCase()} bo'limi tanlandi`);
     };
-
-    function refreshData() {
-      triggerHaptic();
-      showToast('🔄 Ma\'lumotlar yangilanmoqda...');
-      setTimeout(() => {
-        showToast('✓ Ma\'lumotlar so\'nggi holatda.');
-      }, 600);
-    }
-
-    function openClubDetail(clubId) {
-      triggerHaptic();
-      showToast(`Filial boshqaruviga o'tilmoqda: ${clubId.toUpperCase()}`);
-    }
 
     // ========================================================================
     // 7. IN-APP GLASS AUTHENTICATION (NO PAGE RELOADS)

@@ -29,9 +29,20 @@ public partial class MaintenanceToolbarWindow : Window
         TxtPcStatus.Text = pcNumber>0 ? $"PC-{pcNumber:D2} | Qulf vaqtinchalik ochiq" : "Stol sozlanmagan";
     }
 
+    private bool _player;
+    internal void UsePlayerMode()
+    {
+        _player=true;
+        BtnRelock.Content="Softech’ga qaytish";
+        BtnExit.Content="Klientni yopish";
+        BtnExit.ToolTip="O‘rnatish yoki o‘chirishdan oldin";
+        BtnSettings.Visibility=Visibility.Collapsed;
+        Closing+=(_,e)=>{if(IsVisible&&!Dispatcher.HasShutdownStarted)e.Cancel=true;};
+    }
+
     private void BtnRelock_Click(object sender, RoutedEventArgs e)
     {
-        Hide();
+        if(!_player)Hide();
         OnRelockRequested?.Invoke();
     }
 
@@ -42,6 +53,9 @@ public partial class MaintenanceToolbarWindow : Window
 
     private void BtnExit_Click(object sender, RoutedEventArgs e)
     {
+        if(_player && System.Windows.MessageBox.Show(this,
+            "Klient yopiladi va Windows ish stoli ochiq qoladi. Yangilash yoki o‘chirishni tugatgach, Windows hisobidan chiqing. Davom etasizmi?",
+            "Texnik xizmat",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         OnExitRequested?.Invoke();
     }
 }

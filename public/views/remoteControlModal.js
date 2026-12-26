@@ -167,7 +167,7 @@ function bindCashierRecovery(form,id){
 function renderLicenseDialog() {
   const id=Number(remoteControlState.activeClubId);
   return `<div class="space-y-3 text-xs text-zinc-300">
-    <p>Faqat «Muddatni uzaytirish» obuna sanasini o‘zgartiradi. Tiklash blokni bekor qilmaydi.</p>
+    <p>Yangi klublar uchun obunani «Billing» orqali uzaytiring. Quyidagi kun kiritish maydoni faqat avvalgi shartlar uchun.</p>
     ${recoveryButtons(id)}
     <details class="rounded-xl border border-sky-500/30 p-3">
       <summary class="cursor-pointer font-semibold text-sky-300">Kassa qurilmasini tasdiqlash</summary>

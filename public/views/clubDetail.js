@@ -52,6 +52,8 @@ export async function fetchClubInspectorData(clubId) {
     return null;
   }
 
+  const target=window.cockpit?.view;
+  if(window.cockpit&&target?.name!=='inspector')return null;
   clubInspectorState.isLoading = true;
   clubInspectorState.activeClubId = clubId;
   const generation=++clubInspectorState.requestGeneration;
@@ -69,12 +71,13 @@ export async function fetchClubInspectorData(clubId) {
     });
 
   try {
-    const res = await fetch(`/api/telemetry/clubs/${clubId}`, {
+    const res = await fetch(`/api/telemetry/clubs/${clubId}`, {cache:'no-store',signal:AbortSignal.timeout(14000),
       headers: {
         'Authorization': `Bearer ${token}`
       }
     });
 
+    if(generation!==clubInspectorState.requestGeneration||token!==localStorage.getItem('softech_access_token'))return null;
     if (res.status === 401) {
       localStorage.removeItem('softech_access_token');
       if (window.showAuthModal) window.showAuthModal();
@@ -86,7 +89,7 @@ export async function fetchClubInspectorData(clubId) {
     }
 
     const data = await res.json();
-    if (data.success) {
+    if (data.success && Number(data.club?.id)===Number(clubId)) {
       if(clubInspectorState.activeClubId!==clubId||generation!==clubInspectorState.requestGeneration)return null;
       clubInspectorState.diagnostic=diagnosticResult?.data||null;
       clubInspectorState.diagnosticLoadState=diagnosticResult?.state||'loading';
@@ -99,7 +102,7 @@ export async function fetchClubInspectorData(clubId) {
     console.error('❌ [Club Inspector] Ma\'lumotlarni olishda xatolik:', err);
     showInspectorToast("Filial telemetriyasini yuklab bo'lmadi");
   } finally {
-    if(clubInspectorState.activeClubId===clubId)clubInspectorState.isLoading = false;
+    if(generation===clubInspectorState.requestGeneration)clubInspectorState.isLoading = false;
   }
 
   return null;
@@ -114,18 +117,10 @@ export async function fetchClubInspectorData(clubId) {
  * - Egasi, telefon, Telegram tugmasi, litsenziya muddati
  */
 function renderOverviewHeader(club) {
-  // Real-time indicator: Show green ping if club's last_heartbeat is within the last 90 seconds, otherwise display red "OFFLINE"
-  let isOnline = false;
-  const lastHeartbeatTime = club.last_heartbeat || club.last_heartbeat_at;
-  if (lastHeartbeatTime) {
-    const diffSeconds = (Date.now() - new Date(lastHeartbeatTime).getTime()) / 1000;
-    isOnline = diffSeconds <= 90;
-  } else {
-    isOnline = Boolean(club.is_online_now);
-  }
-
+  const isOnline=typeof club.is_online_now==='boolean'?club.is_online_now:
+    Date.parse(club.last_heartbeat_at||club.last_heartbeat)>Date.now()-90000;
   const daysLeft = club.license_days_left ?? 0;
-  const rawPhone = club.owner_phone || '+998901112233';
+  const rawPhone = String(club.owner_phone || '');
   const cleanPhone = rawPhone.replace(/[^\d+]/g, '');
   const telegramUsername = rawPhone.replace(/[^\d]/g, '');
 
@@ -182,11 +177,11 @@ function renderOverviewHeader(club) {
         <div class="flex items-center gap-2">
           <h2 class="text-lg font-black text-white tracking-tight leading-snug">${safeText(club.name)}</h2>
           <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/20">
-            📍 ${club.city || 'Toshkent'}
+            📍 ${safeText(club.city || 'Shahar kiritilmagan')}
           </span>
         </div>
         <p class="text-xs text-zinc-400 mt-1 font-mono flex items-center gap-2">
-          <span>LAN IP: <strong class="text-zinc-200">${club.server_lan_ip || '192.168.1.100'}</strong></span>
+          <span>LAN IP: <strong class="text-zinc-200">${safeText(club.server_lan_ip || '—')}</strong></span>
           <span class="text-zinc-600">•</span>
           <span>v${safeText(club.server_version || '—')}</span>
           <span class="text-zinc-600">•</span>
@@ -198,11 +193,11 @@ function renderOverviewHeader(club) {
       <div class="p-3.5 rounded-2xl bg-zinc-900/80 border border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div class="text-[10px] uppercase font-bold text-zinc-500 tracking-wider">Klub Rahbari</div>
-          <div class="text-sm font-bold text-white mt-0.5">${club.owner_name}</div>
-          <div class="text-xs font-mono text-zinc-400 mt-0.5">${rawPhone}</div>
+          <div class="text-sm font-bold text-white mt-0.5">${safeText(club.owner_name||"Rahbar kiritilmagan")}</div>
+          <div class="text-xs font-mono text-zinc-400 mt-0.5">${safeText(rawPhone||'Telefon kiritilmagan')}</div>
         </div>
 
-        <div class="flex items-center gap-2 pt-1 sm:pt-0">
+        <div class="${telegramUsername?'flex':'hidden'} items-center gap-2 pt-1 sm:pt-0">
           <!-- 📞 To'g'ridan-to'g'ri Telefon -->
           <a 
             href="tel:${cleanPhone}" 
@@ -248,7 +243,7 @@ function renderOverviewHeader(club) {
             <span class="text-base">🛡️</span>
             <div>
               <span class="text-xs font-bold text-white tracking-tight">Supabase Cloud Litsenziya & Kill-Switch</span>
-              <span class="text-[10px] text-zinc-400 block font-mono">HWID: <strong class="text-sky-400">${club.hardware_fingerprint || '—'}</strong></span>
+              <span class="text-[10px] text-zinc-400 block font-mono">HWID: <strong class="text-sky-400">${safeText(club.hardware_fingerprint || '—')}</strong></span>
             </div>
           </div>
           <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold ${club.status === 'BLOCKED' || club.status === 'SUSPENDED' || club.status === 'SUSPENDED_PAYMENT' || club.license_status === 'LOCKED_BY_ADMIN' ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40 animate-pulse' : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'}">
@@ -428,7 +423,7 @@ function renderWorkstationsMatrix(workstations) {
         </div>
         <div class="flex items-center gap-1.5 text-rose-400">
           <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
-          <span>O'chiq (${offline})</span>
+          <span>Aloqa yo‘q (${offline})</span>
         </div>
       </div>
 
@@ -450,7 +445,7 @@ function renderWorkstationsMatrix(workstations) {
             const gamer = pc.session?.gamerName || 'Mijoz';
             const mins = pc.session?.playedMinutes ?? '—';
             playerSubtitle = `
-              <div class="text-[9px] font-mono text-white font-bold truncate mt-1">${gamer}</div>
+              <div class="text-[9px] font-mono text-white font-bold truncate mt-1">${safeText(gamer)}</div>
               <div class="text-[8px] font-mono text-sky-300">${mins} daq</div>
             `;
           } else if (status === 'AVAILABLE') {
@@ -474,13 +469,12 @@ function renderWorkstationsMatrix(workstations) {
           }
 
           return `
-            <div 
-              onclick="selectInspectorWorkstation('${pc.pcNumber}')" 
+            <button type="button" data-desk="${safeText(pc.pcNumber)}" onclick="selectInspectorWorkstation(this.dataset.desk)"
               class="rounded-2xl p-2 border flex flex-col justify-between items-center text-center cursor-pointer active:scale-90 transition-all select-none min-h-[82px] ${cardStyle}"
             >
               <!-- Top Row: PC Number & Zone -->
               <div class="w-full flex items-center justify-between text-[9px] font-mono">
-                <span class="font-bold text-white">${pc.pcNumber}</span>
+                <span class="font-bold text-white">${safeText(pc.pcNumber)}</span>
                 <span class="w-1.5 h-1.5 rounded-full ${badgeDot}"></span>
               </div>
 
@@ -491,10 +485,10 @@ function renderWorkstationsMatrix(workstations) {
 
               <!-- Bottom: Zone indicator pill -->
               <div class="w-full mt-1 pt-1 border-t border-white/10 flex items-center justify-center">
-                <span class="text-[8px] font-mono uppercase tracking-wider text-zinc-400">${pc.zoneName || 'STD'} • v${fleet.client||'?'}</span>
+                <span class="text-[8px] font-mono uppercase tracking-wider text-zinc-400">${safeText(pc.zoneName || "—")} • v${fleet.client||'?'}</span>
               </div>
               ${!['IDLE','INSTALLED'].includes(fleet.status)?`<div class="text-[8px] mt-1 ${fleet.color}">${fleetEsc(fleet.label)}</div>`:''}
-            </div>
+            </button>
           `;
         }).join('')}
       </div>
@@ -525,11 +519,11 @@ function renderWorkstationSessionModal() {
         <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
           <div class="flex items-center gap-2.5">
             <div class="w-10 h-10 rounded-2xl ${isOccupied ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30' : (isAvailable ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border border-rose-500/30')} flex items-center justify-center font-mono font-black text-sm">
-              ${pc.pcNumber}
+              ${safeText(pc.pcNumber)}
             </div>
             <div>
-              <h4 class="text-sm font-bold text-white tracking-tight">${pc.pcNumber} Tafsilotlari</h4>
-              <p class="text-[10px] text-zinc-400 font-mono">${pc.zoneName} Zal zonasi</p>
+              <h4 class="text-sm font-bold text-white tracking-tight">${safeText(pc.pcNumber)} Tafsilotlari</h4>
+              <p class="text-[10px] text-zinc-400 font-mono">${safeText(pc.zoneName)} Zal zonasi</p>
             </div>
           </div>
           <button type="button" onclick="closeInspectorWorkstationModal()" class="w-8 h-8 rounded-full bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center transition">
@@ -545,7 +539,7 @@ function renderWorkstationSessionModal() {
           ${pc.updateTargetVersion?`<div class="flex justify-between"><span class="text-zinc-400">Maqsad:</span><span class="font-mono">v${fleetEsc(pc.updateTargetVersion)}</span></div>`:''}
           ${pc.updateReceiptId?`<div class="text-[10px] text-emerald-400 break-all">${fleet.status==='INSTALLED'?'Tasdiq receipt':'Urinish ID'}: ${fleetEsc(pc.updateReceiptId)}</div>`:''}
           ${pc.updateError?`<div class="p-2 rounded-lg bg-rose-950/40 border border-rose-500/30 text-[10px] text-rose-300">${fleetEsc(pc.updateError)}</div>`:''}
-          <button type="button" onclick="updateSingleClient('${fleetEsc(pc.pcNumber)}')" ${pc.status==='OFFLINE'?'disabled':''}
+          <button type="button" id="updateDesk" data-pc="${safeText(pc.pcNumber)}" onclick="updateSingleClient(this.dataset.pc)" ${pc.status==='OFFLINE'?'disabled':''}
             class="w-full py-2 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white font-bold text-xs">
             Shu clientni yangilash
           </button>
@@ -556,7 +550,7 @@ function renderWorkstationSessionModal() {
           <div class="flex items-center gap-2">
             <span class="w-2.5 h-2.5 rounded-full ${isOccupied ? 'bg-sky-400 animate-pulse' : (isAvailable ? 'bg-emerald-400' : 'bg-rose-500')}"></span>
             <span class="font-bold text-white">
-              ${isOccupied ? 'Faol O\'yin Seansi Ketmoqda' : (isAvailable ? 'Kompyuter Bo\'sh (Kutish rejimida)' : 'Kompyuter O\'chiq / Aloqa yo\'q')}
+              ${isOccupied ? 'Faol O\'yin Seansi Ketmoqda' : (isAvailable ? 'Kompyuter Bo\'sh (Kutish rejimida)' : 'Aloqa yo‘q')}
             </span>
           </div>
           <span class="font-mono text-[10px] text-zinc-400">${pc.status}</span>
@@ -568,12 +562,12 @@ function renderWorkstationSessionModal() {
             <div class="flex justify-between items-center">
               <span class="text-zinc-400">O'yinchi niki:</span>
               <span class="font-mono font-bold text-white text-sm bg-sky-500/15 px-2 py-0.5 rounded border border-sky-500/30">
-                ${session.gamerName}
+                ${safeText(session.gamerName)}
               </span>
             </div>
             <div class="flex justify-between items-center pt-1.5 border-t border-zinc-800/80">
               <span class="text-zinc-400">Boshlangan vaqti:</span>
-              <span class="font-mono text-zinc-200">${session.startedAt}</span>
+              <span class="font-mono text-zinc-200">${safeText(session.startedAt)}</span>
             </div>
             <div class="flex justify-between items-center pt-1.5 border-t border-zinc-800/80">
               <span class="text-zinc-400">O'ynalgan davomiylik:</span>
@@ -599,33 +593,14 @@ function renderWorkstationSessionModal() {
         ` : `
           <div class="p-4 rounded-2xl bg-zinc-900/60 border border-zinc-800 text-center space-y-1">
             <div class="text-2xl">⚠️</div>
-            <div class="text-xs font-bold text-rose-400">Kompyuter tarmog'i uzilgan</div>
+            <div class="text-xs font-bold text-rose-400">Kompyuter bilan aloqa yo‘q</div>
             <p class="text-[11px] text-zinc-400 max-w-xs mx-auto">
               Lokal tarmoq kabeli yoki quvvat manbai holatini tekshirish tavsiya etiladi.
             </p>
           </div>
         `)}
 
-        <!-- Quick Remote Actions -->
-        <div class="flex items-center gap-2 pt-1">
-          <button 
-            type="button" 
-            onclick="sendWorkstationQuickSignal('${pc.pcNumber}', 'RESTART_PC')" 
-            class="flex-1 py-2 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition border border-zinc-700"
-          >
-            <span>🔄</span>
-            <span>Qayta Yoqish</span>
-          </button>
-          
-          <button 
-            type="button" 
-            onclick="sendWorkstationQuickSignal('${pc.pcNumber}', 'LOCK_SCREEN')" 
-            class="flex-1 py-2 px-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 active:scale-95 text-sky-400 text-xs font-bold flex items-center justify-center gap-1.5 transition border border-sky-500/30"
-          >
-            <span>🔒</span>
-            <span>Ekranni Qulflash</span>
-          </button>
-        </div>
+        <p class="sa-info">Ekranni qulflash yoki kompyuterni qayta yoqish uchun klub kassasidagi PC boshqaruvidan foydalaning.</p>
       </div>
     </div>
   `;
@@ -639,6 +614,7 @@ function renderWorkstationSessionModal() {
  * Render the entire Club Inspector screen into the root container
  */
 export function renderClubInspectorView() {
+  if(window.cockpit&&window.cockpit.view?.name!=='inspector')return;
   const container = document.getElementById('dashboardContent');
   if (!container) return;
 
@@ -763,11 +739,14 @@ function renderKillSwitchModal() {
 
 window.openClubDetailInspector = async function(clubId) {
   triggerHaptic(20);
-  showInspectorToast("Filial telemetriyasi ochilmoqda...");
-  const data = await fetchClubInspectorData(clubId);
-  if (data) {
-    renderClubInspectorView();
-  }
+  const app=window.cockpit,target=app?.enter('inspector');
+  clubInspectorState.selectedPc=null;
+  clubInspectorState.isKillSwitchModalOpen=false;
+  clubInspectorState.clubData=null;
+  const data=await fetchClubInspectorData(clubId);
+  if(app&&!app.active(target))return;
+  if(data){renderClubInspectorView();app?.stamp(true);}
+  else app?.failure('Klub ma’lumotlari olinmadi.',()=>window.openClubDetailInspector(clubId));
 };
 
 window.closeClubDetailInspector = function() {
@@ -824,8 +803,9 @@ setInterval(async()=>{
     const response=await fetch(`/api/clubs/${id}/fleet`,{headers:{Authorization:`Bearer ${token}`},cache:'no-store',signal:AbortSignal.timeout(8000)});
     if(!response.ok)throw Error();const data=await response.json();
     if(id!==clubInspectorState.activeClubId||generation!==clubInspectorState.requestGeneration)return;
-    clubInspectorState.workstations=data.workstations||[];
-    if(clubInspectorState.selectedPc){const selected=clubInspectorState.selectedPc.pcNumber;clubInspectorState.selectedPc=clubInspectorState.workstations.find(pc=>pc.pcNumber===selected)||null;}
+    if(!Array.isArray(data.workstations)||clubInspectorState.isKillSwitchModalOpen||pendingDeskUpdates.size)return;
+    clubInspectorState.workstations=data.workstations;
+    if(clubInspectorState.selectedPc){const selected=clubInspectorState.selectedPc.pcNumber;clubInspectorState.selectedPc=clubInspectorState.workstations.find(pc=>String(pc.pcNumber)===String(selected))||null;}
     renderClubInspectorView();
   }catch{/* The last verified fleet remains visible. */}finally{fleetRefreshing=false;}
 },15000);
@@ -833,15 +813,12 @@ setInterval(async()=>{
 window.refreshClubDetailInspector = async function() {
   triggerHaptic(15);
   if (!clubInspectorState.activeClubId) return;
-  showInspectorToast("Ma'lumotlar qayta yuklanmoqda...");
-  await fetchClubInspectorData(clubInspectorState.activeClubId);
-  renderClubInspectorView();
-  showInspectorToast("✓ Filial holati yangilandi");
+  return window.openClubDetailInspector(clubInspectorState.activeClubId);
 };
 
 window.selectInspectorWorkstation = function(pcNumber) {
   triggerHaptic(15);
-  const pc = clubInspectorState.workstations.find(w => w.pcNumber === pcNumber);
+  const pc = clubInspectorState.workstations.find(w => String(w.pcNumber) === String(pcNumber));
   if (pc) {
     clubInspectorState.selectedPc = pc;
     renderClubInspectorView();
@@ -854,17 +831,36 @@ window.closeInspectorWorkstationModal = function() {
   renderClubInspectorView();
 };
 
-window.updateSingleClient = async function(pcNumber) {
-  const clubId=clubInspectorState.activeClubId,token=localStorage.getItem('softech_access_token');
-  if(!clubId||!token)return;
-  showInspectorToast(`${pcNumber}: yangilanish navbatga qo‘yilmoqda...`);
+const pendingDeskUpdates=new Set();
+window.updateSingleClient=async function(pcNumber){
+  const {activeClubId:clubId,selectedPc:pc}=clubInspectorState;
+  const token=localStorage.getItem('softech_access_token');
+  const button=document.getElementById('updateDesk');
+  const desk=String(pcNumber??'').trim(),key=clubId+':'+desk;
+  if(!clubId||!token||!button||!pc||pc.status==='OFFLINE'||!desk||desk==='0'||String(pc.pcNumber)!==desk||pendingDeskUpdates.has(key))return;
+  if(!confirm(`Klub №${clubId}, PC ${desk} uchun yangilash so‘rovi yuborilsinmi?`))return;
+  pendingDeskUpdates.add(key);
+  button.disabled=true;
+  button.textContent='Yuborilmoqda…';
+  button.dataset.requestId||=crypto.randomUUID();
   try{
-    const response=await fetch(`/api/telemetry/commands/${clubId}`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},
-      body:JSON.stringify({action:'FORCE_CLIENT_UPDATE',payload:{pcNumber,reason:'Super Admin orqali bitta client yangilanishi'}})});
-    const data=await response.json();if(!response.ok||!data.success)throw Error(data.error||'Buyruq yuborilmadi.');
-    showInspectorToast(`${pcNumber}: buyruq yuborildi`);clubInspectorState.selectedPc=null;
-    setTimeout(async()=>{await fetchClubInspectorData(clubId);renderClubInspectorView();},1500);
-  }catch(error){showInspectorToast(`Xatolik: ${error.message}`);}
+    const response=await fetch('/api/telemetry/commands/'+clubId,{
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+      signal:AbortSignal.timeout(15000),
+      body:JSON.stringify({action:'FORCE_CLIENT_UPDATE',requestId:button.dataset.requestId,payload:{pcNumber:desk,reason:'Super Admin orqali bitta client yangilanishi'}})
+    });
+    const data=await response.json();
+    if(!response.ok||!data.success)throw Error(data.error||'Buyruq tasdiqlanmadi.');
+    if(token!==localStorage.getItem('softech_access_token'))return;
+    if(data.commandId)window.trackRemoteCommand?.(clubId,data.commandId);
+    if(button.isConnected)button.textContent='Navbatda · PC tasdig‘i kutilmoqda';
+  }catch(error){
+    if(button.isConnected){
+      button.disabled=false;
+      button.textContent='Qayta urinish';
+      showInspectorToast(error.message);
+    }
+  }finally{pendingDeskUpdates.delete(key);}
 };
 
 window.openClientFleetUpdate = function(clubId, clubName) {
@@ -874,12 +870,6 @@ window.openClientFleetUpdate = function(clubId, clubName) {
   }
   window.openRemoteCommandModal(clubId, clubName);
   if (typeof window.switchRemoteTab === 'function') window.switchRemoteTab('RESTART');
-};
-
-window.sendWorkstationQuickSignal = function(pcNumber, signalType) {
-  triggerHaptic([20, 30]);
-  showInspectorToast(`🚀 [${pcNumber}] ga ${signalType} signali yuborildi`);
-  closeInspectorWorkstationModal();
 };
 
 window.openKillSwitchConfirmModal = function(clubId, clubName) {
@@ -924,8 +914,7 @@ window.triggerKillSwitchAction = async function(clubId, action, reason = '') {
     if (data.success) {
       if(data.commandId)window.trackRemoteCommand?.(clubId,data.commandId);
       showInspectorToast('Bulut holati saqlandi. Server tasdig‘i kutilmoqda.');
-      await fetchClubInspectorData(clubId);
-      renderClubInspectorView();
+      if(clubInspectorState.activeClubId===clubId&&window.cockpit?.view?.name==='inspector')await window.refreshClubDetailInspector();
     } else {
       showInspectorToast(`Xatolik: ${data.error || 'Amal bajarilmadi'}`);
     }

@@ -1,3 +1,4 @@
+import {businessAccess} from './subscriptionPlans.js';
 import crypto from 'node:crypto';
 
 const unauthorized=()=>Object.assign(Error('Telegram ichidan ilovani qayta oching.'),{statusCode:401});
@@ -46,10 +47,10 @@ export async function openClubs(relay,now=Date.now(),includeKeys=false){
   for(let i=0;i<ids.length;i+=100){
     const batch=ids.slice(i,i+100);
     const rows=relay.db
-      ?relay.db.prepare('SELECT id,name,city,status,license_expires_at FROM clubs WHERE id IN ('+batch.map(()=>'?').join(',')+')').all(...batch)
-      :await relay.query(relay.client.from('clubs').select('id,name,city,status,license_expires_at').in('id',batch));
+      ?relay.db.prepare('SELECT * FROM clubs WHERE id IN ('+batch.map(()=>'?').join(',')+')').all(...batch)
+      :await relay.query(relay.client.from('clubs').select('id,name,city,status,license_expires_at,subscription_plan').in('id',batch));
     for(const c of rows){
-      if(['ACTIVE','TRIAL'].includes(c.status)&&Date.parse(c.license_expires_at)>now)
+      if(businessAccess(c)&&['ACTIVE','TRIAL'].includes(c.status)&&Date.parse(c.license_expires_at)>now)
         clubs.push({id:Number(c.id),name:c.name,city:c.city});
     }
   }

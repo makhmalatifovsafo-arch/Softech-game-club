@@ -214,8 +214,9 @@ const server = http.createServer(async (req, res) => {
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
       try {
-        const { clubId, amount, paymentMethod, monthsAdded, notes, requestId } = body ? JSON.parse(body) : {};
-        const result = BillingService.recordPayment(parseInt(clubId, 10), {
+        const { clubId, amount, paymentMethod, monthsAdded, notes, requestId, plan, seats, expectedExpiry } = body ? JSON.parse(body) : {};
+        const result = BillingService.recordPayment(Number(clubId), {
+          plan, seats, expectedExpiry,
           amount,
           paymentMethod,
           monthsAdded,

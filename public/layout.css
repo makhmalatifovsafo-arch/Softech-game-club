@@ -1,4 +1,7 @@
 
+
+
+
 /* Shared mobile controls, safe areas and equal navigation cells. */
 :root { color-scheme: dark; --sat: env(safe-area-inset-top,0px); --sab: env(safe-area-inset-bottom,0px); }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #3f3f46 transparent; }
@@ -42,3 +45,108 @@ body > nav svg { width: 20px; height: 20px; flex-shrink: 0; }
 #dashboardContent .club-owner-line > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #dashboardContent .club-occupancy-line { flex-wrap: wrap; gap: 6px; }
 #dashboardContent .club-occupancy-line > span:last-child { white-space: nowrap; }
+/* Super Admin */
+:root{--sa-bg:#090f19;--sa-card:#111d2c;--sa-line:#243449;--sa-muted:#a7bad1;--sa-green:#5ee8c7}
+body{background:var(--sa-bg)!important;color:#f4f7fc}
+body>header,body>nav.glass-nav{background:#0b1320!important;border-color:var(--sa-line)!important;backdrop-filter:none!important}
+body>header>div:first-child{max-width:1152px}
+body>header button,.sa-logout{border:1px solid var(--sa-line);border-radius:13px;display:grid;place-items:center;color:#d1e0ef;background:#142134}
+#cloudSyncStatus{font-size:11px;color:var(--sa-muted)}
+#cloudSyncStatus[data-ok=true],.sa-green{color:var(--sa-green)}
+#cloudSyncStatus[data-ok=false],.sa-yellow{color:#ffca7c}
+body>nav button[aria-current=page]{background:#193d3c;color:var(--sa-green)!important}
+body>nav button:not([aria-current]){color:var(--sa-muted)!important}
+#dashboardContent{max-width:800px;font-size:14px}
+#dashboardContent :is(input,select,textarea){font-size:16px;max-width:100%}
+#dashboardContent .glass-card{background:var(--sa-card);backdrop-filter:none;border-color:var(--sa-line);box-shadow:none}
+#dashboardContent .text-zinc-500{color:#9badc1}
+#dashboardContent .text-\[10px\]{font-size:11px}
+#dashboardContent[data-page=dashboard],#dashboardContent[data-page=clubs],#dashboardContent[data-page=updates]{max-width:1184px}
+#dashboardContent .sa-page{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;padding-block:6px}
+.sa-page h1,.sa-page h2{font-size:clamp(21px,3vw,27px);font-weight:730;letter-spacing:-.035em;line-height:1.25;color:#fff}
+.sa-page h2{font-size:19px}
+.sa-kicker{font-size:10px;letter-spacing:.15em;font-weight:750;color:var(--sa-green);margin-bottom:4px}
+.sa-heading,.sa-actions,.sa-tools,.sa-chips{display:flex;align-items:center;justify-content:space-between;gap:9px;min-width:0}
+.sa-heading>*{min-width:0}
+.sa-btn,.sa-chips button{padding:8px 13px;color:#d2dfec;background:#19283b;border:1px solid #2b4059;border-radius:11px;font-size:13px;font-weight:600;line-height:1.25}
+.sa-btn.primary,.sa-chips button[aria-pressed=true]{background:var(--sa-green);border-color:var(--sa-green);color:#07332c}
+.sa-btn.sa-danger{color:#ff939a;margin-top:12px}
+.sa-load,.sa-info,.sa-warn{padding:19px;border-radius:14px;border:1px solid var(--sa-line);background:var(--sa-card);color:var(--sa-muted);font-size:14px;line-height:1.6}
+.sa-load{display:grid;gap:12px;justify-items:center;text-align:center}
+.sa-warn{color:#ffcf89}
+#saRequests:empty{display:none}
+#saStats{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:12px;font-variant-numeric:tabular-nums}
+#saStats>*{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:9px;background:var(--sa-card);border:1px solid var(--sa-line);border-radius:18px;padding:18px;text-align:left;min-width:0;font-size:13px;color:var(--sa-muted)}
+#saStats .sa-income{background:linear-gradient(120deg,#103636,#112537);color:#b5ece0;border-color:#215652}
+#saStats strong{color:white;font-size:clamp(20px,2.3vw,30px);font-weight:720;letter-spacing:-.035em;line-height:1.15;overflow-wrap:anywhere}
+#saStats small{color:var(--sa-muted);font-size:16px;font-weight:550}
+#saStats .sa-income div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px 18px;width:100%;font-size:12px}
+#saStats progress{width:100%;height:7px;accent-color:var(--sa-green);margin:5px 0}
+.sa-section{display:grid;grid-template-columns:minmax(0,1fr);gap:13px}
+.sa-chips{flex-wrap:wrap;justify-content:flex-start;gap:6px;scroll-margin-top:94px}
+.sa-chips button{color:#bbcee3;font-size:12px;background:#101b2a}
+.sa-tools input,.sa-tools select,#saSearch{background:#101c2c;border:1px solid #30445c;border-radius:12px;padding:9px 12px;color:white;min-width:0}
+.sa-tools input{flex:1}
+#saSearch{width:min(50%,370px)}
+#saRows{border:1px solid var(--sa-line);background:var(--sa-card);border-radius:17px;overflow:hidden}
+.sa-row{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(150px,1fr) minmax(140px,1fr) auto;gap:14px;align-items:center;padding:17px 20px;border-bottom:1px solid var(--sa-line)}
+.sa-row:last-child{border-bottom:none}
+.sa-title,.sa-status{display:grid;gap:5px;text-align:left;font-size:14px}
+.sa-title strong{font-size:16px;overflow-wrap:anywhere}
+.sa-title em{font-style:normal;color:#83c4fa;font-weight:600;font-size:13px;margin-right:4px}
+.sa-title small,.sa-status small,.sa-card p,#saCount{font-size:12px;color:var(--sa-muted);display:flex;flex-wrap:wrap;gap:4px 13px}
+.sa-status small.sa-yellow{color:#ffca7c}
+.sa-value{font-size:14px;font-weight:660;font-variant-numeric:tabular-nums;text-align:right}
+.sa-dot{font-size:12px;font-weight:600}
+.sa-dot:before{content:"";display:inline-block;vertical-align:2px;width:6px;height:6px;background:currentColor;border-radius:50%;margin-right:6px}
+#clubsCardsContainer{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr));gap:14px;align-items:start}
+.sa-card{padding:17px;background:var(--sa-card);border:1px solid var(--sa-line);border-radius:18px;display:grid;gap:11px;font-size:13px;overflow-wrap:anywhere}
+.sa-card .sa-actions button{flex:1}
+.sa-card details summary{color:#b9cfec;cursor:pointer;padding:9px 0}
+.sa-card>section{margin:0}
+.sa-card .sa-dot{flex-shrink:0}
+.sa-card>section button.bg-sky-500{background:#183851;color:#a7ddff}
+@media(hover:hover){.sa-btn:hover,.sa-chips button:hover,#saStats button:hover{border-color:var(--sa-green)}.sa-title:hover{color:var(--sa-green)}}
+@media(min-width:960px){
+ body>header{padding:13px 24px!important}
+ body>nav.glass-nav{top:7px;bottom:auto!important;max-width:590px;background:transparent!important;border:none;box-shadow:none}
+ body>nav button[id^=navTab]{min-height:50px;flex-direction:row;gap:7px}
+ body>nav button span{font-size:12px}
+ #dashboardContent{padding-top:26px}
+}
+@media(max-width:900px){
+ #saStats{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+ #saStats .sa-income{grid-column:1/-1;padding:17px}
+ #saStats .sa-income strong{font-size:27px}
+ #saStats>*{padding:12px;font-size:12px}
+ .sa-row{grid-template-columns:1fr auto;gap:10px;padding:15px}
+ .sa-status{text-align:right;justify-items:end}
+ .sa-value{text-align:left}
+ .sa-row .sa-btn{font-size:12px;padding:7px 9px}
+}
+@media(max-width:560px){
+ #dashboardContent{padding-inline:12px}
+ #dashboardContent .sa-page{gap:14px}
+ .sa-section>.sa-heading{align-items:stretch;flex-direction:column}
+ #saSearch{width:100%}
+ .sa-chips{display:grid;grid-template-columns:repeat(2,1fr)}
+ #saStats>*{font-size:11px;padding:10px;gap:8px;border-radius:14px}
+ #saStats small{font-size:13px}
+ .sa-btn{font-size:12px}
+ .sa-row{padding:13px;grid-template-columns:minmax(0,1fr) auto}
+ .sa-actions{gap:6px}
+ .sa-row .sa-actions{grid-column:1/-1}
+ .sa-row .sa-btn{flex:1}
+ .sa-row .sa-value{grid-column:1/-1}
+ .sa-title strong{font-size:15px}
+ .sa-tools select{width:40%}
+}
+@media(max-width:380px){body>nav.glass-nav{left:4px;right:4px;padding:4px}body>nav button span{font-size:9px}body>header [data-app-version]{display:none}}
+.sa-net{border-top:1px solid #365259;padding-top:9px;color:#f0fffb}
+#saStats progress{-webkit-appearance:none;appearance:none;border:0;border-radius:8px;overflow:hidden;background:#293c55}
+#saStats progress::-webkit-progress-bar{background:#293c55}
+#saStats progress::-webkit-progress-value{background:#5ee8c7;border-radius:8px}
+#saStats progress::-moz-progress-bar{background:#5ee8c7}
+body:has(#authOverlay:not(.hidden))>:is(header,nav,main){visibility:hidden}
+#authOverlay{background:#0a101a}
+.sa-card .sa-actions button,.sa-actions button{min-height:44px!important}

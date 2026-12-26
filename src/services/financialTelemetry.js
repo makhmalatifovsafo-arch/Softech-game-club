@@ -37,7 +37,16 @@ export async function cloudFinancialReports(client, from, to='9999-12-31', clubI
   }
 }
 
+// A 7-day filter includes today and the previous six local calendar days.
+export function platformPeriod(input,now=new Date()){
+  const days=Math.max(1,Math.min(365,Number.parseInt(input,10)||30));
+  const end=now.toLocaleDateString('en-CA',{timeZone:'Asia/Tashkent'});
+  const start=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
+  return {start,end,days};
+}
 export function platformAnalytics(clubs, metrics, days) {
+  const ids=new Set(clubs.map(c=>Number(c.id)));
+  metrics=metrics.filter(m=>ids.has(Number(m.club_id)));
   const dates=new Map();
   for(const m of metrics){
     const row=dates.get(m.record_date)||{date:m.record_date,totalRevenue:0,barRevenue:0,sessionsCount:0,playHours:0};
@@ -55,5 +64,5 @@ export function platformAnalytics(clubs, metrics, days) {
   }).sort((a,b)=>b.totalRevenue-a.totalRevenue).slice(0,5).map((c,i)=>({...c,rank:i+1}));
   return {success:true,timeframeDays:days,summary:{totalRevenue:cumulative,avgDailyRevenue:dynamicRevenue.length?Math.round(cumulative/dynamicRevenue.length):0,
     totalSessions:dynamicRevenue.reduce((n,r)=>n+r.sessionsCount,0),totalPlayHours:dynamicRevenue.reduce((n,r)=>n+r.playHours,0),
-    topClub:topClubs[0]?.name??'Ma’lumot yo‘q',topCity:null,peakHour:'Ma’lumot yo‘q'},dynamicRevenue,topClubs,hourlyPeakOccupancy:[]};
+    topClub:metrics.length?topClubs[0]?.name:'Ma’lumot yo‘q',topCity:null,peakHour:'Ma’lumot yo‘q'},dynamicRevenue,topClubs,hourlyPeakOccupancy:[]};
 }

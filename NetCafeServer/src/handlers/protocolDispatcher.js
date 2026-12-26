@@ -1,4 +1,4 @@
-import {readMenu} from '../services/gameMenu.js';
+import {readMenu,playerState,playerMenu,shellStartIssue} from '../services/gameMenu.js';
 import {requestHelp} from '../services/deskAssistance.js';
 import {reconcileDeskPower} from '../services/outageRecovery.js';
 import { deskReceipt } from '../services/deskRecovery.js';
@@ -47,7 +47,8 @@ export class ProtocolDispatcher {
     const client = ClientManager.getClientByPcId(pcId);
     if (!client) return null;
     const config = this.getClientRateConfig(pcId, clubId, pcName || client.name);
-    const signature = `${config.pricePerHour}|${config.zoneName}|${config.rateFormatted}|${config.gameMenu.revision}`;
+    config.gameMenu=playerMenu(config.gameMenu,client.playerShell);
+    const signature = `${config.pricePerHour}|${config.zoneName}|${config.rateFormatted}|${config.gameMenu.revision}|${config.gameMenu.enabled}`;
     if (!force && client.rateSignature === signature) return config;
     if (ClientManager.send(pcId, 'CONFIG_UPDATE', config)) client.rateSignature = signature;
     return config;
@@ -73,6 +74,7 @@ export class ProtocolDispatcher {
         if(device?.socket!==socket)break;
         const eventId=message.payload?.eventId;
         try{
+          if(message.payload?.playerShell==='service')device.playerShell='service';
           if(trackMaintenance(db,id,eventId)){
             this.onMaintenance?.();
             socket.send(JSON.stringify({type:'MAINTENANCE_RECORDED',payload:{eventId}}));
@@ -254,6 +256,7 @@ export class ProtocolDispatcher {
     }
 
     const connectedClient=ClientManager.registerClient(socket, pcId, numericPcNum || 1, macAddress, ipAddress, pcName);
+    connectedClient.playerShell=playerState(payload.playerShell);
     if (payload.deskChallenge) {
       ClientManager.reportDesk(pcId,payload.deskIssue);
       if (/^[A-F0-9]{64}$/.test(payload.deviceId)) connectedClient.deviceId=payload.deviceId;
@@ -392,6 +395,8 @@ export class ProtocolDispatcher {
     if (pcId) {
       // Merge heartbeat and agent metadata into a single durable SQLite write.
       ClientManager.recordHeartbeat(pcId);
+      const current=ClientManager.clients.get(pcId);
+      if(current?.socket===socket)current.playerShell=playerState(payload.playerShell);
       if(payload.deskIssue==='BACKUP_FAILED') ClientManager.reportDesk(pcId,'BACKUP_FAILED');
       syncKiosk(db,LicenseManager.licenseData,ClientManager.clients.get(pcId),ClientManager.send.bind(ClientManager));
       if (!this.saveClientUpdateState(pcId, payload))
@@ -450,6 +455,12 @@ export class ProtocolDispatcher {
         return;
       }
       if(clubSetupStatus(db,1).required)throw Error('Menejer klubni sozlamoqda. Iltimos, administratorga murojaat qiling.');
+      const device=ClientManager.clients.get(pcId);
+      if(device?.playerShell){
+        const club=db.prepare('SELECT club_id FROM computers WHERE id=?').get(pcId);
+        const issue=shellStartIssue(device.playerShell,readMenu(db,club.club_id).enabled);
+        if(issue)throw new Error(issue);
+      }
       const result=startMemberSession(pcId,payload.username,payload.password,payload.durationMinutes);
       ClientManager.send(pcId,'MEMBER_LOGIN_SUCCESS',result);
       ClientManager.send(pcId,'START_SESSION',result);

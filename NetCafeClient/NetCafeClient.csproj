@@ -42,4 +42,5 @@
   </ItemGroup>
 
 <ItemGroup><Compile Include="../Shared/Updates/*.cs" Link="Updates/%(Filename)%(Extension)" /><Compile Include="../Shared/Security/EmergencyPassword.cs" Link="Security/EmergencyPassword.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Shared/Security/PlayerShell.cs" Link="Security/PlayerShell.cs" /></ItemGroup>
 </Project>

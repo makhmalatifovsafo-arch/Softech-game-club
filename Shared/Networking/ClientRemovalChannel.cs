@@ -53,7 +53,7 @@ internal static class ClientRemovalChannel
                 CheckPeer(pid, Path.Combine(root, UninstallRegistration.Tool));
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
                 timeout.CancelAfter(TimeSpan.FromSeconds(6));
-                await Respond(pipe, guard, Path.Combine(root, "config.json"), tryExit, timeout.Token).ConfigureAwait(false);
+                await Respond(pipe, guard, Softech.Security.PlayerShell.ConfigPath(root), tryExit, timeout.Token).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

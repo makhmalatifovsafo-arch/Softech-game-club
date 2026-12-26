@@ -3,8 +3,8 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- Dastur administrator huquqi bilan ochilishi shart (Registry va Hook uchun) -->
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <!-- A player shell must run with the signed-in standard user token. -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

@@ -26,4 +26,5 @@
     </EmbeddedResource>
   </ItemGroup>
 
+  <ItemGroup><Compile Include="../../Shared/Security/PlayerShell.cs" Link="Security/PlayerShell.cs" /></ItemGroup>
 </Project>

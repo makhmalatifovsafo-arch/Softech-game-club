@@ -1923,14 +1923,28 @@
         
         <section id="tabContent-clientPCs" class="hidden" style="max-width:740px;margin:0 auto">
           <div style="padding:20px;background:#14181f;border:1px solid #303945;border-radius:14px">
-            <h3 style="font-size:18px;font-weight:700;color:#f4f7ff">Seans paytida qaysi oyna ochilsin?</h3>
-            <p style="font-size:13px;line-height:1.6;color:#b6c1ce;margin:6px 0 15px">Bu sozlama klubdagi barcha v1.3.27 va undan yangi klientlar uchun. Faol seanslar tugaguncha hozirgi tartib saqlanadi.</p>
+            <h3 style="font-size:18px;font-weight:700;color:#f4f7ff">Klient kompyuterlar · Ish muhiti</h3>
+            <p style="font-size:13px;line-height:1.6;color:#b6c1ce;margin:6px 0 15px">Rejimni menejer tanlaydi. O‘zgarish faol seans tugagach qo‘llanadi.</p>
             <fieldset disabled id="gameMenuForm" style="border:0;margin:0;padding:0;min-width:0">
-              <label style="display:flex;align-items:center;gap:12px;cursor:pointer;padding:14px;background:#0c1016;border-radius:10px">
-                <input type="checkbox" id="gameMenuOn" style="width:20px;height:20px;accent-color:#38bdf8" onchange="describeGameMenu()">
-                <span><b style="color:#e9f4ff">Softech o‘yinlar oynasini yoqish</b>
-                <span id="gameMenuMode" style="display:block;color:#98cfff;font-size:13px;margin-top:4px"></span></span>
-              </label>
+              <style>
+                #gameMenuForm .pc-modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+                #gameMenuForm .pc-modes label{display:flex;align-items:flex-start;gap:10px;padding:14px;background:#0c1016;cursor:pointer;border:1px solid #343d49;border-radius:12px;color:#eef5ff}
+                #gameMenuForm .pc-modes label:has(input:checked){background:#102838;border-color:#38bdf8}
+                #gameMenuForm .pc-modes small{display:block;margin-top:6px;line-height:1.5;color:#bdcbd9}
+                #gameMenuForm input{accent-color:#38bdf8;width:17px;height:17px;flex:none}
+                #pcShellList{display:flex;flex-wrap:wrap;gap:6px;max-height:110px;overflow:auto}
+                #pcShellList span{padding:6px 9px;border-radius:7px;background:#0c1016;font-size:12px}
+              </style>
+              <div class="pc-modes">
+                <label><input id="gameMenuOff" type="radio" name="playerMode" checked onchange="describeGameMenu()"><span><b>Windows</b><small>Seansda ish stoli yoki klubning mavjud RunPad muhiti.</small></span></label>
+                <label><input id="gameMenuOn" type="radio" name="playerMode" onchange="describeGameMenu()"><span><b>Softech Shell</b><small>O‘yinlar katalogi. Ish stoli va Start menyusisiz.</small></span></label>
+              </div>
+              <p id="gameMenuMode" style="color:#98cfff;font-size:13px;margin:12px 0;line-height:1.5"></p>
+              <details style="font-size:13px;line-height:1.6;color:#bbc9d9"><summary style="cursor:pointer;color:#e2eaf3">Shell uchun PC tayyorlash</summary>
+                Windows 10/11 Pro, Education yoki Enterprise’da o‘yinchi uchun oddiy hisob va alohida administrator kerak. O‘yinchi hisobidan klient Setup dasturini ochib, Shell uchun tayyorlashni belgilang. Administrator tasdiqlagach, Windows hisobidan chiqib qayta kiring. RunPad bilan birga yoqmang. Texnik xizmat uchun klientda admin parolini kiriting.
+              </details>
+              <div style="display:flex;align-items:center;justify-content:space-between;margin:14px 0 8px"><b style="color:#eef5ff;font-size:13px">Shell tayyorligi</b><button type="button" onclick="refreshShellList()" style="color:#7dd3fc;background:transparent;border:0;cursor:pointer">Yangilash ↻</button></div>
+              <div id="pcShellList" role="status"></div>
               <h4 style="margin:18px 0 6px;font-weight:600;color:#eef5ff">Yangi o‘yin qo‘shish</h4>
               <p style="font-size:13px;line-height:1.6;color:#b6c1ce">O‘yinni klientning o‘ziga o‘rnating. Steam va Games papkalari avtomatik tekshiriladi. Boshqa joyga o‘rnatsangiz, pastda o‘yin yoki o‘yinlar papkasini yozing. Har qatorga bitta manzil, jami 8 tagacha. Faqat ishonchli o‘yin papkalarini kiriting.</p>
               <textarea id="gameMenuFolders" aria-label="Qo‘shimcha o‘yin papkalari" placeholder="D:\ClubGames&#10;E:\Oyinlar\Racing" rows="3" maxlength="1450" style="margin:12px 0;width:100%;resize:vertical;padding:10px 12px;background:#0b1016;border-radius:10px;border:1px solid #3a4657;color:#fff;font-family:Consolas,monospace"></textarea>
@@ -7300,16 +7314,38 @@
     }
 
     let menuRevision=null, menuRequest=0;
+    function renderPlayerShellList(rows){
+      const list=document.getElementById('pcShellList');
+      list.replaceChildren();
+      const labels={ready:'Tayyor',setup:'Setup kerak',account:'Oddiy hisob kerak',desktop:'Windows’ga qayta kiring',offline:'Oflayn',service:'Texnik xizmat',legacy:'Klientni yangilang'};
+      for(const item of rows||[]){
+        const chip=document.createElement('span');
+        chip.textContent='PC-'+String(Number(item.pc)).padStart(2,'0')+' · '+(labels[item.state]||'Tekshiring');
+        chip.style.color=item.state==='ready'?'#65e7c7':item.state==='offline'?'#a4afc0':'#ffd086';
+        list.append(chip);
+      }
+      if(!list.childElementCount)list.textContent='Hozircha PC holati olinmadi.';
+    }
+    async function refreshShellList(){
+      if(currentUser?.role!=='club_owner')return;
+      const seq=menuRequest,token=authToken;
+      try{
+        const res=await fetch('/api/admin/game-menu',{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(8000)});
+        if(!res.ok)throw Error();
+        const result=await res.json();
+        if(seq===menuRequest&&token===authToken&&currentUser?.role==='club_owner')renderPlayerShellList(result.players);
+      }catch{if(seq===menuRequest)renderPlayerShellList([]);}
+    }
     function describeGameMenu(){
       document.getElementById('gameMenuMode').textContent=document.getElementById('gameMenuOn').checked
-        ? 'Yoqilganda mijoz o‘yinlar katalogini ko‘radi. RunPad bilan birga yoqmang.'
-        : 'O‘chiq bo‘lsa, Windows ish stoli yoki mavjud RunPad ishlaydi.';
+        ? 'Faqat tayyor PC’larda ishlaydi. Windows ish stoli ochiq bo‘lsa, avval hisobdan chiqib qayta kiring.'
+        : 'O‘yinchi seansi boshlanganda ish stoli ochiladi.';
     }
     function saveGameMenu(){
       if(currentUser?.role!=='club_owner'||menuRevision===null||document.getElementById('gameMenuForm').disabled)return;
       const enabled=document.getElementById('gameMenuOn').checked;
       const folders=document.getElementById('gameMenuFolders').value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
-      if(enabled&&!confirm('Klubdagi barcha mos klientlarda Softech menyusi yoqiladi. Faol seanslar tugashini kutadi. Davom etasizmi?'))return;
+      if(enabled&&!confirm('Softech Shell tayyor PC’larda yoqiladi. Tayyorlanmagan kompyuterlarda Windows qoladi. Davom etasizmi?'))return;
       requestGameMenu({enabled,folders,revision:menuRevision});
     }
     async function requestGameMenu(input){
@@ -7326,10 +7362,12 @@
         if(!res.ok){if(res.status===409)menuRevision=null;msg.textContent=result.error||'Sozlamani tekshiring.';return;}
         const {menu}=result;
         document.getElementById('gameMenuOn').checked=menu.enabled;
+        document.getElementById('gameMenuOff').checked=!menu.enabled;
+        renderPlayerShellList(result.players);
         document.getElementById('gameMenuFolders').value=menu.folders.join('\n');
         menuRevision=menu.revision;
         describeGameMenu();
-        msg.textContent=(input?'Saqlandi. ':'')+(menu.enabled?'O‘yinlar oynasi yoqilgan.':'O‘yinlar oynasi o‘chiq.')+' Oflayn kompyuterlar qayta ulanganda sozlamani oladi.';
+        msg.textContent=(input?'Saqlandi. ':'')+(menu.enabled?'Tanlov · Softech Shell.':'Tanlov · Windows.')+' Oflayn PC qayta ulanganda sozlamani oladi.';
       }catch{if(seq===menuRequest){menuRevision=null;msg.textContent='Kassa bilan aloqani tekshiring va bo‘limni qayta oching.';}}
       finally{clearTimeout(timeout);if(seq===menuRequest&&token===authToken)form.disabled=menuRevision===null;}
     }

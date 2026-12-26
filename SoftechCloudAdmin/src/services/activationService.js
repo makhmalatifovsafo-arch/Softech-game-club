@@ -1,3 +1,4 @@
+import {TRIAL_DAYS} from './subscriptionPlans.js';
 /**
  * Softech Cloud Hub — Activation & Remote Kill-Switch Service
  * Location: SoftechCloudAdmin/src/services/activationService.js
@@ -95,6 +96,11 @@ export class ActivationService {
     const boundClub = db.prepare('SELECT * FROM clubs WHERE hardware_fingerprint = ?').get(hardwareFingerprint);
     clubId = boundClub?.id || null; // Only the hardware binding may select an existing club.
     const finalClubName = boundClub?.name || clubName || `Game Club (${hardwareFingerprint.slice(-4)})`;
+    if(boundClub?.subscription_plan){
+      if(['ACTIVE','TRIAL'].includes(boundClub.status)&&Date.parse(boundClub.license_expires_at)>Date.now())
+        return {success:true,status:'APPROVED',message:'Litsenziya faol.'};
+      throw Error('Obuna mavjud. Muddatni Billing bo‘limidan tekshiring.');
+    }
     if (boundClub) totalPcs = boundClub.total_workstations;
 
     // Mavjud PENDING so'rov bormi tekshirish
@@ -183,7 +189,6 @@ export class ActivationService {
     if (other) throw new Error('Bu qurilma boshqa klubga biriktirilgan.');
     signClubLicense(club, hardwareFingerprint);
     const finalPcs = club.total_workstations;
-    const expiresAtIso = club.license_expires_at || new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
 
     db.prepare(`
       UPDATE clubs 
@@ -205,20 +210,13 @@ export class ActivationService {
     } catch (e) {}
 
     // 3. Imzolangan litsenziyani tayyorlash
-    const signedLicense = this.generateSignedLicense({
-      clubId: club.id,
-      clubName: club.name,
-      hardwareFingerprint,
-      expiresAt: expiresAtIso,
-      maxPcs: finalPcs
-    });
+    const signedLicense = signClubLicense(club,hardwareFingerprint);
 
     // 4. Telegram orqali Super Adminga xabarnoma
     try {
       await TelegramBotService.sendMessage(
         `✅ <b>LITSENZIYA FAOLLASHTIRILDI (KALIT BILAN)!</b>\n` +
         `🏢 Klub: <b>${escapeHtml(club.name)}</b>\n` +
-        `🔑 Kalit: <code>${cleanKey}</code>\n` +
         `🖥️ HWID: <code>${escapeHtml(hardwareFingerprint)}</code>\n` +
         `💻 Kompyuterlar: <b>${finalPcs} ta PC</b>\n` +
         `🌐 LAN IP: <code>${escapeHtml(serverLanIp)}</code> • v${escapeHtml(serverVersion)}\n\n` +
@@ -255,7 +253,7 @@ export class ActivationService {
   static getPendingRequests() {
     this.initSchema();
     return db.prepare(`
-      SELECT * FROM activation_requests 
+      SELECT *,club_id IS NULL AS trial FROM activation_requests
       WHERE status = 'PENDING' 
       ORDER BY id DESC
     `).all();
@@ -311,7 +309,8 @@ export class ActivationService {
       club = db.prepare('SELECT * FROM clubs WHERE hardware_fingerprint = ?').get(req.hardware_fingerprint);
     }
 
-    days = positiveInteger(days, 30, 3650);
+    if(club?.subscription_plan)throw Error('Sinov qayta berilmaydi. Billing bo‘limini oching.');
+    days = club ? positiveInteger(days, 30, 3650) : TRIAL_DAYS;
     maxPcs = positiveInteger(maxPcs, req.total_pcs);
     const expiresAtIso = new Date(Date.now() + days * 86400000).toISOString();
 
@@ -332,8 +331,8 @@ export class ActivationService {
         INSERT INTO clubs (
           name, slug, owner_name, owner_phone, city, status, 
           license_expires_at, total_workstations, server_lan_ip, server_version,
-          hardware_fingerprint, last_heartbeat_at
-        ) VALUES (?, ?, 'Menejer', '+998901234567', 'Toshkent', 'ACTIVE', ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          hardware_fingerprint, last_heartbeat_at,subscription_plan,tariff_price_per_pc
+        ) VALUES (?, ?, 'Menejer', '+998901234567', 'Toshkent', 'ACTIVE', ?, ?, ?, ?, ?, CURRENT_TIMESTAMP,'TRIAL',0)
       `).run(req.club_name, slug, expiresAtIso, parseInt(maxPcs, 10) || req.total_pcs, req.server_lan_ip, req.server_version, req.hardware_fingerprint);
 
       club = db.prepare('SELECT * FROM clubs WHERE id = ?').get(Number(res.lastInsertRowid));
@@ -353,13 +352,7 @@ export class ActivationService {
     `).run(club.id, requestId);
 
     // Kriptografik imzolangan litsenziyani tayyorlash
-    const signedLicense = this.generateSignedLicense({
-      clubId: club.id,
-      clubName: club.name,
-      hardwareFingerprint: req.hardware_fingerprint,
-      days,
-      maxPcs: club.total_workstations
-    });
+    const signedLicense = signClubLicense(club,req.hardware_fingerprint);
 
     // Jonli WebSocket orqali NetCafeServer ga yuborish
     const ws = this.getSocket(`hwid:${req.hardware_fingerprint}`) || this.getSocket(`club:${club.id}`);

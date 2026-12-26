@@ -10,6 +10,7 @@
     <Page Include="../../Shared/Branding/Brand.xaml" Link="Branding/Brand.xaml" />
     <Resource Include="../../Shared/Branding/Fonts/*" Link="Branding/Fonts/%(Filename)%(Extension)" />
     <Page Include="../../Installers/Uninstall/Wizard.xaml" Link="Wizard.xaml"/>
+    <Compile Include="../../Shared/Security/PlayerShell.cs" Link="Security/PlayerShell.cs"/>
     <Compile Include="../../Shared/Security/KioskPolicyRecovery.cs" Link="Security/KioskPolicyRecovery.cs"/>
     <Compile Include="../../Shared/Networking/ClientRemovalChannel.cs" Link="Networking/ClientRemovalChannel.cs"/>
     <Compile Include="../../Installers/Uninstall/*.cs" Exclude="../../Installers/Uninstall/App.xaml.cs"/>

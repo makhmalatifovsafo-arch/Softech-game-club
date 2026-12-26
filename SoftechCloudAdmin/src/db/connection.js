@@ -170,6 +170,10 @@ export function initDatabase() {
       );
       CREATE INDEX IF NOT EXISTS idx_subscription_payments_club ON subscription_payments(club_id, created_at);
     `);
+    if(!clubsCols.includes('subscription_plan')) db.exec('ALTER TABLE clubs ADD COLUMN subscription_plan TEXT');
+    const cols=new Set(db.prepare('PRAGMA table_info(subscription_payments)').all().map(c=>c.name));
+    for(const [key,type] of Object.entries({subscription_plan:'TEXT',licensed_pcs:'INTEGER',term_days:'INTEGER',discount_percent:'INTEGER'}))
+      if(!cols.has(key))db.exec('ALTER TABLE subscription_payments ADD COLUMN '+key+' '+type);
   } catch (err) {
     console.warn('⚠️ [Database] Billing migratsiya ogohlantirishi:', err.message);
   }

@@ -28,6 +28,7 @@ try{
  for(let n=0;n<2;n++)await db.exec(fs.readFileSync('migrations/20261216_club_recovery.sql','utf8'));
  await db.exec(fs.readFileSync('migrations/20261031_cloud_audit.sql','utf8'));await db.exec(fs.readFileSync('migrations/20261031_mobile_relay.sql','utf8'));await db.exec(fs.readFileSync('migrations/20261031_mobile_relay.sql','utf8'));
  await db.exec("INSERT INTO clubs(id,name,slug,hardware_fingerprint,api_secret_token,total_workstations,tariff_type,tariff_fixed_price) VALUES(1,'API Club','api-club','HWID-API-TEST-123','private-test-token',24,'FIXED_MONTHLY',500000);");
+ for(let i=0;i<2;i++)await db.exec(fs.readFileSync('migrations/20261230_subscription_plans.sql','utf8'));
  await db.exec(fs.readFileSync('migrations/20261110_mobile_dashboard.sql','utf8'));
  await db.exec(fs.readFileSync('migrations/20261114_client_fleet.sql','utf8'));await db.exec(fs.readFileSync('migrations/20261114_client_fleet.sql','utf8'));
  const {default:handler}=await import('../api/index.js');const {SupabaseCloudService}=await import('../src/services/supabaseClient.js');SupabaseCloudService.client=client;
@@ -209,5 +210,49 @@ try{
   console.log('PASS blocked/expired renewal stays locked until authorized Telegram approval, preserves club identity and supports rejection');
  }finally{TelegramBotService.sendMessage=originalSend;TelegramBotService.adminChatId=previousChat;globalThis.fetch=originalFetch;}
  assert.equal((await api('/api/telemetry/commands/1','POST',{action:'UNLOCK_CLUB_LICENSE',payload:{extensionDays:7}})).status,200);
+ await db.exec("SELECT nextval('clubs_id_seq') FROM generate_series(1,2);");
+ const trial=await api('/api/telemetry/clubs','POST',{name:'Plan test',totalWorkstations:20,licenseDays:999});
+ assert.equal(trial.status,201,JSON.stringify(trial));
+ const c=trial.body.club;
+ assert.equal(c.subscription_plan,'TRIAL');
+ const order={clubId:c.id,plan:'BUSINESS',seats:20,monthsAdded:12,amount:6120000,paymentMethod:'CASH',requestId:crypto.randomUUID(),expectedExpiry:c.license_expires_at};
+ const seats=(previousSeats,seats)=>api('/api/billing/tariff/'+c.id,'POST',{action:'TRIAL_SEATS',previousSeats,seats});
+ assert.equal((await seats(20,21)).status,200);
+ assert.equal((await seats(20,19)).status,409);
+ assert.equal((await seats(21,20)).status,200);
+ const pay=body=>api('/api/billing/payments','POST',body);
+ for(const change of [{plan:null,seats:null,expectedExpiry:null},{amount:1},{plan:'PREMIUM'},{seats:10,amount:3060000},{monthsAdded:2}])
+   assert.equal((await pay({...order,...change})).status,400,'reject '+JSON.stringify(change));
+ const saved=await pay(order);
+ assert.equal(saved.status,200,JSON.stringify(saved));
+ assert.equal(Date.parse(saved.body.newExpiryDate)-Date.parse(order.expectedExpiry),365*86400000);
+ assert.equal((await pay(order)).body.paymentId,saved.body.paymentId);
+ assert.equal((await seats(20,19)).status,409);
+ assert.equal((await pay({...order,requestId:crypto.randomUUID()})).status,400);
+ const info=(await api('/api/billing/clubs')).body.clubs.find(x=>x.id===c.id);
+ assert.equal(info.totalPaid,6120000);assert.equal(info.history[0].discount,15);
+ assert.equal(info.offers.length,1);assert.equal(info.offers[0].plan,'BUSINESS');
+ assert.notEqual((await api('/api/billing/tariff/'+c.id,'POST',{tariffType:'PER_PC',pricePerPc:1,fixedPrice:1})).status,200);
+ TelegramBotService.sendMessage=async()=>({success:true});
+ try {
+   const hardwareFingerprint='HWID-TEST-NEW-PLAN';
+   const pending=await CloudActivationService.createActivationRequest({hardwareFingerprint,totalPcs:22});
+   const approved=await CloudActivationService.approveActivation(pending.requestId,{days:365,maxPcs:23});
+   assert.equal(approved.signedLicense.payload.maxPcs,23);
+   assert.equal(approved.signedLicense.payload.subscriptionPlan,'TRIAL');
+   assert.equal(Math.ceil((Date.parse(approved.club.license_expires_at)-Date.now())/86400000),14);
+   await db.query("UPDATE clubs SET license_expires_at=now()-interval '1 hour' WHERE id=$1",[pending.requestId]);
+   await CloudActivationService.createActivationRequest({hardwareFingerprint,requestRenewal:true});
+   await assert.rejects(()=>CloudActivationService.approveActivation(pending.requestId),e=>e.statusCode===409);
+   assert.equal((await CloudActivationService.getActivationStatus(hardwareFingerprint)).code,'LICENSE_EXPIRED');
+   const signed=await pay({...order,requestId:crypto.randomUUID(),plan:'STANDARD',amount:400000,monthsAdded:1,clubId:pending.requestId,seats:20});
+   assert.equal(signed.status,400);
+   const due=(await db.query("SELECT license_expires_at::text expiry FROM clubs WHERE id=$1",[pending.requestId])).rows[0].expiry;
+   const paidTrial=await pay({...order,requestId:crypto.randomUUID(),expectedExpiry:due,plan:'STANDARD',amount:460000,monthsAdded:1,clubId:pending.requestId,seats:23});
+   assert.equal(paidTrial.status,200,JSON.stringify(paidTrial));
+   assert.equal((await CloudActivationService.getActivationStatus(hardwareFingerprint)).signedLicense.payload.subscriptionPlan,'STANDARD');
+   assert.equal((await api('/api/telemetry/commands/'+pending.requestId,'POST',{action:'EXTEND',options:{days:30}})).status,409);
+ } finally { TelegramBotService.sendMessage=originalSend; }
+ console.log('PASS plans: legacy migration, guarded prices, duplicate/stale payment, 365 days, history');
  console.log('PASS Vercel API + real PostgreSQL adapter: billing, tariff, duplicate payment, analytics, telemetry, staff delivery, remote aliases, ban/unban and safe bulk-delete rejection');
 }catch(error){console.error(error.message);process.exitCode=1;}finally{await db.close();}

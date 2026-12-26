@@ -91,7 +91,7 @@ internal sealed record Installation(string Root, PackageManifest Manifest)
     {
         if(Running("SoftechUpdater.exe"))throw new IOException("Yangilanish tugashini kuting.");
         if(Running(Main))throw new IOException(Server ? "Kassa oynasini yoping va qayta urinib ko‘ring." :
-            "Klient hali ishlayapti. Seansni yakunlang va klient admin panelida «Dasturdan chiqish»ni bosing. Keyin qayta urining.");
+            "Klient ishlayapti. Seansni yakunlang. Softech Shell’da admin paroli bilan «Texnik xizmat» → «Klientni yopish»ni bosing. Oddiy rejimda «Dasturdan chiqish»ni tanlang.");
     }
 
     public FileStream Lock(string relative)

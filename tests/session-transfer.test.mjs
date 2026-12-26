@@ -68,6 +68,12 @@ test('transfer preserves VIP debt, converts prepaid value, follows bar debt and 
       assert.equal(transferRows().length,2);assert.ok(Math.abs(transferRows()[1].game_amount-10320)<1e-8);
       assert.equal(postpaidGameBill(row('vip'),now+1260000),11320,'Repeated transfer adds only new time');
       const before=row('vip');
+      ClientManager.clients.set('trap',{playerShell:'service'});
+      assert.throws(()=>previewSessionTransfer(request('vip-a','trap')),/texnik xizmatda/);
+      assert.throws(()=>transferSession(request('vip-a','trap')),/texnik xizmatda/);
+      assert.ok(pc('vip-a').current_session_id);
+      assert.equal(pc('trap').current_session_id,null);
+      ClientManager.clients.delete('trap');
       db.exec("CREATE TRIGGER reject_transfer BEFORE UPDATE OF current_session_id ON computers WHEN NEW.id='trap' BEGIN SELECT RAISE(ABORT,'fixture failure'); END");
       assert.throws(()=>move('vip-a','trap',now+1260000),/fixture failure/);
       assert.deepEqual(row('vip'),before);assert.equal(pc('vip-a').current_session_id,'vip');assert.equal(pc('trap').current_session_id,null);

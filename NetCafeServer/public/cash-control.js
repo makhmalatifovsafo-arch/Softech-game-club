@@ -30,6 +30,7 @@
     return pc+(d.bookingId?'Bron qaytimi':d.fast?'Tez qaytim':'Yirik qaytim')+' · '+money(d.amount);
   }
   function overview(c){
+    if(c.basic)return '<aside><h3>Standard</h3><p>Kassir ogohlantirishlari, smenasiz amallar nazorati va egasiga Telegram xabarlari Business tarifida mavjud.</p></aside>';
     const l=c.limits;
     return `<aside><h3>Klub egasiga xabar</h3>
       <p class="${c.ownerLinked?'ccMatch':'ccExtra'}">${c.ownerLinked?'Telegram ulangan':'Telegram ulanmagan'}</p>

@@ -865,8 +865,18 @@ async function loadAnalyticsData() {
     const res = await fetch('/api/reports/analytics?days=30', {
       headers: { 'Authorization': `Bearer ${token}` }
     });
+    if(res.status===403 && (await res.clone().json().catch(()=>null))?.code==='BUSINESS_REQUIRED'){
+      if(freshness)freshness.textContent='Kengaytirilgan statistika Business tarifida mavjud. Asosiy hisobotlar «Hisobotlar» bo‘limida.';
+      document.querySelectorAll('#view-stats > :not(#statsFreshness)').forEach(el=>{
+        if(!el.hidden){el.dataset.planHidden='1';el.hidden=true;}
+      });
+      return;
+    }
     if (!res.ok) throw new Error('Analitika ma\'lumotlarini olib bo\'lmadi');
     const data = await res.json();
+    document.querySelectorAll('#view-stats > [data-plan-hidden]').forEach(el=>{
+      el.hidden=false;delete el.dataset.planHidden;
+    });
     if(freshness){
       const captured=Date.parse(data.analytics?.generatedAt);
       freshness.textContent=Number.isFinite(captured)

@@ -60,8 +60,9 @@ test('cloud registration -> key activation preserves subscription and PC limit',
   const result=await api('/api/telemetry/clubs','POST',{name:"O'yin & Club",licenseDays:365,totalWorkstations:42,tariffType:'FIXED'});
   assert.equal(result.status,201);
   const club=result.body.club;
-  assert.equal(club.tariff_type,'FIXED_MONTHLY');
-  assert.ok(Date.parse(club.license_expires_at)>Date.now()+364*86400000);
+  assert.equal(club.tariff_type,'PER_PC');
+  assert.equal(club.subscription_plan,'TRIAL');
+  assert.equal(Math.ceil((Date.parse(club.license_expires_at)-Date.now())/86400000),14);
   await activation.createActivationRequest({hardwareFingerprint:'HWID-TEST-12345'});
   const active=await activation.activateByKey({licenseKey:club.api_secret_token,hardwareFingerprint:'HWID-TEST-12345',totalPcs:16});
   assert.equal(active.signedLicense.payload.maxPcs,42);
@@ -85,7 +86,7 @@ test('request -> panel approval -> poll, retries do not reset active license',as
   const poll=await activation.getActivationStatus('HWID-REQUEST-123');
   assert.equal(poll.status,'APPROVED');
   assert.equal(poll.signedLicense.payload.maxPcs,25);
-  assert.ok(Date.parse(poll.signedLicense.payload.expiresAt)<Date.now()+8*86400000);
+  assert.equal(Math.ceil((Date.parse(poll.signedLicense.payload.expiresAt)-Date.now())/86400000),14);
   assert.equal((await api(url,'POST',{days:7})).status,409);
 });
 test('database failure cannot report successful request or registration',async()=>{

@@ -1,3 +1,4 @@
+import {businessAccess} from './subscriptionPlans.js';
 import {appUrl} from './bookingSetup.js';
 import {playerKey} from './playerDirectory.js';
 const decisions={
@@ -46,6 +47,8 @@ export async function sendBookingNotice(club,n,fetcher=fetch){
   if(!token||!n||!positive(Number(club.id))||!(/^[1-9]\d{0,16}$/).test(n.chat))return;
   try{
     if(n.kind==='owner'){
+      // Acknowledge suppressed alerts so they don't clog the outbox.
+      if(!businessAccess(club))return n.id;
       if(playerKey(Number(club.id),n.chat,token)!==n.player)return;
       const text=ownerText(clean(club.name,80)+' · №'+club.id,n);
       if(!text)return;

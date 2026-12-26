@@ -7,6 +7,17 @@ export class MobileSnapshotSync {
   Object.assign(this,{db,getLicense,getCloudUrl,isOperational,localPort,createSession,destroySession,fetcher});
   db.exec('CREATE TABLE IF NOT EXISTS mobile_snapshot_cursor(id INTEGER PRIMARY KEY,day TEXT NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS mobile_report_refresh(day TEXT PRIMARY KEY);CREATE TABLE IF NOT EXISTS mobile_report_cursor(ledger TEXT PRIMARY KEY,last_rowid INTEGER NOT NULL)');
+  // A later checkout can settle or cancel yesterday's pending bar order.
+  db.exec(`CREATE TRIGGER IF NOT EXISTS mobile_bar_settlement_refresh
+   AFTER UPDATE OF payment_status,approval_status,paid_at ON bar_orders
+   WHEN OLD.club_id=1 AND (OLD.payment_status IS NOT NEW.payment_status
+    OR OLD.approval_status IS NOT NEW.approval_status OR OLD.paid_at IS NOT NEW.paid_at)
+   BEGIN
+    INSERT INTO mobile_report_refresh(day) SELECT date(OLD.created_at,'localtime')
+     WHERE date(OLD.created_at,'localtime')<date('now','localtime') ON CONFLICT(day) DO NOTHING;
+    INSERT INTO mobile_report_refresh(day) SELECT date(OLD.paid_at,'localtime')
+     WHERE date(OLD.paid_at,'localtime')<date('now','localtime') ON CONFLICT(day) DO NOTHING;
+   END`);
  }
  tick(){
   if(this.inFlight)return this.inFlight;
@@ -64,17 +75,22 @@ export class MobileSnapshotSync {
     for(const ledger of ['transactions','client_transactions','booking_funds']){
      const cursor=this.db.prepare('SELECT last_rowid FROM mobile_report_cursor WHERE ledger=?').get(ledger)?.last_rowid||0;
      const latest=this.db.prepare(`SELECT COALESCE(MAX(rowid),0) AS n FROM ${ledger}`).get().n;
+     if(latest===cursor)continue;
+     // Match affected sessions once per ledger. Do not rescan new rows for every old receipt.
      const days=this.db.prepare(`SELECT DISTINCT date(p.created_at,'localtime') AS day FROM ${ledger} p
-      WHERE p.club_id=1 AND (p.rowid>? OR EXISTS(SELECT 1 FROM ${ledger} r
-       WHERE r.rowid>? AND r.club_id=p.club_id AND r.session_id=p.session_id))`).all(cursor,cursor);
+      WHERE p.club_id=1 AND (p.rowid>? OR p.session_id IN(
+       SELECT r.session_id FROM ${ledger} r WHERE r.rowid>? AND r.club_id=1 AND r.session_id IS NOT NULL))`).all(cursor,cursor);
      for(const {day} of days)if(day&&day<today)this.db.prepare('INSERT OR IGNORE INTO mobile_report_refresh(day) VALUES(?)').run(day);
      this.db.prepare('INSERT INTO mobile_report_cursor VALUES(?,?) ON CONFLICT(ledger) DO UPDATE SET last_rowid=excluded.last_rowid').run(ledger,latest);
     }
     this.db.exec('COMMIT');
    }catch(error){this.db.exec('ROLLBACK');throw error;}
    await sendDay(today);
+   const refreshed=new Set([today]);
    for(const {day} of this.db.prepare('SELECT day FROM mobile_report_refresh ORDER BY day DESC LIMIT 5').all()){
-    await sendDay(day);this.db.prepare('DELETE FROM mobile_report_refresh WHERE day=?').run(day);
+    if(!refreshed.has(day))await sendDay(day);
+    refreshed.add(day);
+    this.db.prepare('DELETE FROM mobile_report_refresh WHERE day=?').run(day);
    }
    // Backfill all calendar days, including closed/zero-revenue days. Revisit them
    // on later cycles so refunds and late settlements replace previous snapshots.
@@ -86,7 +102,7 @@ export class MobileSnapshotSync {
    )`).get().day||today;
    let day=this.db.prepare('SELECT day FROM mobile_snapshot_cursor WHERE id=1').get()?.day;
    if(!day||day<oldest||day>=today||(this.lastDay&&this.lastDay!==today))day=previous(today);
-   if(day>=oldest){await sendDay(day);this.db.prepare('INSERT INTO mobile_snapshot_cursor VALUES(1,?) ON CONFLICT(id) DO UPDATE SET day=excluded.day').run(previous(day));}
+   if(day>=oldest){if(!refreshed.has(day))await sendDay(day);this.db.prepare('INSERT INTO mobile_snapshot_cursor VALUES(1,?) ON CONFLICT(id) DO UPDATE SET day=excluded.day').run(previous(day));}
    this.lastDay=today;this.lastError=null;return true;
   }catch(error){this.lastError=error.message;console.warn('[Mobile reports]',error.message);return false;}
   finally{if(token)this.destroySession(token);this.running=false;}

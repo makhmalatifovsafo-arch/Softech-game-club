@@ -52,7 +52,7 @@ function formatShortUZS(amount) {
 async function fetchAnalyticsData(days = 30) {
   const token = localStorage.getItem('softech_access_token');
   try {
-    const res = await fetch(`/api/analytics/platform?days=${days}`, {
+    const res = await fetch(`/api/analytics/platform?days=${days}`, {cache:"no-store",signal:AbortSignal.timeout(15000),
       headers: {
         'Authorization': `Bearer ${token}`
       }
@@ -64,7 +64,7 @@ async function fetchAnalyticsData(days = 30) {
     }
 
     const data = await res.json();
-    if (data.success) {
+    if (res.ok && data.success && data.summary) {
       return data;
     }
     throw new Error(data.error || 'Noma\'lum xatolik');
@@ -79,8 +79,10 @@ async function fetchAnalyticsData(days = 30) {
  */
 export function renderAnalyticsView() {
   const container = document.getElementById('dashboardContent');
-  if (!container) return;
+  if (!container||window.cockpit&&window.cockpit.view?.name!=='analytics') return;
 
+  const text=v=>String(v??'—').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+  const coverage=analyticsState.data?.dynamicRevenue?.length||0;
   const sum = analyticsState.data ? analyticsState.data.summary : {
     totalRevenue: 0,
     avgDailyRevenue: 0,
@@ -96,9 +98,9 @@ export function renderAnalyticsView() {
           <div>
             <div class="flex items-center gap-2">
               <span class="text-base">📊</span>
-              <h2 class="text-sm font-bold text-white tracking-tight">Global Platforma Analitikasi</h2>
+              <h2 class="text-sm font-bold text-white tracking-tight">Klublar tahlili</h2>
             </div>
-            <p class="text-[10px] text-zinc-400 font-mono mt-0.5">SaaS aylanmasi va klublar faollik tendensiyalari</p>
+            <p class="text-[10px] text-zinc-400 font-mono mt-0.5">O‘yin va bar savdosi · Toshkent vaqti</p>
           </div>
           <button onclick="window.refreshAnalyticsView()" class="w-8 h-8 rounded-xl glass-card flex items-center justify-center text-zinc-400 hover:text-white active:scale-95 transition">
             <svg class="w-4 h-4 ${analyticsState.loading ? 'animate-spin text-sky-400' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -130,15 +132,14 @@ export function renderAnalyticsView() {
       <div class="grid grid-cols-2 gap-2.5">
         <div class="glass-card p-3 rounded-2xl flex flex-col justify-between">
           <div class="flex items-center justify-between text-[10px] text-zinc-400 font-bold uppercase">
-            <span>Davr Daromadi</span>
+            <span>Davr savdosi</span>
             <span class="text-sky-400 font-mono">📈</span>
           </div>
           <div class="text-base font-extrabold font-mono text-white mt-1 leading-tight">
-            ${formatShortUZS(sum.totalRevenue)} <span class="text-[9px] font-sans text-zinc-400 font-normal">UZS</span>
+            ${coverage?Number(sum.totalRevenue).toLocaleString("ru-RU"):"—"} <span class="text-[9px] font-sans text-zinc-400 font-normal">UZS</span>
           </div>
           <div class="text-[10px] text-emerald-400 font-mono mt-1 flex items-center gap-1">
-            <span>▲</span>
-            <span>Platforma o'sishi</span>
+            <span>Hisobot bor kunlar · ${coverage} / ${analyticsState.timeframe}</span>
           </div>
         </div>
 
@@ -148,10 +149,10 @@ export function renderAnalyticsView() {
             <span class="text-emerald-400 font-mono">⚡</span>
           </div>
           <div class="text-base font-extrabold font-mono text-emerald-400 mt-1 leading-tight">
-            ${formatShortUZS(sum.avgDailyRevenue)} <span class="text-[9px] font-sans text-zinc-400 font-normal">UZS</span>
+            ${coverage?Number(sum.avgDailyRevenue).toLocaleString("ru-RU"):"—"} <span class="text-[9px] font-sans text-zinc-400 font-normal">UZS</span>
           </div>
           <div class="text-[10px] text-zinc-400 font-mono mt-1">
-            <span>Doimiy barqaror oqim</span>
+            <span>Hisobot bor kunlar bo‘yicha</span>
           </div>
         </div>
 
@@ -161,10 +162,10 @@ export function renderAnalyticsView() {
             <span class="text-amber-400 font-mono">🔥</span>
           </div>
           <div class="text-sm font-extrabold font-mono text-amber-300 mt-1 leading-tight">
-            ${sum.peakHour}
+            ${text(sum.peakHour)}
           </div>
           <div class="text-[10px] text-zinc-400 font-mono mt-1">
-            <span>Zallar to'liq band (Peak)</span>
+            <span>Soatlik bandlik bo‘yicha</span>
           </div>
         </div>
 
@@ -173,11 +174,11 @@ export function renderAnalyticsView() {
             <span>Top Filial</span>
             <span class="text-purple-400 font-mono">🏆</span>
           </div>
-          <div class="text-xs font-bold font-sans text-white mt-1 truncate leading-tight" title="${sum.topClub}">
-            ${sum.topClub}
+          <div class="text-xs font-bold font-sans text-white mt-1 truncate leading-tight" title="${text(sum.topClub)}">
+            ${text(sum.topClub)}
           </div>
           <div class="text-[10px] text-purple-300 font-mono mt-1">
-            <span>Eng ko'p daromad keltirgan</span>
+            <span>Savdo bo‘yicha yetakchi</span>
           </div>
         </div>
       </div>
@@ -283,7 +284,7 @@ export function renderAnalyticsView() {
     </div>
   `;
 
-  if(!analyticsState.loading)showBookingAudience(container.querySelector('#bookingAudience'),analyticsState.timeframe);
+  if(!analyticsState.loading && container.isConnected)showBookingAudience(container.querySelector('#bookingAudience'),analyticsState.timeframe);
   // Render Charts once DOM is populated
   initCharts();
 }
@@ -755,21 +756,30 @@ function renderPeakHoursAreaChart() {
 /**
  * 3. Foydalanuvchi Interfeysi Boshqaruvi
  */
-window.setAnalyticsTimeframe = async function(days) {
-  triggerHaptic(20);
-  analyticsState.timeframe = days;
-  analyticsState.loading = true;
+let analyticsRequest=0;
+window.setAnalyticsTimeframe=async function(days){
+  if(![7,30,90].includes(days))return;
+  const seq=++analyticsRequest,app=window.cockpit,target=app?.view;
+  const root=document.getElementById('dashboardContent');
+  destroyExistingCharts();
+  root.innerHTML='<div class="sa-load" role="status">'+days+' kunlik hisobot yuklanmoqda…</div>';
+  const data=await fetchAnalyticsData(days);
+  if(seq!==analyticsRequest||app&&!app.active(target))return;
+  if(!data){
+    if(app)app.failure('Analitika olinmadi.',()=>window.setAnalyticsTimeframe(days));
+    else root.textContent='Analitika olinmadi.';
+    return;
+  }
+  analyticsState.timeframe=days;
+  analyticsState.data=data;
+  analyticsState.loading=false;
   renderAnalyticsView();
-
-  analyticsState.data = await fetchAnalyticsData(days);
-  analyticsState.loading = false;
-  renderAnalyticsView();
+  app?.stamp(true);
 };
 
 window.setRevenueChartMode = function(mode) {
   triggerHaptic(15);
   analyticsState.chartMode = mode;
-  renderPlatformRevenueLineChart();
 
   // Button stylelarini yangilash
   const container = document.getElementById('dashboardContent');
@@ -778,35 +788,5 @@ window.setRevenueChartMode = function(mode) {
   }
 };
 
-window.refreshAnalyticsView = async function() {
-  triggerHaptic([20, 40]);
-  analyticsState.loading = true;
-  renderAnalyticsView();
-
-  analyticsState.data = await fetchAnalyticsData(analyticsState.timeframe);
-  analyticsState.loading = false;
-  renderAnalyticsView();
-
-  const toast = document.getElementById('toastNotification');
-  if (toast) {
-    toast.textContent = '✓ Analitika so\'nggi telemetriya bilan yangilandi';
-    toast.classList.remove('opacity-0', 'pointer-events-none', 'translate-y-[-10px]');
-    toast.classList.add('opacity-100', 'translate-y-0');
-    setTimeout(() => {
-      toast.classList.remove('opacity-100', 'translate-y-0');
-      toast.classList.add('opacity-0', 'pointer-events-none', 'translate-y-[-10px]');
-    }, 2500);
-  }
-};
-
-/**
- * 4. Tashqi chaqiruv uchun initsializatsiya
- */
-export async function initAnalyticsView() {
-  analyticsState.loading = true;
-  renderAnalyticsView();
-
-  analyticsState.data = await fetchAnalyticsData(analyticsState.timeframe);
-  analyticsState.loading = false;
-  renderAnalyticsView();
-}
+export const initAnalyticsView=()=>window.setAnalyticsTimeframe(analyticsState.timeframe);
+window.refreshAnalyticsView=initAnalyticsView;

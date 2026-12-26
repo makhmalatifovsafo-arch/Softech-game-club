@@ -1,9 +1,9 @@
 // Softech Cockpit: fresh application files online, cached shell offline.
-const CACHE_NAME = 'softech-cockpit-v1.0.8';
+const CACHE_NAME = 'softech-cockpit-v1.0.10';
 const STATIC_ASSETS = [
   '/', '/index.html', '/views/login.html', '/manifest.json', '/layout.css',
   '/views/dashboard.js', '/views/clubsList.js', '/views/clubDetail.js',
-  '/views/commandTracking.js', '/views/remoteControlModal.js', '/views/billing.js', '/views/analytics.js',
+  '/views/serverDiagnostics.js', '/version-label.js', '/views/commandTracking.js', '/views/remoteControlModal.js', '/views/billing.js', '/views/analytics.js',
   '/views/addClubModal.js', '/views/managerAccount.js', '/icons/icon-192.svg', '/icons/icon-512.svg', '/icons/icon-180.png', '/icons/icon-192.png', '/icons/icon-512.png',
   '/vendor/chart-4.4.7.js', '/vendor/tailwind-3.4.17.js'
 ];
@@ -22,7 +22,7 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   // Marketing/help pages have their own assets. Never replace them with the
   // authenticated dashboard shell when offline, or cache them as cockpit files.
-  if (url.pathname === '/site' || url.pathname.startsWith('/site/')) return;
+  if (/^\/(site|mobile|play)(\/|$)/.test(url.pathname)) return;
   // Authentication and club controls must never fall back to cached API successes.
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(fetch(request).catch(() => new Response(JSON.stringify({

@@ -1099,11 +1099,17 @@ public partial class LockWindow : Window, INotifyPropertyChanged
             int generation = _adminAuthGeneration;
             string password = TxtAdminPassword.Password;
             TxtAdminPassword.Password = "";
-            string path = System.IO.Path.Combine(AppContext.BaseDirectory, "config.json");
+            string path = Softech.Security.PlayerShell.ConfigPath(AppContext.BaseDirectory);
             string? error = await System.Threading.Tasks.Task.Run(() => _emergencyAccess.Authenticate(path, password));
             if (generation != _adminAuthGeneration || AdminModalOverlay.Visibility != Visibility.Visible) return;
             if (error != null) throw new InvalidOperationException(error);
             _adminAccessGranted = true;
+            if(PlayerDesktop.Enrolled){
+                AdminExitButton.Visibility=Visibility.Collapsed;
+                if(RootGrid.FindName("AdminExitButton") is System.Windows.Controls.Button btn&&btn.Parent is System.Windows.Controls.Grid grid)
+                    foreach(var child in grid.Children.OfType<System.Windows.Controls.Button>().Where(b=>b!=btn))
+                        System.Windows.Controls.Grid.SetColumnSpan(child,3);
+            }
             TxtAdminPassword.Password = "";
             AdminAuthStepPanel.Visibility = Visibility.Collapsed;
             AdminDashboardStepPanel.Visibility = Visibility.Visible;
@@ -1126,13 +1132,13 @@ public partial class LockWindow : Window, INotifyPropertyChanged
     private void BtnAdminUnlockMaintenance_Click(object sender, RoutedEventArgs e)
     {
         if (!_adminAccessGranted) return;
-        AdminModalOverlay.Visibility = Visibility.Collapsed;
+        InvalidateAdminAccess();
         App.Instance?.EnableMaintenanceMode();
     }
 
     private void BtnAdminExitClient_Click(object sender, RoutedEventArgs e)
     {
-        if (!_adminAccessGranted) return;
+        if (!_adminAccessGranted || PlayerDesktop.Enrolled) return;
         if (System.Windows.MessageBox.Show("Rostdan ham NetCafe Kiosk dasturini butunlay yopmoqchimisiz?", 
             "Admin Chiqish", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
         {

@@ -1,3 +1,4 @@
+import {TRIAL_DAYS} from './subscriptionPlans.js';
 import crypto from 'node:crypto';
 import { SupabaseCloudService } from './supabaseClient.js';
 import { TelegramBotService } from './telegramBot.js';
@@ -21,6 +22,7 @@ export function signClubLicense(club, hwid) {
   const issuedAt = new Date().toISOString();
   const payload = { clubId: club.id, clubName: club.name, hardwareFingerprint: hwid, status: 'ACTIVE', issuedAt,
     expiresAt: new Date(club.license_expires_at).toISOString(), maxPcs: club.total_workstations, verifiedAt: issuedAt };
+  if(club.subscription_plan)payload.subscriptionPlan=club.subscription_plan;
   const signature = crypto.createHmac('sha256', process.env.SOFTECH_CLOUD_KEY || 'SOFTECH_CLOUD_RSA_HMAC_MASTER_SIGNING_KEY_2026').update(JSON.stringify(payload)).digest('hex');
   return { payload, signature };
 }
@@ -47,7 +49,7 @@ export class CloudActivationService {
       const row = { name: String(body.clubName || 'Yangi Game Club').trim().slice(0, 160),
         hardware_fingerprint: hwid, total_workstations: positiveInteger(body.totalPcs, 16),
         server_lan_ip: String(body.serverLanIp || ''), server_version: String(body.serverVersion || ''),
-        status: 'PENDING', api_secret_token: 'softech_sec_' + crypto.randomBytes(24).toString('hex') };
+        status:'PENDING', subscription_plan:'TRIAL', license_expires_at:null, tariff_price_per_pc:0, api_secret_token: 'softech_sec_' + crypto.randomBytes(24).toString('hex') };
       // Ignore duplicate HWIDs: retries must never reset an already active/blocked club.
       await this.result(this.client().from('clubs').upsert(row, { onConflict: 'hardware_fingerprint', ignoreDuplicates: true }));
       club = await this.byHwid(hwid);
@@ -55,6 +57,11 @@ export class CloudActivationService {
     }
     const active = ['ACTIVE','TRIAL'].includes(club.status) && Date.parse(club.license_expires_at) > Date.now();
     if (club.status !== 'PENDING' && !active && body.requestRenewal === true) {
+      if(club.subscription_plan && club.license_expires_at){
+        if(!['ACTIVE','TRIAL','SUSPENDED_PAYMENT','OFFLINE'].includes(club.status))throw activationError('Klub bloklangan.',403);
+        const notification=await TelegramBotService.sendMessage('Obuna so‘rovi · №'+club.id+' '+escapeHtml(club.name)+'\nSuper Admin → Billing orqali to‘lovni tekshiring.');
+        return {success:true,status:'PENDING',notification,message:'Obunani uzaytirish uchun Super Admin bilan bog‘laning.'};
+      }
       // An explicit renewal only queues review; PENDING cannot issue a license.
       // Keep the existing identity, credentials, capacity and block reason intact.
       let query = this.client().from('clubs').update({status:'PENDING',updated_at:new Date().toISOString()})
@@ -66,19 +73,21 @@ export class CloudActivationService {
     if (club.status !== 'PENDING') return { success: true, status: active ? 'APPROVED' : 'REJECTED', message: 'So\'rov holati mavjud.' };
     const notification = await TelegramBotService.sendMessage(
       '<b>' + (body.requestRenewal === true ? 'LITSENZIYANI QAYTA FAOLLASHTIRISH SO‘ROVI' : 'YANGI SERVER LITSENZIYA SO‘ROVI') + '</b>\nKlub: ' + escapeHtml(club.name) + '\nHWID: <code>' + escapeHtml(hwid) + '</code>\nPC: ' + club.total_workstations,
-      { replyMarkup: { inline_keyboard: [[{ text: 'Tasdiqlash', callback_data: 'approve_' + club.id }, { text: 'Rad etish', callback_data: 'reject_' + club.id }]] } });
+      { replyMarkup: { inline_keyboard: [[{ text: club.subscription_plan==='TRIAL'?'14 kun sinov':'Tasdiqlash', callback_data: 'approve_' + club.id }, { text: 'Rad etish', callback_data: 'reject_' + club.id }]] } });
     return { success: true, status: 'PENDING', requestId: club.id, notification,
       message: notification.success ? 'So\'rov saqlandi va Telegramga yuborildi.' : 'So\'rov saqlandi. Telegramga yuborilmadi; super admin panelidan tasdiqlash mumkin.' };
   }
   static async getPendingRequests() {
     const rows = await this.result(this.client().from('clubs').select('*').eq('status', 'PENDING'));
-    return (rows || []).map(c => ({ id: c.id, club_name: c.name, total_pcs: c.total_workstations, hardware_fingerprint: c.hardware_fingerprint, created_at: c.created_at, status: c.status }));
+    return (rows || []).map(c => ({ id: c.id, club_name: c.name, trial:c.subscription_plan==='TRIAL', total_pcs: c.total_workstations, hardware_fingerprint: c.hardware_fingerprint, created_at: c.created_at, status: c.status }));
   }
   static async approveActivation(id, { days = 30, maxPcs } = {}) {
     const client = this.client();
     const club = await this.result(client.from('clubs').select('*').eq('id', id).maybeSingle());
     if (!club) throw activationError('So\'rov topilmadi.', 404);
     if (club.status !== 'PENDING') throw activationError('So\'rov allaqachon ko\'rib chiqilgan.', 409);
+    if(club.subscription_plan && (club.subscription_plan!=='TRIAL'||club.license_expires_at)) throw activationError('Sinov qayta berilmaydi. Billing bo‘limini oching.',409);
+    if(club.subscription_plan==='TRIAL')days=TRIAL_DAYS;
     const updated = await this.result(client.from('clubs').update({ status: 'ACTIVE', block_reason:null,
       license_expires_at: new Date(Date.now() + positiveInteger(days, 30, 3650) * 86400000).toISOString(),
       total_workstations: positiveInteger(maxPcs, club.total_workstations), updated_at: new Date().toISOString()

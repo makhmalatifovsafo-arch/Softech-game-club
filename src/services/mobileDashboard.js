@@ -1,3 +1,4 @@
+import {requireBusiness} from './subscriptionPlans.js';
 import crypto from 'node:crypto';
 import {liveTicket,notifyLive} from './liveSignals.js';
 import { ManagerAccountService } from './managerAccountService.js';
@@ -31,6 +32,7 @@ export class MobileDashboard {
   const club=await this.club(id);let account;
   for(const role of ['manager','administrator']){account=await new ManagerAccountService({...this.storage,role}).authenticate(id,username,body.password);if(account)break;}
   if(!account)throw fail('Login yoki parol noto‘g‘ri. Super admin belgilagan akkaunt bilan kiring.',401);
+  requireBusiness(club);
   const token='mbl_'+crypto.randomBytes(32).toString('hex');
   const row={token_hash:hash(token),club_id:id,...account,expires_at:new Date(Date.now()+SESSION_LIFETIME_MS).toISOString()};
   if(this.db){this.db.prepare('DELETE FROM mobile_dashboard_sessions WHERE expires_at<?').run(new Date().toISOString());this.db.prepare('INSERT INTO mobile_dashboard_sessions VALUES(?,?,?,?,?,?)').run(row.token_hash,id,row.role,username,row.revision,row.expires_at);}
@@ -43,6 +45,7 @@ export class MobileDashboard {
   if(!session||!(Date.parse(session.expires_at)>Date.now()))throw fail('Sessiya tugagan. Qayta login qiling.',401);
   const [club,account]=await Promise.all([this.club(Number(session.club_id)),new ManagerAccountService({...this.storage,role:session.role}).latest(Number(session.club_id))]);
   if(!account||Number(account.id)!==Number(session.revision)||account.payload.username!==session.username)throw fail('Akkaunt yangilangan. Qayta login qiling.',401);
+  requireBusiness(club);
   // Renew at most daily, after rechecking the current club and account revision.
   // Update existing rows only: a concurrent logout must never recreate a session.
   if(Date.parse(session.expires_at)-Date.now()<SESSION_RENEW_WINDOW_MS){
@@ -84,43 +87,87 @@ export class MobileDashboard {
   if(!['computers','cash','bar','reports'].includes(resource))throw fail('Bo‘lim topilmadi.',404);
   if(resource==='reports'&&session.role!=='manager')throw fail('Hisobot menejer uchun.',403);
   if(resource==='bar'&&session.role==='manager')throw fail('Menejer mobil dasturida savdo bo‘limi yo‘q.',403);
-  const metadata=await this.row(id,'metadata');
+  const [metadata,resourceRow]=await Promise.all([this.row(id,'metadata'),resource==='reports'?null:this.row(id,resource)]);
   let data,capturedAt,missingDates=[];
   if(resource==='reports'){
    const defaultDate=metadata?.payload.serverDate;
-   const from=url.searchParams.get('from')||defaultDate,to=url.searchParams.get('to')||from;
+   const period=url.searchParams.get('period');
+   let from=url.searchParams.get('from')||defaultDate,to=url.searchParams.get('to')||from;
+   if(period==='7'||period==='month'){
+    if(!validDate(defaultDate))throw fail('Kassa sanasi hali sinxronlanmagan.',409);
+    to=defaultDate;
+    from=period==='month'?to.slice(0,8)+'01':new Date(Date.parse(to)-6*86400000).toISOString().slice(0,10);
+   }
    if(!from)throw fail('Server hali hisobot yubormagan. Server dasturini yangilang va bir marta internetga ulang.',409);
    if(!validDate(from)||!validDate(to)||from>to||(Date.parse(to)-Date.parse(from))/86400000>365)throw fail('1–366 kunlik sana oralig‘ini tanlang.');
    const snapshots=this.db?this.db.prepare('SELECT * FROM mobile_dashboard_data WHERE club_id=? AND data_key BETWEEN ? AND ? ORDER BY data_key').all(id,'report:'+from,'report:'+to):await this.query(this.client.from('mobile_dashboard_data').select('*').eq('club_id',id).gte('data_key','report:'+from).lte('data_key','report:'+to).order('data_key').limit(366));
-   const rows=snapshots.filter(r=>decode(r.payload).accountingVersion===2);
+   const rows=snapshots.map(r=>({...r,payload:decode(r.payload)})).filter(r=>r.payload?.accountingVersion===2);
+   for(const {payload,data_key} of rows){
+    if(payload.filter?.from!==data_key.slice(7)||payload.filter?.to!==data_key.slice(7))
+      throw fail('Kassadagi hisobot sanasi mos kelmadi. Qayta sinxronlang.',409);
+   }
    const dates=new Set(rows.map(r=>r.data_key.slice(7)));for(let d=Date.parse(from);d<=Date.parse(to);d+=86400000){const date=new Date(d).toISOString().slice(0,10);if(!dates.has(date))missingDates.push(date);}
    if(!rows.length)throw fail('Tanlangan sanalar uchun yangilangan hisobot tayyor emas. Server dasturini yangilang va internetga ulang.',409);
-   data=combineDailyReports(rows.map(r=>decode(r.payload)),from,to);
-   capturedAt=rows.map(r=>r.captured_at).sort()[0];
-  } else {const row=await this.row(id,resource);if(!row)throw fail('Bu bo‘lim hali sinxronlanmagan. Server dasturini yangilang va internetga ulang.',409);data=row.payload;capturedAt=row.captured_at;}
+   data=combineDailyReports(rows.map(r=>({...r.payload,capturedAt:r.captured_at})),from,to);
+   if(url.searchParams.get('view')==='summary'&&data.breakdown.rows.length>100){
+    data.detailCount=data.breakdown.rows.length;
+    data.breakdown.rows=[];
+   }
+   capturedAt=rows.at(-1).captured_at;
+  } else {const row=resourceRow;if(!row)throw fail('Bu bo‘lim hali sinxronlanmagan. Server dasturini yangilang va internetga ulang.',409);data=row.payload;capturedAt=row.captured_at;}
   if(resource==='cash'&&session.role==='administrator')data={success:true,hasOpenShift:!!data.shift,shift:data.shift?{id:data.shift.id,openedAt:data.shift.openedAt}:null};
   const snapshotRecent=metadata&&Date.parse(metadata.captured_at)>Date.now()-90000;
   const heartbeat=club.last_heartbeat_at||club.last_heartbeat;
   const heartbeatRecent=heartbeat&&Date.parse(heartbeat)>Date.now()-90000;
-  return {data,meta:{source:'cloud',capturedAt,serverOnline:!!(snapshotRecent||heartbeatRecent),snapshotFresh:!!snapshotRecent,serverDate:metadata?.payload.serverDate,missingDates},...await this.sessionInfo(session,club,metadata)};
+  return {data,meta:{source:'cloud',capturedAt,serverOnline:!!(snapshotRecent||heartbeatRecent),snapshotFresh:!!snapshotRecent&&((resource==='reports'&&data.filter.to<metadata.payload.serverDate)||Date.parse(capturedAt)>Date.now()-90000),serverDate:metadata?.payload.serverDate,missingDates},...await this.sessionInfo(session,club,metadata)};
  }
 }
 export function combineDailyReports(reports,from,to){
  const breakdown={receipts:Object.fromEntries(['GAME','BAR','TOPUP','OTHER'].map(k=>[k,{CASH:0,CARD:0}])),cash:0,card:0,total:0,gameReceipts:0,topupReceipts:0,gameBalance:0,barBalance:0,rows:[]};
- for(const report of reports){const b=report.breakdown;for(const k of ['cash','card','total','gameReceipts','topupReceipts','gameBalance','barBalance'])breakdown[k]+=Number(b[k]||0);for(const category of Object.keys(breakdown.receipts))for(const method of ['CASH','CARD'])breakdown.receipts[category][method]+=Number(b.receipts?.[category]?.[method]||0);breakdown.rows.push(...b.rows);}
+ const seen=new Set();
+ for(const report of reports){
+  const b=report?.breakdown,day=report?.filter?.from;
+  if(!b)throw fail('Kassa hisoboti to‘liq emas.',409);
+  const cash=Number(b.cash),card=Number(b.card),total=Number(b.total);
+  if(seen.has(day)||!validDate(day)||day<from||day>to||report.filter.to!==day||
+     [b.cash,b.card,b.total].some(n=>n==null||!Number.isFinite(Number(n)))||Math.abs(cash+card-total)>.001||!Array.isArray(b.rows))
+    throw fail('Hisobot kunlari yoki to‘lov summalari mos kelmadi. Kassani qayta sinxronlang.',409);
+  seen.add(day);
+  const sums={CASH:0,CARD:0};
+  for(const category of Object.keys(breakdown.receipts))for(const method of ['CASH','CARD']){
+   const n=Number(b.receipts?.[category]?.[method]??0);
+   breakdown.receipts[category][method]+=n;sums[method]+=n;
+  }
+  if(!Number.isFinite(sums.CASH+sums.CARD)||Math.abs(sums.CASH-cash)>.001||Math.abs(sums.CARD-card)>.001)
+    throw fail('Tushum manbalari kassa summasiga mos kelmadi. Qayta sinxronlang.',409);
+  for(const k of ['cash','card','total','gameReceipts','topupReceipts','gameBalance','barBalance'])breakdown[k]+=Number(b[k]||0);
+  for(const item of b.rows)breakdown.rows.push(item);
+ }
  breakdown.rows.sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
- const deposits=reports.filter(r=>r.breakdown.bookingDeposits).sort((a,b)=>a.filter.from.localeCompare(b.filter.from));
+ const deposits=reports.filter(r=>r.breakdown.bookingDeposits).sort((a,b)=>
+  Date.parse(a.capturedAt)-Date.parse(b.capturedAt)||a.filter.from.localeCompare(b.filter.from));
  if(deposits.length){
   // Cash movements sum over dates; outstanding holds are a stock, never summed.
   const latest=deposits.at(-1).breakdown.bookingDeposits;
-  breakdown.bookingDeposits={cashCaptured:0,cashRefunded:0,cashHeld:latest.cashHeld,balanceHeld:latest.balanceHeld,cashRefundPending:latest.cashRefundPending};
-  for(const r of deposits)for(const key of ['cashCaptured','cashRefunded'])breakdown.bookingDeposits[key]+=Number(r.breakdown.bookingDeposits[key]||0);
+  const d=breakdown.bookingDeposits={cashCaptured:0,cashRefunded:0,cashHeld:latest.cashHeld,balanceHeld:latest.balanceHeld,cashRefundPending:latest.cashRefundPending};
+  for(const k of ['cardHeld','cardRefundPending'])if(latest[k]!=null)d[k]=latest[k];
+  for(const r of deposits)for(const key of ['cashCaptured','cashRefunded','cardCaptured','cardRefunded']){
+   const n=r.breakdown.bookingDeposits[key];
+   if(n!=null)d[key]=(d[key]||0)+Number(n);
+  }
  }
  const dailyTotals=reports.map(r=>({date:r.filter.from,total:r.breakdown.total,cash:r.breakdown.cash,card:r.breakdown.card})).sort((a,b)=>a.date.localeCompare(b.date));
  const summaryComplete=reports.every(r=>r.summary&&typeof r.summary.barProfit==='number');
  const summary=summaryComplete?Object.fromEntries(Object.keys(reports[0].summary).map(k=>[k,reports.reduce((sum,r)=>sum+Number(r.summary[k]||0),0)])):null;
- const products=new Map();for(const row of breakdown.rows.filter(r=>r.category==='BAR')){const name=row.description||'Mahsulot';const p=products.get(name)||{name,quantity:0,sales:0};p.quantity+=Number(row.quantity||0);p.sales+=Number(row.amount||0);products.set(name,p);}
- return {filter:{from,to},breakdown,dailyTotals,summary,products:[...products.values()].sort((a,b)=>b.quantity-a.quantity)};
+ const products=new Map();
+ for(const row of breakdown.rows){
+  if(row.category!=='BAR'||row.paymentMethod==='PENDING')continue;
+  const name=(row.description||'Mahsulot').replace(/ · to‘lov qismi$/u,'');
+  const p=products.get(name)||{name,quantity:0,sales:0};
+  p.quantity+=Number(row.quantity||0);p.sales+=Number(row.amount||0);products.set(name,p);
+ }
+ for(const p of products.values())p.quantity=Number(p.quantity.toFixed(6));
+ return {filter:{from,to},breakdown,depositSnapshotAt:deposits.at(-1)?.capturedAt,dailyTotals,summary,products:[...products.values()].sort((a,b)=>b.quantity-a.quantity)};
 }
 export async function handleMobileDashboard(req,res,storage){
  const url=new URL(req.url,'http://localhost');if(!url.pathname.startsWith('/api/mobile/dashboard/'))return false;

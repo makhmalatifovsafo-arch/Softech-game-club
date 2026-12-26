@@ -182,14 +182,18 @@ export default async function handler(req, res) {
 
       const reportDate = new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Tashkent'});
       const metricsRequest = new CloudDashboardService(SupabaseCloudService.getClient()).dailyMetrics(reportDate);
-      const [clubs,metrics] = await Promise.all([SupabaseCloudService.getAllClubs(metricsRequest),metricsRequest]);
+      const [clubs,metrics] = await Promise.all([SupabaseCloudService.getAllClubs(metricsRequest,false),metricsRequest]);
       const totalClubs = clubs.length;
       const onlineClubs = clubs.filter(c => c.is_online_now).length;
-      const occupiedNow = clubs.reduce((sum, c) => sum + (c.occupied_pcs || 0), 0);
+      const occupiedNow = clubs.reduce((sum, c) => sum + Number(c.occupied_pcs_now || 0), 0);
       const totalNetwork = clubs.reduce((sum, c) => sum + Number(c.actual_workstations || 0), 0);
-      const todayTotal = metrics.reduce((sum,m)=>sum+Number(m.total_daily_revenue||0),0);
-      const sessionsCount = metrics.reduce((sum,m)=>sum+Number(m.total_sessions_count||0),0);
-      const barTotal = metrics.reduce((sum,m)=>sum+Number(m.bar_revenue||0),0);
+      const enrolled=new Set(clubs.map(c=>Number(c.id)));
+      const reports=metrics.filter(m=>enrolled.has(Number(m.club_id)));
+      const receipts=reports.filter(m=>m.cash_receipts!=null&&Number.isFinite(Number(m.cash_receipts)));
+      const todayTotal=reports.reduce((sum,m)=>sum+Number(m.total_daily_revenue||0),0);
+      const sessionsCount=reports.reduce((sum,m)=>sum+Number(m.total_sessions_count||0),0);
+      const barTotal=reports.reduce((sum,m)=>sum+Number(m.bar_revenue||0),0);
+      const netReceipts=receipts.length?receipts.reduce((sum,m)=>sum+Number(m.cash_receipts),0):null;
 
       return sendJson(res, 200, {
         success: true,
@@ -197,7 +201,7 @@ export default async function handler(req, res) {
         summary: {
           clubs: { total: totalClubs, onlineNow: onlineClubs, offlineNow: totalClubs - onlineClubs },
           workstations: { occupiedNow, availableNow: Math.max(0, clubs.filter(c=>c.is_online_now).reduce((n,c)=>n+Number(c.online_pcs||0),0) - occupiedNow), totalNetwork },
-          revenue: { todayTotal, sessionsCount, barTotal }
+          revenue: { todayTotal, sessionsCount, barTotal, netReceipts, receiptClubs:receipts.length, reportingClubs:clubs.filter(c=>c.today_revenue!=null).length }
         }
       });
     }
@@ -372,7 +376,10 @@ export default async function handler(req, res) {
       if(!getAuthUser(req))return sendJson(res,401,{error:'Ruxsat berilmagan'});
       const service=new CloudDashboardService(SupabaseCloudService.getClient());
       if(pathname==='/api/analytics/platform')return sendJson(res,200,await service.analytics(url.searchParams.get('days')));
-      const data=await service.billing();return sendJson(res,200,{success:true,...data});
+      const data=await service.billing();
+      const counts=await SupabaseCloudService.workstationCounts(service.client,data.clubs).catch(()=>null);
+      if(counts)for(const c of data.clubs)c.actualPcs=counts.get(Number(c.id))??0;
+      return sendJson(res,200,{success:true,...data});
     }
     const tariffMatch=pathname.match(/^\/api\/billing\/tariff\/(\d+)$/);
     if(tariffMatch&&method==='POST'){

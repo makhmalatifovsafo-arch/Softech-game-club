@@ -32,3 +32,53 @@ for(const prefix of ['','SoftechCloudAdmin/']) {
   } finally {cloud.client=originalClient;CloudDashboardService.prototype.dailyMetrics=originalMetrics;}
  });
 }
+for(const prefix of ['', 'SoftechCloudAdmin/']){
+ test(prefix+'Tashkent calendar day and month boundaries agree with billing',async()=>{
+  const {platformPeriod}=await import('../'+prefix+'src/services/financialTelemetry.js');
+  const {CloudDashboardService}=await import('../'+prefix+'src/services/cloudDashboardService.js');
+  const now=new Date('2026-11-30T19:00:00Z');
+  assert.deepEqual(platformPeriod(7,now),{start:'2026-11-25',end:'2026-12-01',days:7});
+  assert.deepEqual(platformPeriod(1,new Date(+now-1)),{start:'2026-11-30',end:'2026-11-30',days:1});
+  const service=new CloudDashboardService({});
+  service.rows=async table=>table==='clubs'?[{id:1,status:'ACTIVE',total_workstations:3,license_expires_at:'2099-01-01'}]:
+   [new Date(+now-1),now].map((d,i)=>({id:i+1,club_id:1,created_at:d.toISOString(),amount:(i+1)*1000}));
+  const {summary,clubs}=await service.billing(now);
+  assert.equal(summary.currentMonthCollected,2000);
+  assert.equal(summary.currentMonthPaymentsCount,1);
+  assert.equal(clubs[0].lastPayment.amount,2000);
+ });
+ test(prefix+'overview batches PC counts, excludes disconnected sessions and separates sales from receipts',async()=>{
+  const {default:handler}=await import('../'+prefix+'api/index.js');
+  const {SupabaseCloudService:cloud}=await import('../'+prefix+'src/services/supabaseClient.js');
+  const {CloudDashboardService}=await import('../'+prefix+'src/services/cloudDashboardService.js');
+  const {signAccessToken}=await import('../'+prefix+'src/utils/jwt.js');
+  const old=cloud.client,read=CloudDashboardService.prototype.dailyMetrics;
+  const clubs=[1,2,3,4].map(id=>({id,recovery_health:{},status:'ACTIVE',occupied_pcs:'2',online_pcs:3,
+   last_heartbeat_at:id===2?'2000-01-01':new Date().toISOString()}));
+  let calls=0;
+  cloud.client={from(table){
+    if(table==='clubs')return {select(){return this;},order(){return Promise.resolve({data:clubs});}};
+    assert.equal(table,'club_workstations_cache');
+    return {select(){return this;},neq(k,v){assert.equal(k,'pc_number');assert.equal(v,'0');return this;},order(){return this;},
+     range(offset){calls++;return {count:12,data:clubs.slice(offset/3,offset/3+2).flatMap(c=>Array(3).fill({club_id:c.id}))};}};
+  }};
+  CloudDashboardService.prototype.dailyMetrics=async()=>[
+    {club_id:1,total_daily_revenue:12000,cash_receipts:32000,total_sessions_count:3},
+    {club_id:2,total_daily_revenue:0,cash_receipts:0},
+    {club_id:111,total_daily_revenue:999}
+  ];
+  try{
+   let result;
+   await handler({method:'GET',url:'/api/telemetry/summary',headers:{host:'test',authorization:'Bearer '+signAccessToken({id:1,sub:1,role:'superadmin'})}},
+    {setHeader(){},end(raw){result=JSON.parse(raw);}});
+   assert.equal(calls,2);
+   assert.equal(result.summary.workstations.totalNetwork,12);
+   assert.equal(result.summary.workstations.occupiedNow,6);
+   assert.equal(result.summary.revenue.todayTotal,12000);
+   assert.equal(result.summary.revenue.netReceipts,32000);
+   assert.equal(result.summary.revenue.reportingClubs,2);
+   assert.equal(result.clubs[1].today_revenue,0);
+   assert.equal(result.clubs[2].today_revenue,null);
+  }finally{cloud.client=old;CloudDashboardService.prototype.dailyMetrics=read;}
+ });
+}

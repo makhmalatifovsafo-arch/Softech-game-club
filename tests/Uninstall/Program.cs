@@ -141,6 +141,7 @@ internal static class Audit
                 package.Manifest.Files.Remove(attack);
             }
             var files=package.OwnedFiles(_=>{});
+            if(!server)CheckPlayerUninstall(package,files);
             Assert(!files.Contains("public/a.txt")&&!files.Contains("SoftechUninstall.exe"),"modified files and live tool excluded");
             using(var stage=new RemovalStage(package))stage.Move(files);
             Assert(File.Exists(package.PathOf(main))&&File.Exists(package.PathOf("update-package.json")),"rollback on interruption");
@@ -214,6 +215,80 @@ internal static class Audit
         using var helper=Run(kiosk,"--mock-wait");
         Reject<IOException>(app.RequireClosed,"lingering helper blocks file changes");
         Assert(helper.WaitForExit(6000)&&!app.Running(app.Main),"helper exit observed");
+    }
+
+    // All profiles, machine settings and Explorer below are disposable test
+    // fixtures. No live Windows logon policy or real task is ever changed.
+    static void CheckPlayerUninstall(Installation app,List<string> files)
+    {
+        string path=@"Software\SoftechTest-"+Guid.NewGuid().ToString("N");
+        using var hive=Registry.CurrentUser;
+        const string sid="S-1-5-21-11111111-22222222-33333333-1001";
+        const string winlogon=@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
+        var explorer=app.PathOf("explorer-fixture.txt");
+        var main=app.PathOf(app.Main);
+        var command=PlayerShell.Command(app.Root);
+        var removal=new Removal(app);
+        try
+        {
+            using var fixture=hive.CreateSubKey(path);
+            using var machine=fixture.CreateSubKey("Machine");
+            using var users=fixture.CreateSubKey("Profiles");
+            using var system=machine.CreateSubKey(winlogon);
+            system.SetValue("Shell","explorer.exe");
+            PlayerShellRecovery? Load()=>PlayerShellRecovery.Open(app.Root,machine,users,explorer);
+            Assert(Load()==null,"ordinary Windows install needs no shell recovery");
+            using(var owner=machine.CreateSubKey(PlayerShell.Owner)){
+                owner.SetValue("Player",sid);
+                owner.SetValue("Command",command);
+            }
+            Reject<IOException>(()=>Load(),"missing Explorer stops uninstall");
+            File.WriteAllText(explorer,"fixture");
+            Reject<IOException>(()=>Load(),"unloaded player profile stops uninstall");
+            using var profile=users.CreateSubKey(sid);
+            using var policy=profile.CreateSubKey(KioskPolicyRecovery.Policies+"System");
+            using var backup=profile.CreateSubKey(KioskPolicyRecovery.Backup+"System");
+            using var other=users.CreateSubKey(@"other\"+KioskPolicyRecovery.Policies+"System");
+            other.SetValue("Shell","keep");
+            policy.SetValue("Shell","different-shell");
+            Reject<IOException>(()=>Load(),"unrelated shell stops uninstall");
+            Assert(policy.GetValue("Shell") is "different-shell"&&File.Exists(main),"unrelated shell and client remain intact");
+            policy.SetValue("Shell",command);
+            system.SetValue("Shell","a different machine shell");
+            Reject<IOException>(()=>Load(),"custom machine interface stops uninstall");
+            system.SetValue("Shell","explorer.exe");
+            var shell=Load()!;
+            policy.SetValue("DisableTaskMgr",1);
+            backup.SetValue("DisableTaskMgr.Exists",1);
+            using(var stage=new RemovalStage(app)){
+                Reject<InvalidDataException>(()=>removal.StageClient(stage,files,shell,()=>{}),"corrupt player policy backup blocks staging");
+                Assert(File.Exists(main)&&Equals(policy.GetValue("Shell"),command),"failed restore never moves client");
+            }
+            backup.SetValue("DisableTaskMgr.Exists",0);
+            using(var stage=new RemovalStage(app)){
+                Reject<IOException>(()=>removal.StageClient(stage,files,shell,()=>{
+                    Assert(File.Exists(main)&&policy.GetValue("Shell")==null&&policy.GetValue("DisableTaskMgr")==null,
+                        "player shell and saved policies restored while client still present");
+                    throw new IOException("simulate interruption before staging");
+                }),"startup cleanup failure blocks staging");
+                Assert(File.Exists(main)&&Load()!=null,"interrupted uninstall retains registration for retry");
+            }
+            using(var stage=new RemovalStage(app)){
+                Reject<IOException>(()=>removal.StageClient(stage,files,Load(),()=>policy.SetValue("Shell",command)),
+                    "policy reassignment detected before first file move");
+                Assert(File.Exists(main),"policy change leaves client in place");
+            }
+            using(var stage=new RemovalStage(app)){
+                removal.StageClient(stage,files,Load(),()=>{});
+                Assert(!File.Exists(main)&&policy.GetValue("Shell")==null&&Load()!=null,
+                    "Windows independent of client during file staging");
+            }
+            Assert(File.Exists(main)&&policy.GetValue("Shell")==null,"rollback does not restore a shell dependency");
+            Load()!.Complete();
+            Assert(Load()==null&&other.GetValue("Shell") is "keep"&&system.GetValue("Shell") is "explorer.exe",
+                "only Softech owner removed, other user and machine unchanged");
+        }
+        finally{hive.DeleteSubKeyTree(path,false);}
     }
 
     static void CheckPolicies()

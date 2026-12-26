@@ -100,9 +100,17 @@ public partial class App : WpfApplication
         _maintenanceToolbar = new MaintenanceToolbarWindow();
 
         // MaintenanceToolbar hodisalariga ulanish
-        _maintenanceToolbar.OnRelockRequested += () => Dispatcher.Invoke(LockScreen);
+        _maintenanceToolbar.OnRelockRequested += () => Dispatcher.Invoke(RelockAfterService);
         _maintenanceToolbar.OnSettingsRequested += () => Dispatcher.Invoke(() => _lockWindow?.OpenAdminMaintenanceModal());
         _maintenanceToolbar.OnExitRequested += () => Dispatcher.Invoke(AdminGracefulExit);
+        if(PlayerDesktop.Enrolled){
+            _maintenanceToolbar.UsePlayerMode();
+            SessionEnding+=(_,_)=>{
+                if(_lockWindow!=null)_lockWindow.IsAllowClosing=true;
+                _maintenanceToolbar?.Hide();
+                try{WatchdogService.PrepareForUpdate();}catch{WatchdogService.RequestGracefulShutdown();}
+            };
+        }
 
         // ---- 4. KeyboardHook ga LockWindow ni bildirish ----
         KeyboardHook.LockWindowRef = new WeakReference<LockWindow>(_lockWindow);
@@ -128,6 +136,7 @@ public partial class App : WpfApplication
         });
         _maintenanceToolbar.SetPcInfo(_wsService.PcNumber);
         _wsService.OnGameMenu += ReceiveGameMenu;
+        _wsService.ShellState=()=>PlayerState;
 
         // ---- 8. LockWindow login va QR hodisalari ----
         _lockWindow.OnLoginRequested += (username, password, minutes) =>
@@ -203,6 +212,7 @@ public partial class App : WpfApplication
             if (!_wsService.CanSelfClose) return;
             Dispatcher.Invoke(() =>
             {
+                if(!CanBeginPlayerSession())return;
                 _isSessionActive = true;
                 _lockWindow?.ResetFields();
                 UnlockScreen();
@@ -232,13 +242,14 @@ public partial class App : WpfApplication
         {
             Dispatcher.Invoke(() =>
             {
+                if(!CanBeginPlayerSession())return;
                 _isSessionActive = true;
                 _lockWindow?.SetBookingReserved(false);
                 // 1. Reset & Hide Lock Screen
                 _lockWindow?.ResetFields();
                 UnlockScreen();
 
-                // Reveal the existing Windows desktop or third-party shell.
+                // PresentLibrary is gated by the club preference and local player profile.
                 // 3. Time Widget
                 if (_wsService.CanSelfClose && clientBalance.HasValue)
                 {
@@ -347,6 +358,9 @@ public partial class App : WpfApplication
             {
                 if (token.IsCancellationRequested || Dispatcher.HasShutdownStarted || _isSessionActive || _wsService.HasActiveSession)
                     return false;
+                if(PlayerDesktop.Enrolled){
+                    try{PlayerDesktop.OpenWindows();}catch{return false;}
+                }
                 _wsService.Stop();
                 Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, new Action(AdminGracefulExit));
                 return true;
@@ -378,7 +392,10 @@ public partial class App : WpfApplication
         _isSessionActive=false;
         try
         {
-            WatchdogService.RequestGracefulShutdown();
+            if(PlayerDesktop.Enrolled){
+                try{WatchdogService.PrepareForUpdate();}catch{WatchdogService.RequestGracefulShutdown();}
+            }else WatchdogService.RequestGracefulShutdown();
+            _maintenanceToolbar?.Hide();
             KeyboardHook.Stop();
             TaskManagerBlocker.DisableRestrictions();
             LockWindow.ShowWindowsTaskbar();
@@ -410,6 +427,17 @@ public partial class App : WpfApplication
     public void EnableMaintenanceMode()
     {
         if(_isMaintenance)return;
+        if(_isSessionActive||_wsService?.HasActiveSession==true){
+            _lockWindow?.ShowError("Texnik xizmatdan oldin seansni kassada yoping.");
+            return;
+        }
+        try{
+            PlayerDesktop.OpenWindows();
+            _desktopOpened=PlayerDesktop.Enrolled;
+        }catch(Exception){
+            System.Windows.MessageBox.Show("Ish stoli ochilmadi. Alohida Windows administrator hisobini tekshiring.","Softech");
+            return;
+        }
         HideLibrary();
         _isMaintenance = true;
         _wsService?.ReportMaintenance();
@@ -423,9 +451,12 @@ public partial class App : WpfApplication
 
             _maintenanceToolbar?.SetPcInfo(_wsService?.PcNumber ?? 1);
             _maintenanceToolbar?.Show();
+            _maintenanceToolbar?.Activate();
+            if(_desktopOpened)_=CheckMaintenanceDesktopAsync();
         }
         catch (Exception ex)
         {
+            LockScreen();
             System.Diagnostics.Debug.WriteLine($"[Maintenance] Xato: {ex.Message}");
         }
     }
@@ -515,6 +546,7 @@ public partial class App : WpfApplication
         _barNotice?.Close();
         _isMaintenance = false;
         _isSessionActive = false;
+        _lockWindow?.InvalidateAdminAccess();
         HideLibrary();
         ApplyGameMenu();
         // 1. Vidjetni yashirish
@@ -571,7 +603,7 @@ public partial class App : WpfApplication
 
         // 3. Task Manager cheklovlarini olib tashlash va Taskbarni ko'rsatish
         TaskManagerBlocker.DisableRestrictions();
-        LockWindow.ShowWindowsTaskbar();
+        if(!_currentMenu.Enabled)LockWindow.ShowWindowsTaskbar();
     }
 
     // -----------------------------------------------------------------------
