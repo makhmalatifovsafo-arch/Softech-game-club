@@ -1,6 +1,7 @@
 // Local browser QA only. Uses the repository's existing Playwright installation.
 import { chromium } from '../../../.tools/browser-test/node_modules/playwright/index.mjs';
 import assert from 'node:assert/strict';
+import {quote,plans,terms,TRIAL_DAYS} from '../../../src/services/subscriptionPlans.js';
 const origin=process.env.SOFTECH_SITE_TEST_URL||'http://127.0.0.1:5187';
 const browser=await chromium.launch({channel:'msedge',headless:true});
 const errors=[];
@@ -14,6 +15,37 @@ try {
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`home overflow ${width}`);
  }
  await page.setViewportSize({width:1440,height:1000});
+ assert.ok((await page.locator('.offer').innerText()).includes(TRIAL_DAYS+' kun'));
+ const formatted=n=>String(n).replace(/\B(?=(\d{3})+(?!\d))/g,' ')+' so‘m';
+ for(const plan of Object.keys(plans)){
+  await page.locator('[name="plan"][value="'+plan+'"]').check();
+  for(const {months} of terms){
+   await page.locator('[name="months"][value="'+months+'"]').check();
+   for(const count of [1,20,37,10000]){
+    await page.fill('#seats',String(count));
+    assert.equal(await page.locator('#total').textContent(),formatted(quote(plan,count,months).amount));
+    assert.equal(await page.locator('[name="pcs"]').inputValue(),String(count));
+   }
+  }
+ }
+ for(const count of ['','0','2.5','10001']){
+  await page.fill('#seats',count);
+  assert.match(await page.locator('#total').innerText(),/butun PC/);
+  assert.equal(await page.locator('.selection').isVisible(),false);
+ }
+ await page.fill('#seats','19');
+ await page.click('[data-step="1"]');
+ assert.equal(await page.locator('#total').textContent(),'6 120 000 so‘m');
+ await page.click('#use-quote');
+ await page.fill('[name="club"]','Softech test');
+ await page.fill('[name="city"]','Toshkent');
+ await page.click('#prepare-order');
+ assert.match(await page.locator('#order-draft').inputValue(),/Business, 12 oy[\s\S]*6 120 000 so‘m/);
+ await page.fill('[name="phone"]','abc123456789');
+ await page.click('#prepare-order');
+ assert.equal(await page.locator('#order-result').isVisible(),false);
+ await page.goto(origin+'/?utm_source=instagram');
+ console.log('PASS 32 website quotes match server billing, seat bounds, trial and manual Telegram draft');
  assert.equal(await page.locator('[data-demo],#experience,#pc-dialog,#pc-grid').count(),0);
  async function seek(p){await page.evaluate(p=>{const el=document.querySelector('.cinema-scroll'),stage=document.querySelector('.cinema-stage');scrollTo({top:scrollY+el.getBoundingClientRect().top+(el.offsetHeight-stage.offsetHeight)*p,behavior:'instant'});},p);await page.waitForTimeout(130);}
  for(const index of [0,1,2,3,2,1,0]){await seek([.005,.2,.52,.84][index]);await page.waitForFunction(i=>document.querySelector('#cinema').dataset.scene===String(i),index,{timeout:3000});assert.equal(await page.locator('#cinema').getAttribute('data-scene'),String(index));assert.equal(await page.locator('.cinema-scene:not([inert])').count(),1);}
@@ -24,6 +56,8 @@ try {
  await page.locator('[name="club"]').fill('Test <Club>');await page.locator('[name="city"]').fill('Toshkent');await page.locator('[name="pcs"]').fill('18');await page.locator('[name="phone"]').fill('+998 99 123 45 67');await page.locator('[name="note"]').fill('Sinov so‘rovi');
  await page.locator('#prepare-order').click();assert.match(await page.locator('#order-draft').inputValue(),/Test <Club>/);assert.match(await page.locator('#order-draft').inputValue(),/18 ta/);assert.match(await page.locator('#order-status').innerText(),/Hali yuborilmadi/);
  // Simulate clipboard rejection and verify a usable manual-copy fallback.
+ assert.match(await page.locator('#order-draft').inputValue(),/Instagram/);
+ assert.match(await page.locator('#order-draft').inputValue(),/360 000 so‘m/);
  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:()=>Promise.reject(Error('denied'))}}));
  await page.locator('#copy-order').click();assert.match(await page.locator('#order-status').innerText(),/qo‘lda nusxalab/);
  await page.locator('[name="pcs"]').fill('20');assert.equal(await page.locator('#order-result').isVisible(),false);

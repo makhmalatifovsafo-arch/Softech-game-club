@@ -1,0 +1,107 @@
+.skip:not(:focus){clip-path:inset(50%)}
+.hero-description{font-size:16px;max-width:475px;color:#d2d3d6;line-height:1.65}
+.offer{font-size:14px;color:#eee;font-weight:600}
+.offer b,.pricing h2 span,.booking h2 span{color:var(--lime)}
+.offer span{margin:0 6px}
+.price-header,.price-layout,.booking{display:grid;grid-template-columns:minmax(0,1.46fr) minmax(0,1fr);gap:5%;align-items:center}
+.price-header{margin-bottom:42px}
+.price-header>p,.booking p:not(.eyebrow){color:#b6b7be;font-size:15px;line-height:1.65;max-width:440px}
+.pricing{border-bottom:1px solid var(--line)}
+.price-layout{align-items:stretch}
+.controls{min-width:0}
+.pricing fieldset{border:0;min-width:0;margin:0;padding:0;display:grid;gap:12px}
+.plans{grid-template-columns:1fr 1fr}
+.pricing legend,.pc-row label{font-size:15px;font-weight:700}
+.pricing legend{padding:0;margin:0 0 12px}
+.pricing fieldset label{border:1px solid #43454c;cursor:pointer;position:relative;background:#101115}
+.plans label{padding:20px;display:flex;flex-direction:column;gap:10px}
+.plans label>span:last-child{font-size:13px;color:#bdc0c6;line-height:1.6}
+.plan-name{font-size:19px;font-weight:800;line-height:1.3}
+.plans strong{font-size:24px;font-variant-numeric:tabular-nums}
+.plans small,.bill small,.pc-row small{font:500 13px/1.6 var(--font);color:#a9adb6}
+.plans input{accent-color:var(--lime);position:absolute;right:18px;top:22px;width:17px;height:17px}
+.pricing fieldset label:has(:checked){border-color:var(--lime);background:#191e11;color:var(--lime)}
+.pricing fieldset label:has(:focus-visible),.pricing button:focus-visible,.stepper input:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.pc-row,.stepper,.bill-top,.selection{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.pc-row{margin:26px 0}
+.pc-row small{display:block}
+.stepper{gap:0;border:1px solid #43454c}
+.stepper button,.stepper input{width:46px;min-height:46px;font:bold 23px var(--font);color:var(--lime);background:#17191d;border:0;text-align:center}
+.stepper button:disabled{opacity:.35;cursor:default}
+.stepper input{width:90px;appearance:textfield;background:#0b0c0e;color:white;font-size:18px;z-index:1}
+.stepper input::-webkit-inner-spin-button,.stepper input::-webkit-outer-spin-button{appearance:none}
+.terms{grid-template-columns:repeat(4,1fr)}
+.terms label{font-size:14px;text-align:center;padding:14px 2px;font-weight:700}
+.terms b{font-size:12px;color:var(--lime);margin-left:4px}
+.terms input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;margin:0}
+.bill{display:flex;flex-direction:column;gap:18px;background:radial-gradient(ellipse at 100% 0,#30203f,transparent 58%),#141519;padding:clamp(20px,2.8vw,40px);border:1px solid #433847}
+.bill-top{padding-bottom:18px;border-bottom:1px dashed #555161;color:#d9d4e5;font:600 13px var(--font);letter-spacing:1px}
+#plan-name{font-size:16px;color:#fff}
+#total{font:700 clamp(36px,4vw,55px)/1.15 var(--display);margin:6px 0 12px;overflow-wrap:anywhere}
+#total.error{font:700 19px/1.5 var(--font);color:#ffca8c}
+#breakdown,#average,#saving{font-size:14px;color:#cbcbd3;line-height:1.7}
+#saving{color:var(--lime)}
+.bill .button{margin-top:auto}
+.selection{font-size:13px;margin-bottom:20px;padding-bottom:14px;border-bottom:1px solid #404249}
+.selection[hidden]{display:none}
+.selection a,.faq details p a{color:var(--lime);white-space:nowrap}
+.booking{grid-template-columns:1fr 1fr;border-block:1px solid var(--line)}
+.booking h2{margin-bottom:22px}
+.booking .button{margin-top:28px}
+.booking ol{list-style:none;margin:0;padding:0;counter-reset:booking}
+.booking li{position:relative;counter-increment:booking;padding:22px 0 22px 57px}
+.booking li+li{border-top:1px solid var(--line)}
+.booking li:before{content:counter(booking,decimal-leading-zero);position:absolute;left:0;top:20px;color:var(--lime);font:600 29px/1.2 var(--display)}
+.booking b{font-size:18px;display:block;margin-bottom:6px}
+@media(max-width:1050px){
+  .price-layout{gap:3%;grid-template-columns:1.3fr 1fr}
+  .plans label{padding:15px}
+  .plans input{top:18px;right:12px}
+  .plans small{display:block}
+  .terms b{display:block;margin:0}
+  .hero-description{max-width:390px}
+}
+@media(min-width:801px) and (max-width:920px){.desktop-nav{gap:10px;font-size:11px}.login{display:none}}
+@media(max-width:800px){
+  .price-header,.price-layout,.booking{grid-template-columns:1fr;gap:24px}
+  .price-header{margin-bottom:28px;gap:14px}
+  .hero-art{mask-image:linear-gradient(transparent,#000 25%)}
+  .hero-copy .hero-description{max-width:370px}
+  .plans small{display:inline}
+  .terms b{display:inline}
+  .booking li{padding-left:45px}
+  .order-form input,.order-form textarea{font-size:16px}
+  .hero h1{font-size:clamp(43px,13.2vw,82px)}
+}
+@media(max-width:510px){
+  .plans small{display:block;font-size:11px}
+  .plans label{padding:14px 11px;gap:8px}
+  .plan-name{font-size:16px}
+  .plans strong{font-size:21px}
+  .plans label>span:last-child{font-size:12px}
+  .plans input{top:16px;right:9px;width:14px;height:14px}
+  .pricing fieldset{gap:7px}
+  .pc-row{margin:20px 0}
+  .pc-row label{font-size:14px}
+  .pc-row small{font-size:12px}
+  .stepper input{width:67px;font-size:16px}
+  .stepper button{width:40px}
+  .terms b{display:block}
+  .terms label{display:flex;justify-content:center;flex-direction:column;padding:8px 0}
+  .offer{font-size:12px}
+  .hero-actions{margin-bottom:19px}
+  .hero-description{font-size:14px;margin-top:18px}
+  .hero-art{top:350px;height:450px}
+  .hero-watch{white-space:nowrap}
+  .hero-proof{bottom:86px}
+}
+@media(max-width:370px){
+  .hero-actions .button{gap:8px;padding:11px}
+  .hero-watch{font-size:10px;gap:5px}
+  .offer{font-size:11px}
+  .offer span{margin:0 1px}
+  .plans input{right:6px}
+  .hero-bottom>span{font-size:7px}
+  .order-form{padding:15px}
+  .form-grid{grid-template-columns:1fr}
+}

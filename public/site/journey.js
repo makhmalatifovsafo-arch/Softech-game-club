@@ -8,16 +8,98 @@ if('IntersectionObserver' in window&&!motionPreference.matches){
 }
 const orderForm=document.getElementById('order-form');
 const result=document.getElementById('order-result'),draft=document.getElementById('order-draft'),status=document.getElementById('order-status');
-orderForm.addEventListener('input',()=>{result.hidden=true;status.textContent='';});
+const byId=id=>document.getElementById(id);
+const seats=byId('seats'), pcs=orderForm.elements.pcs;
+const money=value=>String(value).replace(/\B(?=(\d{3})+(?!\d))/g,' ')+' so‘m';
+const pricing=byId('pricing');
+const source=new Map([['instagram','Instagram'],['telegram','Telegram']]).get(new URLSearchParams(location.search).get('utm_source'));
+function resetDraft(){
+  result.hidden=true;
+  draft.value='';
+  status.textContent='';
+}
+function quote(){
+  if(!seats.validity.valid)return null;
+  const plan=pricing.querySelector('[name=plan]:checked');
+  const term=pricing.querySelector('[name=months]:checked');
+  const months=Number(term.value),discount=Number(term.dataset.discount);
+  const price=Number(plan.dataset.price),count=seats.valueAsNumber;
+  const gross=price*count*months,amount=gross*(100-discount)/100;
+  const name=plan.closest('label').querySelector('.plan-name').textContent;
+  return {name,price,count,months,discount,gross,amount};
+}
+function refresh(){
+  const q=quote();
+  byId('plan-name').textContent=q?.name||'';
+  byId('breakdown').textContent=q?money(q.price)+' × '+q.count+' PC × '+q.months+' oy':'';
+  byId('total').classList.toggle('error',!q);
+  byId('total').textContent=q?money(q.amount):'1 dan 10 000 gacha butun PC sonini kiriting.';
+  byId('average').textContent=q?(q.months===1?'1 oylik jami to‘lov':q.months+' oy uchun jami · Oyiga '+money(q.amount/q.months)):'';
+  byId('saving').textContent=q?.discount?q.discount+'% chegirma bilan '+money(q.gross-q.amount)+' tejaysiz.':'';
+  byId('chosen').textContent=q?q.name+' · '+q.months+' oy · '+money(q.amount):'';
+  orderForm.querySelector('.selection').hidden=!q;
+  for(const button of pricing.querySelectorAll('[data-step]')){
+    button.disabled=!!q && (button.dataset.step==='1'?q.count===10000:q.count===1);
+  }
+}
+function syncCount(){
+  pcs.value=seats.value;
+  resetDraft();
+  refresh();
+}
+pricing.addEventListener('input',syncCount);
+for(const button of pricing.querySelectorAll('[data-step]')){
+  button.addEventListener('click',()=>{
+    seats.value=seats.validity.valid?seats.valueAsNumber+Number(button.dataset.step):1;
+    syncCount();
+  });
+}
+byId('use-quote').addEventListener('click',event=>{
+  if(!seats.reportValidity())event.preventDefault();
+});
+orderForm.addEventListener('input',event=>{
+  resetDraft();
+  if(event.target===pcs){seats.value=pcs.value;refresh();}
+});
 orderForm.addEventListener('submit',event=>{
- event.preventDefault();
- const data=new FormData(orderForm),club=String(data.get('club')).trim(),phone=String(data.get('phone')).trim();
- if(!club||phone.replace(/\D/g,'').length<9){status.textContent='Klub nomini va to‘liq telefon raqamingizni kiriting.';return;}
- draft.value=['Assalomu alaykum! Softech dasturini o‘rnatish bo‘yicha so‘rov.',`Klub: ${club}`,`Shahar: ${String(data.get('city')).trim()}`,`Kompyuterlar: ${data.get('pcs')} ta`,`Telefon: ${phone}`,data.get('note')?`Izoh: ${String(data.get('note')).trim()}`:''].filter(Boolean).join('\n');
- result.hidden=false;status.textContent='So‘rov matni tayyor. Hali yuborilmadi.';document.getElementById('order-result-title').focus();
+  event.preventDefault();
+  seats.value=pcs.value;
+  refresh();
+  const q=quote();
+  if(!q)return pcs.reportValidity();
+  const data=new FormData(orderForm);
+  const field=name=>String(data.get(name)||'').trim();
+  const phone=field('phone');
+  for(const key of ['club','city']){
+    if(!field(key)){status.textContent='Klub nomi va shaharni kiriting.';orderForm.elements[key].focus();return;}
+  }
+  if(phone&&!/^\+?\d{9,15}$/.test(phone.replace(/[\s()-]/g,''))){
+    status.textContent='Telefon raqamini tekshiring yoki maydonni bo‘sh qoldiring.';
+    orderForm.elements.phone.focus();
+    return;
+  }
+  draft.value=[
+    'Assalomu alaykum! Softech dasturini 14 kun sinab ko‘rmoqchiman. Namoyish vaqtini kelishsak.',
+    'Klub: '+field('club'),'Shahar: '+field('city'),'Kompyuterlar: '+q.count+' ta',
+    'Qiziqtirgan tarif: '+q.name+', '+q.months+' oy'+(q.discount?' ('+q.discount+'% chegirma)':''),
+    'Obuna hisob-kitobi: '+money(q.amount),
+    phone?'Telefon: '+phone:'',field('note')?'Izoh: '+field('note'):'',
+    source?'Softech haqida '+source+' orqali bildim.':''
+  ].filter(Boolean).join('\n');
+  result.hidden=false;
+  status.textContent='So‘rov matni tayyor. Hali yuborilmadi.';
+  byId('order-result-title').focus();
 });
-document.getElementById('copy-order').addEventListener('click',async()=>{
- try{await navigator.clipboard.writeText(draft.value);status.textContent='Nusxalandi. Telegramni ochib, matnni @softech_support chatiga joylang va yuboring.';}
- catch{draft.focus();draft.select();status.textContent='Avtomatik nusxalash imkoni bo‘lmadi. Belgilangan matnni qo‘lda nusxalab, Telegramda yuboring.';}
+byId('copy-order').addEventListener('click',async()=>{
+  const text=draft.value;
+  try{
+    await navigator.clipboard.writeText(text);
+    if(draft.value===text)status.textContent='Nusxalandi. Telegramni ochib, matnni @softech_support chatiga joylang va yuboring.';
+  }catch{
+    if(draft.value!==text)return;
+    draft.focus();draft.select();
+    status.textContent='Avtomatik nusxalash imkoni bo‘lmadi. Belgilangan matnni qo‘lda nusxalab, Telegramda yuboring.';
+  }
 });
-document.getElementById('prepare-order').disabled=false;
+syncCount();
+byId('prepare-order').disabled=false;
